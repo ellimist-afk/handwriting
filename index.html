@@ -1874,7 +1874,6 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
     var items = wheel ? all(":scope > li", wheel) : [];
     var n = items.length, half = Math.floor(n / 2);
     if (n < 2) return;
-    var REST = 20000;
     var WAIT = items.map(function (li) {
       var q = li.querySelector("blockquote");
       var w = ((q && q.textContent) || "").split(/\s+/).filter(function (s) {
@@ -1882,7 +1881,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
       }).length;
       return Math.max(2500, 2050 + 200 * (w + 2));
     });
-    var at = 0, handAt = 0, hover = false, focus = false;
+    var at = 0, hover = false, focus = false;
     var seen = !hasIO, timer = 0, press = null, moved = false;
     /* where quote i sits when quote c is in the middle: -half .. half */
     function slot(i, c) { return ((i - c) % n + n + half) % n - half; }
@@ -1919,11 +1918,10 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
       var f = free();
       if (f && !timer) timer = setTimeout(function () {
         timer = 0; show(at + 1); arm();
-      }, Math.max(WAIT[at], handAt + REST - Date.now()));
+      }, WAIT[at]);
       else if (!f && timer) { clearTimeout(timer); timer = 0; }
     }
     function turn(to) {
-      handAt = Date.now();
       if (timer) { clearTimeout(timer); timer = 0; }
       show(to); arm();
     }
