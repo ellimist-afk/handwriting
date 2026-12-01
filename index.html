@@ -297,7 +297,7 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
 .whys li::before { content: "\00B6"; content: "\00B6" / "";
   margin-right: .35em; color: var(--rubric); }
 
-/* PDFs: the clip plate and its three features */
+/* PDFs: the clip plate and its four features */
 .lit { width: min(1600px, 100% - 2 * var(--side)); margin: 0 auto; }
 .player { display: grid; gap: 56px; }
 .pf { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -311,14 +311,15 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
   outline-offset: 2px; }
 .js .player { grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 6px var(--gut); align-items: start;
-  grid-template-rows: auto auto auto 1fr; }
+  grid-template-rows: auto auto auto auto 1fr; }
 .js .pf { display: contents; }
 .js .pf-words { grid-column: 10 / 13; cursor: pointer;
   padding: 6px 0 16px 18px; border-left: 2px solid transparent; }
 .js .pf:nth-child(1) .pf-words { grid-row: 1; }
 .js .pf:nth-child(2) .pf-words { grid-row: 2; }
 .js .pf:nth-child(3) .pf-words { grid-row: 3; }
-.js .pf-shot { grid-column: 1 / 9; grid-row: 1 / 5; visibility: hidden; }
+.js .pf:nth-child(4) .pf-words { grid-row: 4; }
+.js .pf-shot { grid-column: 1 / 9; grid-row: 1 / 6; visibility: hidden; }
 .js .pf.cur .pf-shot { visibility: visible; }
 .js .pf.cur .pf-words { border-left-color: var(--rubric); }
 @media (hover: hover) {
@@ -625,6 +626,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
   .js .pf:nth-child(1) .pf-words { grid-row: 2; }
   .js .pf:nth-child(2) .pf-words { grid-row: 3; }
   .js .pf:nth-child(3) .pf-words { grid-row: 4; }
+  .js .pf:nth-child(4) .pf-words { grid-row: 5; }
   .apps { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .app, .app + .app { padding: 0; border-left: 0; }
   .app + .app { padding-top: 24px; border-top: 1px solid var(--line); }
@@ -690,11 +692,11 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
   #files .flip .words > p { grid-column: 5 / 13; grid-row: 4;
     margin-top: 16px; max-width: 40ch; }
 
-  /* Write on PDFs: the plate, the three glosses under it */
+  /* Write on PDFs: the plate, the four glosses under it */
   .pf { grid-template-columns: minmax(0, 1fr); }
   .pf-shot, .pf-words { grid-column: 1; }
   .pf-words { grid-row: 2; margin-top: 14px; }
-  .js .player { grid-template-columns: repeat(3, minmax(0, 1fr));
+  .js .player { grid-template-columns: repeat(4, minmax(0, 1fr));
     grid-template-rows: auto auto; gap: 0 var(--gut); }
   .js .pf .pf-shot { grid-column: 1 / -1; grid-row: 1; margin-bottom: 18px; }
   .js .pf .pf-words { margin-top: 0; padding: 14px 0 0; border-left: 0;
@@ -702,6 +704,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
   .js .pf:nth-child(1) .pf-words { grid-column: 1; grid-row: 2; }
   .js .pf:nth-child(2) .pf-words { grid-column: 2; grid-row: 2; }
   .js .pf:nth-child(3) .pf-words { grid-column: 3; grid-row: 2; }
+  .js .pf:nth-child(4) .pf-words { grid-column: 4; grid-row: 2; }
   .js .pf.cur .pf-words { border-top-color: var(--rubric); }
 
   /* the strip head on the block's lines */
@@ -892,6 +895,18 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
             src="assets/landing/clips/snip-clouds.mp4" type="video/mp4"><img
             src="assets/landing/posters/snip-clouds.png" width="1200" height="674"
             alt="Lassoing a handwritten line and the typed lines beside it on a PDF page, snipping it, and pasting the image with its link back into a note."></video>
+        </figure>
+      </article>
+      <article class="pf" id="note-pdf">
+        <div class="pf-words"><h3>Export a note to PDF</h3><p>Use Obsidian's
+          own Export to PDF. Your ink comes out on the page with your text.</p></div>
+        <figure class="clipfig pf-shot">
+          <video autoplay muted loop playsinline width="1200" height="674"
+            poster="assets/landing/posters/note-export.png"
+            aria-label="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."><source
+            src="assets/landing/clips/note-export.mp4" type="video/mp4"><img
+            src="assets/landing/posters/note-export.png" width="1200" height="674"
+            alt="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."></video>
         </figure>
       </article>
     </div>
@@ -1660,7 +1675,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
     sync();
   });
 
-  /* PDF screen: three features, one screen. Picking one shows its clip.
+  /* PDF screen: four features, one screen. Picking one shows its clip.
      When a clip ends the next one starts, and the line under the picked
      feature fills as its clip plays. */
   part(function () {
