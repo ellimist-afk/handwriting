@@ -155,10 +155,10 @@ function watchMove(r: Rig): () => { steps: number; seen: string[] } {
 		if (owner !== N) seen.push(`the id was ${owner ?? "nobody"}'s ${when}`);
 	};
 	const real = r.store.keepAsideUnder.bind(r.store);
-	vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
+	vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
 		steps++;
 		look(`as ${from} began to move`);
-		const out = await real(from, to, own, named);
+		const out = await real(from, to, own, named, copy);
 		look(`as ${from} finished moving`);
 		return out;
 	});

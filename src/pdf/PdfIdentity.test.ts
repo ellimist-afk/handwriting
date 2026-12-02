@@ -232,4 +232,61 @@ describe("instances within a content family", () => {
 			action: "adopt",
 		});
 	});
+
+	// Same-bytes copies moved together while Obsidian was closed: only the names tell the inks apart.
+	describe("two or more inks whose every file is gone", () => {
+		const one = [
+			{ id: F, paths: ["One/X.pdf"] },
+			{ id: `${F}-2`, paths: ["One/Y.pdf"] },
+		];
+
+		it("the copy opens on the ink whose old name it shares", () => {
+			expect(chooseInstance(F, "Two/Y.pdf", one, exists(["Two/Y.pdf"]))).toEqual({ id: `${F}-2`, action: "adopt" });
+			expect(chooseInstance(F, "Two/X.pdf", one, exists(["Two/X.pdf"]))).toEqual({ id: F, action: "adopt" });
+		});
+
+		it("the listing order does not pick the ink", () => {
+			const reversed = [...one].reverse();
+			expect(chooseInstance(F, "Two/X.pdf", reversed, exists(["Two/X.pdf"]))).toEqual({ id: F, action: "adopt" });
+			expect(chooseInstance(F, "Two/Y.pdf", reversed, exists(["Two/Y.pdf"]))).toEqual({ id: `${F}-2`, action: "adopt" });
+		});
+
+		it("more shared folders win over fewer", () => {
+			const c = [
+				{ id: F, paths: ["P/One/X.pdf"] },
+				{ id: `${F}-2`, paths: ["P/Two/X.pdf"] },
+			];
+			expect(chooseInstance(F, "Q/Two/X.pdf", c, exists(["Q/Two/X.pdf"]))).toEqual({ id: `${F}-2`, action: "adopt" });
+		});
+
+		it("an ink with several old names is scored by the one nearest this path", () => {
+			const c = [
+				{ id: `${F}-2`, paths: ["One/Y.pdf"] },
+				{ id: F, paths: ["Old/A.pdf", "One/X.pdf"] },
+			];
+			expect(chooseInstance(F, "Two/X.pdf", c, exists(["Two/X.pdf"]))).toEqual({ id: F, action: "adopt" });
+		});
+
+		it("a tie of every ink adopts the first, as before: never blank, never the last", () => {
+			expect(chooseInstance(F, "Two/Z.pdf", one, exists(["Two/Z.pdf"]))).toEqual({ id: F, action: "adopt" });
+			const reversed = [...one].reverse();
+			expect(chooseInstance(F, "Two/Z.pdf", reversed, exists(["Two/Z.pdf"]))).toEqual({ id: `${F}-2`, action: "adopt" });
+		});
+
+		it("a tie among the best adopts the first of those, never a worse ink listed before them", () => {
+			const worse = { id: F, paths: ["One/Q.pdf"] };
+			const a = { id: `${F}-2`, paths: ["A/Y.pdf"] };
+			const b = { id: `${F}-3`, paths: ["B/Y.pdf"] };
+			expect(chooseInstance(F, "Two/Y.pdf", [worse, a, b], exists(["Two/Y.pdf"]))).toEqual({ id: `${F}-2`, action: "adopt" });
+			expect(chooseInstance(F, "Two/Y.pdf", [worse, b, a], exists(["Two/Y.pdf"]))).toEqual({ id: `${F}-3`, action: "adopt" });
+		});
+
+		it("ink a living file claims never wins by its name", () => {
+			const c = [
+				{ id: F, paths: ["One/Y.pdf"] },
+				{ id: `${F}-2`, paths: ["Old/Q.pdf"] },
+			];
+			expect(chooseInstance(F, "Two/Y.pdf", c, exists(["One/Y.pdf", "Two/Y.pdf"]))).toEqual({ id: `${F}-2`, action: "adopt" });
+		});
+	});
 });

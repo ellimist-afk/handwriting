@@ -76,6 +76,7 @@ function fakePlugin(initialDisk: Record<string, unknown>, pageIdFor: Map<string,
 	plugin.app = {
 		workspace: { onLayoutReady: () => {}, iterateAllLeaves: () => {} },
 		vault: {
+			adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) },
 			getFileByPath: (path: string) => (pageIdFor.has(path) ? { path } : null),
 		},
 		metadataCache: {

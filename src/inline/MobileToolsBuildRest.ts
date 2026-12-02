@@ -7,6 +7,7 @@ import { onPenToolsChanged } from "./PenToolsMode";
 import { DEFAULT_PEN, HIGHLIGHTER_PEN } from "../ink/PenStyle";
 import { installMethods } from "./InstallMethods";
 import { collapsedSession, liveStrips, type MobileToolsHost, type MobileToolsOptions, multToPx, paintValue, pxToMult, type SliderParts, type MobileTools } from "./MobileTools";
+import { tl } from "../i18n/tl";
 
 declare module "./MobileTools" {
 	interface MobileTools {
@@ -22,7 +23,7 @@ declare module "./MobileTools" {
 		// The collapsed form: one small pen button that brings the strip back.
 		this.pill = parent.createEl("button", {
 			cls: "handwriting-pen-pill",
-			attr: { "aria-label": "Pen tools", type: "button" },
+			attr: { "aria-label": tl("Pen tools"), type: "button" },
 		});
 		// Obsidian's mobile swipe recogniser ignores touch-action and stands down only for a target under
 		// `data-ignore-swipe`, so a finger dragging the pill would also open a sidebar or the palette.
@@ -125,7 +126,7 @@ declare module "./MobileTools" {
 			cls: "handwriting-recording-dot",
 			attr: {
 				"aria-label":
-					"from Alan: records how your pen behaves - nothing from your notes 🙈 press and hold to stop",
+					tl("from Alan: records how your pen behaves - nothing from your notes 🙈 press and hold to stop"),
 			},
 		});
 		// Obsidian's tooltip machinery answers MOUSE hover only - a hovering
@@ -159,7 +160,7 @@ declare module "./MobileTools" {
 		this.recordingDot.addEventListener("pointercancel", cancelHold);
 		const collapse = this.face.createEl("button", {
 			cls: "handwriting-mobile-tool handwriting-tools-collapse",
-			attr: { "aria-label": "Collapse pen tools", type: "button" },
+			attr: { "aria-label": tl("Collapse pen tools"), type: "button" },
 		});
 		this.collapseBtn = collapse;
 		setIcon(collapse, "chevron-right");
@@ -184,7 +185,7 @@ declare module "./MobileTools" {
 		// empty elements and no chevron.
 		this.moreBtn = this.face.createEl("button", {
 			cls: "handwriting-mobile-tool handwriting-tools-more",
-			attr: { "aria-label": "More tools", type: "button" },
+			attr: { "aria-label": tl("More tools"), type: "button" },
 		});
 		setIcon(this.moreBtn, "chevron-down");
 		if (!this.moreBtn.querySelector("svg")) this.moreBtn.setText("v");
@@ -196,8 +197,8 @@ declare module "./MobileTools" {
 		});
 		this.moreRow = this.face.createDiv({ cls: "handwriting-mobile-tools-more" });
 		// THE RECORDING DOT SITS AT THE ROW'S FAR END, not beside the grip
-		// (alan, 2026-09-06: "it already has a pulse, probably move it to
-		// trailing or far edge"). It is BUILT up with the grip because the
+		// (2026-09-06: it already has a pulse, so it moves to the
+		// trailing or far edge). It is BUILT up with the grip because the
 		// shared tooltip has to be wired before the buttons are made, and
 		// MOVED here, once every element that precedes it exists. Nothing
 		// else changes: `layoutOverflow` prices it by `offsetWidth` and not
@@ -241,11 +242,11 @@ declare module "./MobileTools" {
 			// put together. Unrotated it is one row across the pop's own
 			// width: the same range, the same step, more travel than the
 			// rotated slot ever had, and a pop that is dramatically shorter
-			// hanging over the page. "It's supposed to be small and out of
-			// the way, the UI, that's why people like it" (alan, 2026-09-05).
+			// hanging over the page. The UI is meant to be small and out of
+			// the way, which is why people like it (2026-09-05).
 			//
-			// A READOUT, on the owner's ruling of 2026-09-06 ("as well", asked
-			// whether the number should come back with the rest) - the thumb's
+			// A READOUT, by ruling of 2026-09-06 (the number comes back along
+			// with the rest) - the thumb's
 			// own position is feedback, but it is not a number, and "if the
 			// number is there then it is easier to set on ones liking", "it
 			// will be difficult to remember one like" (a second user, the same
@@ -310,7 +311,7 @@ declare module "./MobileTools" {
 			input.addEventListener("change", () => onValue(Number(input.value), true));
 			return parts;
 		};
-		this.slider = dropSlider("Eraser size", "3", "64", "1", (v, c) =>
+		this.slider = dropSlider(tl("Eraser size"), "3", "64", "1", (v, c) =>
 			this.host.setEraserRadiusPx(v, c)
 		);
 		// The eraser's pop leads with its behavior: Stroke deletes what the
@@ -333,8 +334,8 @@ declare module "./MobileTools" {
 				});
 				return el;
 			};
-			this.strokeChip = chip("Stroke", true);
-			this.reticleChip = chip("Reticle", false);
+			this.strokeChip = chip(tl("Stroke"), true);
+			this.reticleChip = chip(tl("Reticle"), false);
 		}
 		// Bounds are the OLD slider's own multiplier range (0.3-3) times the
 		// pen's base width, so dragging to either end of this px slider
@@ -344,7 +345,7 @@ declare module "./MobileTools" {
 		// pen's whole range is under 6px, where 0.1px is already a finer
 		// grain than the eye can place, and it reads as a round number.
 		this.penSlider = dropSlider(
-			"Pen size",
+			tl("Pen size"),
 			String(multToPx(0.3, DEFAULT_PEN.baseWidth)),
 			String(multToPx(3, DEFAULT_PEN.baseWidth)),
 			// A grid from this fractional min (0.66) never lands exactly on the
@@ -362,11 +363,11 @@ declare module "./MobileTools" {
 		// shared range. The top is the whole pixel above the "Ink size: bold"
 		// step (1.8 x 16 = 28.8px): a lower top made the pop read 24px for a
 		// line drawn 28.8px wide, and a touch on the slider then shrank it
-		// (Alan, 2026-10-04: the slider reaches 29px, the size is not capped).
+		// (2026-10-04: the slider reaches 29px, the size is not capped).
 		// Step 1px, same grain as the eraser's own integer-px slider, over
 		// a 4-29px span wide enough to want it.
 		this.hlSlider = dropSlider(
-			"Highlighter size",
+			tl("Highlighter size"),
 			String(multToPx(0.25, HIGHLIGHTER_PEN.baseWidth)),
 			String(Math.ceil(multToPx(1.8, HIGHLIGHTER_PEN.baseWidth))),
 			"1",

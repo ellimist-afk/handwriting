@@ -383,7 +383,7 @@ export const liveRouters = new Set<InlinePenRouter>();
 /**
  * Is a hand on the glass on ANY open ink surface?
  *
- * The 1.4.12 ruling ("hide the mouse reticle when a finger or pen is active")
+ * The 1.4.12 ruling (the mouse reticle hides while a finger or pen is active)
  * read one surface's router, because the router is per-surface: with two panes
  * side by side, a finger writing in pane A left the mouse's ring lit in pane
  * B - the same marker-for-a-pointer-nobody-is-using the ruling was about.

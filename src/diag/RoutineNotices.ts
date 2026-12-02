@@ -1,10 +1,9 @@
 /**
- * Whether the routine success toasts are shown (alan, 2026-09-09).
+ * Whether the routine success toasts are shown (2026-09-09).
  *
- * Alan asked for most toasts to move to diagnostics — "just hide it behind
- * dev mode" — and approved root's scope with "yes perfect": tool, colour,
- * size and mode announcements, routine copied/pasted counts and internal
- * status become diagnostic-only. Anything carrying a failure, a no-op
+ * Most toasts moved to diagnostics, behind dev mode: tool, colour, size and
+ * mode announcements, routine copied/pasted counts and internal status are
+ * diagnostic-only. Anything carrying a failure, a no-op
  * explanation, an undo or a recovery path keeps notifying, and `Notice` is
  * never suppressed globally.
  *
@@ -20,7 +19,7 @@
  *
  * NOT the session switch in `DiagSwitch.ts`. That one is scoped to a
  * recording session and is flipped by a command; `devDiagnostics` is the
- * thing a user turns on in settings and the thing Alan meant by "dev mode".
+ * thing a user turns on in settings, the "dev mode" above.
  * The two are independent — the setting has never primed the session switch
  * — so a routine toast must not read `diagnosticsEnabled()`.
  */

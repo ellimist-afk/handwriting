@@ -189,8 +189,8 @@ describe("the second device follows an id edit made on the first, the sync's wri
 
 		const moved: string[] = [];
 		const real = r.store.keepAsideUnder.bind(r.store);
-		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
-			const out = await real(from, to, own, named);
+		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
+			const out = await real(from, to, own, named, copy);
 			moved.push(`${from} ${out.kind}${out.kind === "moved" ? ` to ${out.to}` : ""}`);
 			return out;
 		});

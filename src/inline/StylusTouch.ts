@@ -72,7 +72,7 @@ interface SizedTouch {
  * hovering, which is the "palm placed before pen" rule - but Pencil hover
  * only exists on recent iPads, so on the rest the palm lands with no pen
  * signal at all, reaches the contenteditable, and brings the keyboard up
- * before a single stroke (alan, iPad, 2026-08-27). Contact size is the one
+ * before a single stroke (iPad, 2026-08-27). Contact size is the one
  * signal available at that moment.
  *
  * Mixed events pass, same reasoning as the stylus rule: eating a batch that

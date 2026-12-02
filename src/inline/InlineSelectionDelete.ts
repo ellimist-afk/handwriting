@@ -1,5 +1,6 @@
 import type { InkOp } from "./InkHistory";
 import type { InlineInkStore } from "./InlineInkStore";
+import { tl } from "../i18n/tl";
 
 type RemoveOp = Extract<InkOp, { type: "remove" }>;
 type DeleteKey = "Delete" | "Backspace";
@@ -41,12 +42,12 @@ export type DeleteSelectionOutcome =
  */
 export function lassoDeleteNotice(outcome: DeleteSelectionOutcome): string | null {
 	if (outcome.kind === "deleted") return null;
-	if (outcome.kind === "empty") return "Handwriting: lasso some ink first";
+	if (outcome.kind === "empty") return tl("Handwriting: lasso some ink first");
 	// Says what happened and what is true NOW. No blame, and no "try again":
 	// re-lassoing the same strokes fails the same way, so telling the user to
 	// retry would waste their time. The selection is deliberately still on
 	// screen, which is the one thing that lets them do anything else with it.
-	return "Handwriting: could not remove the selected ink - the lasso has been kept";
+	return tl("Handwriting: could not remove the selected ink - the lasso has been kept");
 }
 
 /** Remove exactly the selected strokes and capture enough state for undo. */

@@ -27,6 +27,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { codeOnly } from "./CodeOnly";
+import { EN } from "./i18n/en";
 
 const ALL_TS = import.meta.glob("/src/**/*.ts", {
 	query: "?raw",
@@ -62,9 +63,12 @@ const RENAMED: [id: string, name: string][] = [
 	["open-pen-diagnostics", "Diagnostics: open pen probe"],
 ];
 
+// Shown only with diagnostics on, so its name stays English outside the table.
+const LEFT_ENGLISH = new Set(["open-pen-diagnostics"]);
+
 describe("command palette: surviving ids carry the renamed labels", () => {
 	it.each(RENAMED)("%s -> %j", (id, name) => {
-		expect(MAIN).toMatch(idThenName(id, name));
+		expect(MAIN).toMatch(idThenName(id, name, !LEFT_ENGLISH.has(id)));
 	});
 });
 
@@ -90,11 +94,14 @@ it("the commands taken out of the palette no longer have an addCommand block", (
 });
 
 /**
- * `id: "<id>", name: "<name>"` - the exact pairing every addCommand block in
+ * `id: "<id>", name: tl("<name>")` (or `name: "<name>"` when left English) - the
+ * exact pairing every addCommand block in
  * main.ts writes, whitespace-tolerant (`\s` crosses the newline between the
  * two properties) so reformatting the file cannot break this on its own.
  */
-function idThenName(id: string, name: string): RegExp {
+function idThenName(id: string, name: string, routed: boolean): RegExp {
+	if (routed) expect(EN, `${name} is an English table entry`).toContain(name);
 	const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return new RegExp(`id:\\s*"${esc(id)}"\\s*,\\s*name:\\s*"${esc(name)}"`);
+	const shown = routed ? `tl\\("${esc(name)}"\\)` : `"${esc(name)}"`;
+	return new RegExp(`id:\\s*"${esc(id)}"\\s*,\\s*name:\\s*${shown}`);
 }

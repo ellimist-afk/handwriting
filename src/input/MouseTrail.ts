@@ -5,7 +5,7 @@
  * with one and the stroke carries a one-pixel staircase along its entire
  * length - not hand tremor but the sensor's grid, rendered faithfully by a
  * pipeline whose flattening tolerance is a quarter pixel, and magnified by
- * however far the page is zoomed (alan, on a pdf at 187%, 2026-08-30).
+ * however far the page is zoomed (a PDF at 187%, 2026-08-30).
  *
  * This is a deliberate, narrow exception to the rule in Smoothing.ts that
  * canonical point data stays the real pen data. That rule exists so no filter

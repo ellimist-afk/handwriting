@@ -363,7 +363,7 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name, inside the g
 		s.close(pane.root);
 		vi.useRealTimers();
 		expectDeletedInkTrashed(v, deleted);
-		await expectBlank(v, NAME);
+		await expectOpens(v, NAME, deleted, ["ink-0"]);
 	});
 
 	it("a quit inside the grace after the rename, the copy has no ink: the next session keeps the ink of its bytes on the name, and the copy opens with it", async () => {
@@ -509,6 +509,7 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name, inside the g
 		await vi.advanceTimersByTimeAsync(1_000);
 		await deleteName(s);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.trashInk(), "the moved file's ink went to the trash").toEqual([]);
 		expect(v.sidecar(deleted)?.pdfPaths).toEqual(["Form moved.pdf"]);
@@ -527,7 +528,7 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name, inside the g
 		await s.store.flush();
 		vi.useRealTimers();
 		expectDeletedInkTrashed(v, deleted);
-		await expectBlank(v, NAME);
+		await expectOpens(v, NAME, deleted, ["ink-0"]);
 	});
 });
 
@@ -623,6 +624,7 @@ describe("a same-bytes copy renamed onto a just-deleted PDF's name: more doors a
 		expect(s.pdfStore.pendingClaims().get(NAME)?.has(MOVED), "precondition: the deleted file's new name did not exist at the delete").toBe(false);
 		await s.renameFile(COPY, NAME);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(deleted)?.pdfPaths, "the deleted PDF's ink did not follow its own new name").toEqual([MOVED]);
 		expect(v.trashInk(), "ink went to the trash").toEqual([]);
@@ -745,6 +747,7 @@ describe("a same-bytes copy renamed onto any other name inside the grace", () =>
 		expect(s.pdfStore.pendingClaims().get(NAME)?.has(MOVED), "precondition: the new name did not exist at the delete").toBe(false);
 		await s.renameFile(MOVED, "Form final.pdf");
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.trashInk(), "ink went to the trash").toEqual([]);
 		expect(v.sidecar(deleted)?.pdfPaths, "the deleted PDF's ink did not follow its own new name's rename").toEqual(["Form final.pdf"]);

@@ -54,6 +54,7 @@ import { installMethods } from "./inline/InstallMethods";
 import { createFreshFile } from "./export/CreateFreshFile";
 import { DiagnosticTextModal } from "./diag/DiagnosticTextModal";
 import { stripMarkdownExtension } from "./util/MarkdownPath";
+import { tl } from "./i18n/tl";
 
 const source = snipsSource.replace(/\r\n/g, "\n");
 
@@ -95,7 +96,8 @@ expect(SNIP_BACKLINK_BLOCK).toContain("generateMarkdownLink");
 const js = (code: string): string => transformSync(code, { loader: "ts", target: "es2022" }).code;
 
 type Deps = Record<string, unknown>;
-const build = (code: string, deps: Deps): unknown => {
+const build = (code: string, given: Deps): unknown => {
+	const deps: Deps = { tl, ...given };
 	const names = Object.keys(deps);
 	return new Function(...names, js(code))(...names.map((n) => deps[n]));
 };

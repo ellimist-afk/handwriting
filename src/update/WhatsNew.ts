@@ -1,3 +1,4 @@
+import { tl } from "../i18n/tl";
 /**
  * The notes each version shows once, on the first launch after the update.
  *
@@ -134,16 +135,16 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 	"1.4.13": [
 		"slides added!!",
 		"data safety 2.0",
-		// ALAN'S OWN LINE, TYPED BY HIM AND SIGNED BY HIM (2026-09-09 23:32, at
+		// A SIGNED LINE, KEPT WORD FOR WORD AS TYPED (2026-09-09 23:32,
 		// recorded at source). It is a direct
-		// message from him to his readers asking for a reply, and the
+		// message to readers asking for a reply, and the
 		// informality is the point: lowercase throughout, no trailing period,
-		// `-alan` with no space after the hyphen. Do not capitalise it, do not
+		// the sign-off with no space after the hyphen. Do not capitalise it, do not
 		// punctuate it, do not expand "changes" into a description.
 		//
-		// NO PERIOD HERE IS NOT AN OVERSIGHT. He ruled trailing periods back
+		// NO PERIOD HERE IS NOT AN OVERSIGHT. Trailing periods were ruled back
 		// ON for the delete-all refusal sentences the same day; that ruling was
-		// about those strings and he typed this one bare.
+		// about those strings, and this one was typed bare.
 		"ink pressure changes (let me know how it feels -alan)",
 		"pdf ink color setting added",
 		"cursor fixes",
@@ -245,6 +246,17 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"performance fixes",
 		"pdf ink+highlight + export fixes",
 		"many ink safety fixes",
+	],
+	"1.5.3": [
+		"ink restore ui added",
+		"color selected ink",
+		"pdf shape snap",
+		"blank line ink fixes",
+		"pdf rename (icloud) + sync + export fixes",
+		"save sync fixes",
+		"slides sync fix",
+		"ipad stutter fix (ty myhades)",
+		"many more ink sync safety fixes",
 	],
 };
 
@@ -375,7 +387,7 @@ function notesSince(
 
 /** The one true wording for how many older groups got folded away. */
 function collapsedNoticeText(count: number): string {
-	return `and ${count} earlier update${count === 1 ? "" : "s"}`;
+	return tl("and {count} earlier update{value}", { count, value: count === 1 ? "" : "s" });
 }
 
 /**
@@ -429,7 +441,7 @@ export function whatsNewFragment(
 	groups?: NotesGroup[]
 ): DocumentFragment {
 	const frag = createFragment();
-	frag.createDiv({ cls: "handwriting-whats-new-title", text: `Handwriting ${version}` });
+	frag.createDiv({ cls: "handwriting-whats-new-title", text: tl("Handwriting {version}", { version }) });
 	if (groups && (groups.length > 1 || groups.some((g) => g.version !== "" && g.version !== version))) {
 		groups.forEach((group, i) => {
 			if (group.collapsedCount !== undefined) {

@@ -13,6 +13,7 @@ import { PageBox, snipViewport } from "./PageMap";
 import { wholePageCanvasOf } from "./PdfViewerProbe";
 import { installMethods } from "../inline/InstallMethods";
 import type { SnipResult, PdfInkController } from "./PdfInkController";
+import { tl } from "../i18n/tl";
 
 declare module "./PdfInkController" {
 	interface PdfInkController {
@@ -185,25 +186,25 @@ const SELECTION_GRAB_PAD_PX = 8;
 	async function snipSelection(this: PdfInkController): Promise<SnipResult> {
 		const page = this.selectionPage;
 		const b = this.selectionBounds(page);
-		if (!b) return { ok: false, reason: "nothing is selected to snip" };
+		if (!b) return { ok: false, reason: tl("nothing is selected to snip") };
 		const probed = this.probe();
 		if (!probed || probed.scaleFactor === null) {
-			return { ok: false, reason: "the PDF viewer could not be read" };
+			return { ok: false, reason: tl("the PDF viewer could not be read") };
 		}
 		const pageEl = this.pageElement(probed.scroller, page);
-		if (!pageEl) return { ok: false, reason: `page ${page} is not in the viewer` };
+		if (!pageEl) return { ok: false, reason: tl("page {page} is not in the viewer", { page }) };
 		const wPx = pageEl.clientWidth;
 		const hPx = pageEl.clientHeight;
-		if (wPx <= 0 || hPx <= 0) return { ok: false, reason: `page ${page} has no size on screen` };
+		if (wPx <= 0 || hPx <= 0) return { ok: false, reason: tl("page {page} has no size on screen", { page }) };
 		// `pageWidthPt` is also where a rotation is noticed - the aspect flips
 		// against the cached size - so it runs before the rotation check, and
 		// the height comes from the same cache rather than from the box: for
 		// a rotated page the box is the WRONG shape, which is the whole point.
 		const wPt = this.pageWidthPt(page, wPx, hPx, probed.scaleFactor);
 		const size = this.pageSize.get(page);
-		if (wPt <= 0 || !size) return { ok: false, reason: `page ${page} has not settled yet` };
+		if (wPt <= 0 || !size) return { ok: false, reason: tl("page {page} has not settled yet", { page }) };
 		if (this.rotated.has(page)) {
-			return { ok: false, reason: `page ${page} is rotated, and ink on a rotated page is not supported` };
+			return { ok: false, reason: tl("page {page} is rotated, and ink on a rotated page is not supported", { page }) };
 		}
 		// The viewer's whole-page canvas sets the snip's resolution: `k` is its
 		// backing pixels per point, and both the crop out of it and the output
@@ -215,7 +216,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 		const k = pageCanvas && pageCanvas.width > 0 ? pageCanvas.width / wPt : null;
 		const pxPerPt = k ?? (wPx / wPt) * (this.win.devicePixelRatio || 1);
 		const vp = snipViewport(b, 8, wPt, size.hPt, pxPerPt, MAX_SNIP_PX);
-		if (!vp) return { ok: false, reason: "the selection lies off the page" };
+		if (!vp) return { ok: false, reason: tl("the selection lies off the page") };
 		const out = createEl("canvas");
 		// Set inside the painter below; asserted so the finally still reads it.
 		let hl = null as HTMLCanvasElement | null;
@@ -223,7 +224,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 			out.width = Math.max(1, Math.round((vp.x1 - vp.x0) * vp.scale));
 			out.height = Math.max(1, Math.round((vp.y1 - vp.y0) * vp.scale));
 			const ctx = out.getContext("2d");
-			if (!ctx) return { ok: false, reason: "the image could not be drawn" };
+			if (!ctx) return { ok: false, reason: tl("the image could not be drawn") };
 			ctx.fillStyle = "#ffffff";
 			ctx.fillRect(0, 0, out.width, out.height);
 			if (pageCanvas && k !== null) {
@@ -280,7 +281,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 				}
 			});
 			const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
-			if (!blob) return { ok: false, reason: "the image could not be encoded" };
+			if (!blob) return { ok: false, reason: tl("the image could not be encoded") };
 			return { ok: true, bytes: new Uint8Array(await blob.arrayBuffer()), pageNumber: page };
 		} finally {
 			// The backing store is the size of the cap; released now rather
@@ -321,7 +322,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 	/**
 	 * A TOOL change puts a selection away too, not just the next contact.
 	 * Design §5o: leaving a lasso outline live after the strip's tool
-	 * changed read as "the lasso selector remains" (Alan, device finding
+	 * changed read as a lasso selector left behind (device finding
 	 * 2026-09-02) - only the next non-lasso pen contact cleared it before.
 	 */
 	function dissolveSelection(this: PdfInkController): void {
@@ -467,14 +468,14 @@ const SELECTION_GRAB_PAD_PX = 8;
 		// to undo here - only something to say, in the sentence the note
 		// surface's command already says for the same state.
 		if (n === 0) {
-			this.notify("Handwriting: lasso some ink first");
+			this.notify(tl("Handwriting: lasso some ink first"));
 			return;
 		}
 		// 1.4.6-design.md 5m/AF6: this said "copied 1 stroke" / "copied N
 		// strokes", new prose next to cutSelectionCommand's "cut N
 		// stroke(s)" below - the wording the note command already uses.
 		// Reused verbatim, not recomposed.
-		this.notify(`Handwriting: copied ${n} stroke(s)`);
+		this.notify(tl("Handwriting: copied {n} stroke(s)", { n }));
 		this.refreshStrip();
 	}
 
@@ -503,7 +504,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 			return false;
 		}
 		const deleted = this.deleteSelection();
-		if (!deleted) this.notify("Handwriting: lasso some ink first");
+		if (!deleted) this.notify(tl("Handwriting: lasso some ink first"));
 		return deleted;
 	}
 
@@ -514,7 +515,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 			return;
 		}
 		const n = this.cutSelection();
-		this.notify(n > 0 ? `Handwriting: cut ${n} stroke(s)` : "Handwriting: lasso some ink first");
+		this.notify(n > 0 ? tl("Handwriting: cut {n} stroke(s)", { n }) : tl("Handwriting: lasso some ink first"));
 	}
 
 	/**
@@ -524,7 +525,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 	 * resume by itself, so this is the one that asks for the retry.
 	 */
 	function notifyUnidentified(this: PdfInkController): void {
-		this.notify("Handwriting: still identifying this PDF - try again in a moment");
+		this.notify(tl("Handwriting: still identifying this PDF - try again in a moment"));
 	}
 
 	/**
@@ -572,12 +573,12 @@ const SELECTION_GRAB_PAD_PX = 8;
 		if (clipboardSize() === 0) return;
 		// Before pasteInk, so a refused paste mints no ids and counts no stagger.
 		if (inkCopiedFrom() !== "pdf") {
-			this.notify("Handwriting: that ink was copied from a note - paste it on a note.");
+			this.notify(tl("Handwriting: that ink was copied from a note - paste it on a note."));
 			return;
 		}
 		const pasted = pasteInk(id, null, this.documentFile());
 		if (pasted.some((st) => st.page === undefined)) {
-			this.notify("Handwriting: that ink was copied from a note - paste it on a note.");
+			this.notify(tl("Handwriting: that ink was copied from a note - paste it on a note."));
 			return;
 		}
 		// Ink copied from a longer PDF can name a page this one does not have.
@@ -590,7 +591,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 		const lastPage = Math.max(...pasted.map((st) => st.page!));
 		if (pageCount > 0 && lastPage > pageCount) {
 			this.notify(
-				`Handwriting: that ink is on page ${lastPage}, and this PDF has ${pageCount} - nothing was pasted.`
+				tl("Handwriting: that ink is on page {lastPage}, and this PDF has {pageCount} - nothing was pasted.", { lastPage, pageCount })
 			);
 			return;
 		}
@@ -609,7 +610,7 @@ const SELECTION_GRAB_PAD_PX = 8;
 		const box = this.selected.length > 0 ? this.frameBox(this.selectionPage) : null;
 		if (box) this.drawLasso(box);
 		const n = pasted.length;
-		this.notify(n === 1 ? "Handwriting: pasted 1 stroke" : `Handwriting: pasted ${n} strokes`);
+		this.notify(n === 1 ? tl("Handwriting: pasted 1 stroke") : tl("Handwriting: pasted {n} strokes", { n }));
 	}
 
 export function installPdfSelection(proto: PdfInkController): void {

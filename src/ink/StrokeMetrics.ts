@@ -11,7 +11,7 @@ function round2(n: number): number {
  * A stat with no samples did not measure zero - nothing measured it.
  *
  * `frame 0/0ms` printed for every inline stroke while a flicker was being
- * hunted with exactly that number (alan, hardware, 2026-08-30). It reads as
+ * hunted with exactly that number (hardware, 2026-08-30). It reads as
  * "frames were perfect", which is the failure mode where a dead instrument is
  * indistinguishable from a clean result. Say which one it is. Landed on the
  * release line for 1.3.9; folded back here so the public tree never loses it.
@@ -344,7 +344,7 @@ export class StrokeMetrics {
 		// "pred on" - including strokes drawn with the setting off, which
 		// then read as prediction running and producing nothing. It sent a
 		// flicker hunt after a feature that was not even switched on
-		// (alan, hardware, 2026-08-30).
+		// (hardware, 2026-08-30).
 		this.predMode = "off";
 		this.predApi = "unknown";
 		this.predCapMs = 0;

@@ -31,9 +31,12 @@ import { PEN_INK_TOGGLE } from "../inline/MobileTools";
 import { PenCommandHost, penOnOff, togglePenInput } from "../inline/PenCommand";
 import { FORK_COPY_PLACEHOLDER, ForkHost, forkHostFor, refreshForks } from "../persistence/ForkResolution";
 import { ForkResolutionModal } from "../persistence/ForkResolutionModal";
+import { FIND_INK_WORDS } from "../recover/FindInk";
+import { openFindInk } from "../recover/FindInkModal";
 import { runDetached } from "../util/Detached";
 import { installMethods } from "../inline/InstallMethods";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -58,10 +61,9 @@ interface RegisterCommandsDeps {
 }
 
 	function registerCommands(this: HandwritingPlugin, { TRACE_UPLOAD_URL, loadedBuild, penInkCommandHost, penToggleNoticeText, platformOs, showPenToggleNotice, showEraserToggleNotice, showLassoToggleNotice, showSpaceToggleNotice, showPanToggleNotice, showMouseInkToggleNotice }: RegisterCommandsDeps): void {
-		// THE ONE PEN COMMAND (1.4.12). Alan, 2026-09-05: "there are two of
-		// these Handwriting: Pen and Handwriting: toggle pen input on/off - i
-		// think that's stupid there should only be one" -> "Pen on / off like
-		// Mouse on / off". This kept the `inline-tool-pen` id, so a hotkey
+		// THE ONE PEN COMMAND (1.4.12, 2026-09-05): "Handwriting: Pen" and
+		// "Handwriting: toggle pen input on/off" became one command, "Pen on /
+		// off", named like "Mouse on / off". This kept the `inline-tool-pen` id, so a hotkey
 		// bound to the old `Pen` still resolves; `pen-ink-toggle` left the
 		// palette entirely, and only the palette - see `penInkCommandHost`
 		// above and the `setRetiredCommandAction` call below for the strip's
@@ -73,7 +75,7 @@ interface RegisterCommandsDeps {
 		// this command IS that toggle now, so it does not get a seventh.
 		this.addCommand({
 			id: "inline-tool-pen",
-			name: "Pen on / off",
+			name: tl("Pen on / off"),
 			callback: () => {
 				// The toggle itself is NOT gated - `penOnOff` is what flips the
 				// pen and it returns the new state. Only the toast is routine.
@@ -89,7 +91,7 @@ interface RegisterCommandsDeps {
 		// selection, so it stays off until someone without a pen asks for it.
 		this.addCommand({
 			id: "mouse-ink-toggle",
-			name: "Mouse on / off",
+			name: tl("Mouse on / off"),
 			// DECISION, "button should become the truth" addendum (2026-09-05):
 			// on a pen-less device with a tool lit, this command's OFF press is
 			// a NO-OP for whether the mouse actually draws. `mouseActsAsPen`
@@ -113,25 +115,24 @@ interface RegisterCommandsDeps {
 				// settings switch was the other, until 1.4.20 took the row
 				// out). Asking for the mode BY NAME is
 				// what earns a place in data.json; the strip's quiet arm and
-				// put-down do not, and no longer get one - alan, 2026-09-04,
-				// "dont persist a quiet arm". See MouseInk.ts for the reports
+				// put-down do not, and no longer get one (2026-09-04: a quiet
+				// arm is not persisted). See MouseInk.ts for the reports
 				// that ruling came out of.
 				this.settings.mouseInk = on;
 				runDetached(this.persistSettings(), "save the mouse ink setting");
 				// Turning mouse ink on IS declaring yourself a pen person: the
 				// strip appears without waiting for hardware that never comes.
-				// Off puts the nib light out instead (alan, 2026-09-03: dark
-				// "until you touch with your pen", and off "at any point").
+				// Off puts the nib light out instead (2026-09-03: dark until
+				// the pen touches, and off at any point).
 				// Both surfaces' strip buttons route here rather than
 				// touching the mode themselves - their hosts execute this
 				// command - so this one branch covers the strip, the palette
 				// and the hotkey alike - see `applyMouseInkUiFanout` for both
 				// halves and why each needs what it calls.
 				this.applyMouseInkUiFanout(on);
-				// NAMES THE STATE - not a device, not a tool (alan,
-				// 2026-09-05: "maybe Handwriting: ink" "instead of
-				// handwriting: pen when you select handwriting: mouse in
-				// command palette").
+				// NAMES THE STATE - not a device, not a tool (2026-09-05:
+				// "Handwriting: ink" in place of "Handwriting: pen" after the
+				// palette's mouse command).
 				//
 				// This used to name the TOOL the mouse had picked up, under
 				// the 2026-08-31 ruling that a pen holding the highlighter
@@ -148,7 +149,7 @@ interface RegisterCommandsDeps {
 				//
 				// The OFF word is unchanged, and `tipModeOffNotice` matches
 				// it deliberately - read its doc comment before editing it.
-				showMouseInkToggleNotice(on ? "Handwriting: ink" : "Handwriting: cursor");
+				showMouseInkToggleNotice(on ? tl("Handwriting: ink") : tl("Handwriting: cursor"));
 			},
 		});
 		// THE ONLY WAY A PERSON CAN REACH A PRESERVED FORK. Adoption keeps both
@@ -180,14 +181,24 @@ interface RegisterCommandsDeps {
 					// A restored page goes through the open note or PDF that
 					// holds it, so the screen shows it and the next save keeps it.
 					restoreOpen: async (pageId, data) => {
+						// Asked again after the copy: a pane that went mid-gesture meanwhile is not handed the ink.
+						if (host.pdfPaneBusy?.(pageId) === true) throw new Error("a pane on the PDF is mid-gesture");
+						// A note on the page whose file is still read holds ink drawn since in memory only: not handed the page.
+						const reading = inlineInk.pathForPageId(pageId);
+						if (reading !== null && !inlineInk.isLoaded(reading) && !inlineInk.isDamagedLocked(reading)) throw new Error("a note on the page is still read");
 						const path = await inlineInk.restoreRevision(pageId, data);
 						if (path) {
+							// The note's ink undo steps go with the page they were made on.
+							inlineInk.renewHistoryIdentity(path);
 							inkExternallyReloaded(path);
 							return true;
 						}
 						if (this.pdfStore.restoreRevision(pageId, data)) {
 							for (const [root, controller] of this.pdfInk) {
-								if (this.pdfIds.get(root) === pageId) controller.refresh();
+								if (this.pdfIds.get(root) !== pageId) continue;
+								// The pane's undo steps go with the page they were made on.
+								controller.forgetHistory();
+								controller.refresh();
 							}
 						}
 						return false;
@@ -202,6 +213,11 @@ interface RegisterCommandsDeps {
 						this.pdfStore.generation(pageId) !== null &&
 						!this.pdfStore.inkReady(pageId) &&
 						!this.pdfStore.damagedLockLosesNothing(pageId, page),
+					// A pane on the PDF ink with a pen, erase, move, lasso or insert-space drag still on it.
+					pdfPaneBusy: (pageId) => {
+						for (const [root, controller] of this.pdfInk) if (this.pdfIds.get(root) === pageId && !controller.idle) return true;
+						return false;
+					},
 				});
 				// Every folder a page can be served from: a fork found at load
 				// is preserved beside the served copy, which need not be in the
@@ -215,13 +231,21 @@ interface RegisterCommandsDeps {
 				);
 			},
 		});
+		// Lists ink no page is showing; it writes nothing.
+		this.addCommand({
+			id: "find-orphaned-ink",
+			name: FIND_INK_WORDS.command,
+			callback: () => {
+				runDetached(openFindInk(this), "open the orphaned ink list");
+			},
+		});
 		for (const command of presentationCommands(
 			() => activeSlidesActions(typeof activeDocument === "undefined" ? document : activeDocument),
 			(target, action) => requestSlidesAction(this.app, target, action)
 		)) this.addCommand(command);
 		this.addCommand({
 			id: "slides-ink-toggle",
-			name: "Toggle slides ink",
+			name: tl("Toggle slides ink"),
 			callback: () => {
 				const on = !slidesInkEnabled();
 				this.settings.slidesInk = on;
@@ -229,14 +253,14 @@ interface RegisterCommandsDeps {
 				this.applySlidesInk(on);
 				new Notice(
 					on
-						? "Handwriting: slides ink on (start a presentation, then draw)"
-						: "Handwriting: slides ink off"
+						? tl("Handwriting: slides ink on (start a presentation, then draw)")
+						: tl("Handwriting: slides ink off")
 				);
 			},
 		});
 				this.addCommand({
 			id: "paper-cycle",
-			name: "Paper: none / lines / grid / dots",
+			name: tl("Paper: none / lines / grid / dots"),
 			callback: () => {
 				const next = nextPaperStyle(this.settings.paperStyle);
 				this.settings.paperStyle = next;
@@ -258,7 +282,7 @@ interface RegisterCommandsDeps {
 		// way to tell which of the three you are now on.
 		this.addCommand({
 			id: "canvas-note-override-cycle",
-			name: "Infinite canvas for this note",
+			name: tl("Infinite canvas for this note"),
 			checkCallback: (checking: boolean) => {
 				const file = this.app.workspace.getActiveFile();
 				// Markdown only: the override is a frontmatter key, and
@@ -283,7 +307,7 @@ interface RegisterCommandsDeps {
 		// The id does not move - a hotkey bound to it still resolves.
 		this.addCommand({
 			id: "toolbar-zoom-bar-toggle",
-			name: "Toolbar on / off",
+			name: tl("Toolbar on / off"),
 			callback: () => {
 				// Decided from what is ON SCREEN, not from the setting alone: under Auto on desktop the strip
 				// stays off until a pen is seen, and treating that as "on" saved "hide" with nothing to hide.
@@ -320,8 +344,8 @@ interface RegisterCommandsDeps {
 		clearGatedCommandActions();
 		this.gatedCommandDefs.clear();
 		// THE ONE ID THE PALETTE NO LONGER HOLDS, filed here because the strip
-		// still names it. `pen-ink-toggle` left the palette in 1.4.12 (alan:
-		// "there should only be one"), but the keyboard button's `commandId`,
+		// still names it. `pen-ink-toggle` left the palette in 1.4.12 (one pen
+		// command, not two), but the keyboard button's `commandId`,
 		// `DEFAULT_FOLD_ORDER` and every fold order already saved to disk are
 		// all written in it, so the button's `exec` still arrives with it in
 		// hand. `setRetiredCommandAction` answers it forever and is invisible
@@ -350,7 +374,7 @@ interface RegisterCommandsDeps {
 		};
 		addGatedCommand({
 			id: "inline-tool-eraser",
-			name: "Toggle eraser on / off",
+			name: tl("Toggle eraser on / off"),
 			callback: () => {
 				const on = !getInlineEraserMode();
 				setInlineEraserMode(on);
@@ -362,7 +386,7 @@ interface RegisterCommandsDeps {
 		// apple pencil and every mouse lacks one. Exclusive with the eraser.
 		addGatedCommand({
 			id: "inline-tool-lasso",
-			name: "Toggle lasso on / off",
+			name: tl("Toggle lasso on / off"),
 			callback: () => {
 				const on = !getInlineLassoMode();
 				setInlineLassoMode(on);
@@ -374,7 +398,7 @@ interface RegisterCommandsDeps {
 		// the tip, drag down to open room, drag up to close it. Pen exits.
 		addGatedCommand({
 			id: "inline-tool-space",
-			name: "Toggle insert space on / off",
+			name: tl("Toggle insert space on / off"),
 			callback: () => {
 				const on = !getInlineSpaceMode();
 				setInlineSpaceMode(on);
@@ -386,7 +410,7 @@ interface RegisterCommandsDeps {
 		// no way to move the page without marking it.
 		addGatedCommand({
 			id: "inline-tool-pan",
-			name: "Toggle pan on / off",
+			name: tl("Toggle pan on / off"),
 			callback: () => {
 				const on = !getInlinePanMode();
 				setInlinePanMode(on);
@@ -396,11 +420,11 @@ interface RegisterCommandsDeps {
 		});
 		addGatedCommand({
 			id: "eraser-size-cycle",
-			name: "Eraser size: next",
+			name: tl("Eraser size: next"),
 			callback: () => {
 				const next = nextEraserSize(getEraserRadiusPx());
 				runDetached(this.setEraserSize(next.radiusPx, next.name), "save the eraser size", () =>
-					new Notice("Handwriting: the eraser size changed, but the setting could not be saved")
+					new Notice(tl("Handwriting: the eraser size changed, but the setting could not be saved"))
 				);
 			},
 		});
@@ -423,21 +447,21 @@ interface RegisterCommandsDeps {
 		for (const step of INK_SIZE_STEPS) {
 			addGatedCommand({
 				id: `ink-size-${step.name}`,
-				name: `Ink size: ${step.name}`,
+				name: tl("Ink size: {name}", { name: step.name }),
 				callback: () => {
 					runDetached(this.setInkSize(step.mult, step.name), "save the ink size", () =>
-						new Notice("Handwriting: the ink size changed, but the setting could not be saved.")
+						new Notice(tl("Handwriting: the ink size changed, but the setting could not be saved."))
 					);
 				},
 			});
 		}
 		addGatedCommand({
 			id: "ink-size-cycle",
-			name: "Ink size: next",
+			name: tl("Ink size: next"),
 			callback: () => {
 				const next = nextInkSize(getInkSizeMult(getInlineTool()));
 				runDetached(this.setInkSize(next.mult, next.name), "save the ink size", () =>
-					new Notice("Handwriting: the ink size changed, but the setting could not be saved")
+					new Notice(tl("Handwriting: the ink size changed, but the setting could not be saved"))
 				);
 			},
 		});
@@ -453,15 +477,15 @@ interface RegisterCommandsDeps {
 				for (const name of names) {
 					addGatedCommand({
 						id: `ink-color-${name}`,
-						name: `Ink color: ${inkColorCommandLabel(name)}`,
+						name: tl("Ink color: {inkColorCommandLabel}", { inkColorCommandLabel: inkColorCommandLabel(name) }),
 						callback: () => {
 							const tool = getInlineTool();
 							const choice = colorsFor(tool).find((c) => c.name === name);
 							if (!choice) {
 								new Notice(
-									`Handwriting: the ${tool} has no ${name}. Its colors are ${colorsFor(tool)
+									tl("Handwriting: the {tool} has no {name}. Its colors are {colorsFor}.", { tool, name, colorsFor: colorsFor(tool)
 										.map((c) => c.name)
-										.join(", ")}.`
+										.join(", ") })
 								);
 								return;
 							}
@@ -471,7 +495,7 @@ interface RegisterCommandsDeps {
 							// for the nib that wears it, here like everywhere.
 							this.pickUpNib(tool);
 							runDetached(this.setInkColor(tool, choice.hex, choice.title ?? choice.name), "save the ink color", () =>
-								new Notice("Handwriting: the ink color changed, but the setting could not be saved.")
+								new Notice(tl("Handwriting: the ink color changed, but the setting could not be saved."))
 							);
 						},
 					});
@@ -484,12 +508,12 @@ interface RegisterCommandsDeps {
 				for (const [i, c] of HIGHLIGHTER_COLORS.entries()) {
 					addGatedCommand({
 						id: `highlighter-color-${c.name}`,
-						name: `Highlighter color: ${inkColorLabel("highlighter", i)}`,
+						name: tl("Highlighter color: {inkColorLabel}", { inkColorLabel: inkColorLabel("highlighter", i) }),
 						callback: () => {
 							const slot = colorsFor("highlighter")[i]!;
 							this.pickUpNib("highlighter");
 							runDetached(this.setInkColor("highlighter", slot.hex, slot.title ?? slot.name), "save the ink color", () =>
-								new Notice("Handwriting: the ink color changed, but the setting could not be saved.")
+								new Notice(tl("Handwriting: the ink color changed, but the setting could not be saved."))
 							);
 						},
 					});
@@ -499,13 +523,13 @@ interface RegisterCommandsDeps {
 		this.registerExportSelectionCommands();
 		addGatedCommand({
 			id: "ink-color-cycle",
-			name: "Ink color: next",
+			name: tl("Ink color: next"),
 			callback: () => {
 				const tool = getInlineTool();
 				const next = nextInkColor(tool, getInkColorHex(tool));
 				this.pickUpNib(tool);
 				runDetached(this.setInkColor(tool, next.hex, next.title ?? next.name), "save the ink color", () =>
-					new Notice("Handwriting: the ink color changed, but the setting could not be saved")
+					new Notice(tl("Handwriting: the ink color changed, but the setting could not be saved"))
 				);
 			},
 		});
@@ -515,29 +539,29 @@ interface RegisterCommandsDeps {
 		// from anything to drawing in that color.
 		addGatedCommand({
 			id: "highlighter-color-cycle",
-			name: "Highlighter color: next",
+			name: tl("Highlighter color: next"),
 			callback: () => {
 				const next = nextInkColor("highlighter", getInkColorHex("highlighter"));
 				this.pickUpNib("highlighter");
 				runDetached(this.setInkColor("highlighter", next.hex, next.title ?? next.name), "save the ink color", () =>
-					new Notice("Handwriting: the ink color changed, but the setting could not be saved")
+					new Notice(tl("Handwriting: the ink color changed, but the setting could not be saved"))
 				);
 			},
 		});
 		addGatedCommand({
 			id: "pen-color-cycle",
-			name: "Pen color: next",
+			name: tl("Pen color: next"),
 			callback: () => {
 				const next = nextInkColor("pen", getInkColorHex("pen"));
 				this.pickUpNib("pen");
 				runDetached(this.setInkColor("pen", next.hex, next.title ?? next.name), "save the ink color", () =>
-					new Notice("Handwriting: the ink color changed, but the setting could not be saved")
+					new Notice(tl("Handwriting: the ink color changed, but the setting could not be saved"))
 				);
 			},
 		});
 		this.addCommand({
 			id: "inline-tool-highlighter",
-			name: "Highlighter",
+			name: tl("Highlighter"),
 			callback: () => {
 				// Asking for a pen tool is asking for the pen UI: without
 				// this, the command worked invisibly when no pen had been seen

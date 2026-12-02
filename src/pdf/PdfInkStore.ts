@@ -54,6 +54,7 @@ import {
 	waitingKey,
 	type WaitingDeletion,
 } from "./PdfIdentity";
+import { tl } from "../i18n/tl";
 
 const EMPTY: readonly InkStroke[] = [];
 /** The wait before a deferred deletion's first retry. Each later wait is twice the last, up to the ceiling below. */
@@ -66,7 +67,9 @@ const DEFERRED_RETRY_MOST_MS = 5 * 60_000;
  * deleted takes the original's ink. The wait after a delete is the context's grace, apart from this.
  */
 const PDF_CREATE_MARK_MS = 90_000;
-const MISSING_INK_FILE = "this PDF's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again.";
+/** How long the write of a claim a retirement moved waits before its late look. */
+const CLAIM_WAIT_MS = PDF_CREATE_MARK_MS;
+const MISSING_INK_FILE = tl("this PDF's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again.");
 
 /**
  * What the visible ink looks like, for deciding whether a reload changed
@@ -78,7 +81,7 @@ const MISSING_INK_FILE = "this PDF's ink file is missing.\n\nyour ink is still o
  * approximate that is a flicker once a second forever.
  */
 function inkFingerprint(strokes: readonly InkStroke[]): string {
-	return strokes.map((s) => `${s.page}/${s.id}:${s.bbox.x},${s.bbox.y}`).join("|");
+	return strokes.map((s) => `${s.page}/${s.id}:${s.bbox.x},${s.bbox.y}:${s.color}`).join("|");
 }
 
 /** A detached lossless copy captured before preservation begins awaiting I/O. */
@@ -343,6 +346,29 @@ interface PendingPdfDeletion {
 	keptFamilies: ReadonlySet<string>;
 }
 
+/** A claim move a retirement made whose write waits, per ink id. Saved as the pairing itself (SavedClaimWait). */
+interface ClaimWait {
+	/** The deleted path of the first pairing. */
+	from: string;
+	/** The ink file's stamp at the first pairing. */
+	stamp: string;
+	/** The names the pairings took off the ink. */
+	gone: Set<string>;
+	/** The record's claims less `gone` at the last save. */
+	claims: string[];
+	/** Brought back by a restart: written at its late look, once the record holds the pairing's bytes. */
+	restored: boolean;
+	store: PdfClaimStore;
+	release: (id: string) => void;
+	timer: number;
+	retryMs: number;
+}
+
+/** A waiting claim move as kept across a restart. No `path`: an older build skips it. */
+interface SavedClaimWait {
+	claimWait: { id: string; from: string; claims: string[]; gone: string[]; stamp: string };
+}
+
 interface PdfRecord {
 	strokes: InkStroke[];
 	/** Monotonic session generation; catches A -> B -> A across an await. */
@@ -523,6 +549,12 @@ export class PdfInkStore {
 	private byId = new Map<string, PdfRecord>();
 	private host: PdfInkHost | null = null;
 	private pendingDeleted = new Map<string, PendingPdfDeletion>();
+	/** The claim moves whose write waits, by ink id. */
+	private claimWaits = new Map<string, ClaimWait>();
+	/** A claim move written at its wait's end, until that write lands: the names it took off and where the PDF is. */
+	private landing = new Map<string, { gone: Set<string>; to: string[]; store: PdfClaimStore }>();
+	/** The inks let go once none of their ids has a waiting claim move (releaseAfterClaimWaits), by ink id. */
+	private waitsEnded = new Map<string, { ids: string[]; release: (id: string) => void }>();
 	/**
 	 * When each PDF this session saw created was created, once the layout was
 	 * ready. Session memory only: a sync rename can land its new file just
@@ -634,6 +666,11 @@ export class PdfInkStore {
 		if (!Array.isArray(raw)) return;
 		const restored: [string, PendingPdfDeletion][] = [];
 		for (const entry of raw as unknown[]) {
+			const waited = (entry as Partial<SavedClaimWait> | null)?.claimWait;
+			if (waited !== null && typeof waited === "object") {
+				this.restoreWait(waited, context);
+				continue;
+			}
 			const saved = entry as Partial<SavedPendingDelete> | null;
 			if (typeof saved?.path !== "string" || !Array.isArray(saved.existingPaths)) continue;
 			let existing = saved.existingPaths.filter((p): p is string => typeof p === "string");
@@ -663,7 +700,8 @@ export class PdfInkStore {
 			restored.push([saved.path, pending]);
 			this.savePendingDeletes();
 		}
-		if (restored.length === 0) return;
+		// Waits alone restored: the list is pending till the layout too, so an open before it decides nothing.
+		if (restored.length === 0 && this.claimWaits.size === 0) return;
 		const start = (): void => {
 			this.listPending = false;
 			for (const [path, pending] of restored) {
@@ -705,7 +743,54 @@ export class PdfInkStore {
 	/** Write the deletions in their grace where the next session will find them. */
 	private savePendingDeletes(): void {
 		if (!this.pendingStore) return;
-		const saved: SavedPendingDelete[] = [...this.pendingDeleted].map(([path, p]) => ({
+		const saved: (SavedPendingDelete | SavedClaimWait)[] = [...this.pendingDeleted].map(([path, p]) => this.savedForm(path, p));
+		for (const [id, wait] of this.claimWaits) saved.push({ claimWait: this.savedWait(id, wait) });
+		this.pendingStore.save(saved.length > 0 ? JSON.stringify(saved) : null);
+	}
+
+	/** One waiting claim move as kept across a restart: the record's claims now, less the names gone. */
+	private savedWait(id: string, wait: ClaimWait): SavedClaimWait["claimWait"] {
+		const live = this.byId.get(id)?.claimedPaths;
+		if (live) wait.claims = [...new Set(live)].filter((p) => !wait.gone.has(p));
+		return { id, from: wait.from, claims: [...wait.claims], gone: [...wait.gone], stamp: wait.stamp };
+	}
+
+	/** A claim move that waited at the quit: the record holds its claims at once, is read, and the wait runs again. */
+	private restoreWait(saved: Partial<SavedClaimWait["claimWait"]>, context: PdfDeleteContext): void {
+		const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
+		const { id, from, stamp } = saved;
+		if (typeof id !== "string" || typeof from !== "string" || typeof stamp !== "string" || this.claimWaits.has(id)) return;
+		const gone = new Set(strings(saved.gone));
+		const claims = strings(saved.claims).filter((p) => !gone.has(p));
+		const rec = this.record(id);
+		rec.claimedPaths = [...new Set([...claims, ...(rec.claimedPaths ?? [])])].filter((p) => !gone.has(p));
+		const wait: ClaimWait = { from, stamp, gone, claims, restored: true, store: context.store, release: context.release, timer: 0, retryMs: 0 };
+		this.claimWaits.set(id, wait);
+		this.armLateLook(id, wait, CLAIM_WAIT_MS);
+		this.readRestored(id);
+	}
+
+	/** The read of a restored wait's ink, when none landed or is out. */
+	private readRestored(id: string): void {
+		const rec = this.byId.get(id);
+		if (!this.host || !rec || rec.load !== "no") return;
+		runDetached(this.loadRecord(id), `read the PDF ink of ${id} after a restart`);
+	}
+
+	/** The record of a restored wait holds the bytes of its pairing: read from that file, and nothing written since. */
+	private fromPairing(id: string, wait: ClaimWait): boolean {
+		return this.byId.get(id)?.basePage != null && wait.store.knownHash.get(id) === wait.stamp;
+	}
+
+	/** A restored wait's record that does not hold its pairing's bytes is read again at its next load. */
+	private unreadRestored(id: string, wait: ClaimWait): void {
+		const rec = this.byId.get(id);
+		if (wait.restored && rec && rec.load === "yes" && !rec.loadInFlight && !this.fromPairing(id, wait)) rec.load = "no";
+	}
+
+	/** One deletion as kept across a restart. */
+	private savedForm(path: string, p: PendingPdfDeletion): SavedPendingDelete {
+		return {
 			path,
 			existingPaths: [...p.existingPaths],
 			...(p.held.size > 0 ? { held: [...p.held] } : {}),
@@ -714,8 +799,7 @@ export class PdfInkStore {
 			...(p.moved.size > 0 || (p.existingPaths.has(path) && p.arrived.size > 0) ? { moved: [...p.moved] } : {}),
 			...(p.newAtDefer ? { deferred: [...p.newAtDefer] } : {}),
 			...(p.existingPaths.has(path) ? { onto: true as const } : {}),
-		}));
-		this.pendingStore.save(saved.length > 0 ? JSON.stringify(saved) : null);
+		};
 	}
 
 	strokes(id: string): readonly InkStroke[] {
@@ -841,7 +925,35 @@ export class PdfInkStore {
 	 * only when there is something new to show.
 	 */
 	async ensureLoaded(id: string): Promise<boolean> {
+		const wait = this.claimWaits.get(id);
+		if (wait) await this.waitLook(id, wait);
 		return this.loadRecord(id);
+	}
+
+	/** An open of an id whose claim move waits: a file another device wrote since the pairing ends the wait and is read. */
+	private async waitLook(id: string, wait: ClaimWait): Promise<void> {
+		const look = await this.fileLook(wait.store, id);
+		if (this.claimWaits.get(id) !== wait || typeof look === "string") return;
+		if (look.stamp === wait.stamp) return this.unreadRestored(id, wait);
+		if (look.stamp === wait.store.knownHash.get(id)) return this.endWait(id, wait, false);
+		// Another device's save: read again with claims kept, unless the record may hold ink the file lacks: a read or save out, a save here since the pairing, a lock.
+		const claims = this.byId.get(id)?.claimedPaths;
+		const owed = this.readOut(id) || wait.store.hasQueuedWrite(id) || wait.store.knownHash.get(id) !== wait.stamp || this.byId.get(id)?.unreadableLocked === true;
+		if (!owed) {
+			this.byId.delete(id);
+			if (claims) this.record(id).claimedPaths = [...claims];
+		}
+		this.armLateLook(id, wait, 0);
+	}
+
+	/** Whether a read of `id`'s ink is out now: ensureLoaded answers at once then, before the record's claims are in. */
+	readOut(id: string): boolean {
+		return !!this.byId.get(id)?.loadInFlight;
+	}
+
+	/** Resolves once no read of `id`'s ink is out, however long that takes; a read started meanwhile is waited too. */
+	async readLanded(id: string): Promise<void> {
+		for (let rec = this.byId.get(id); rec?.loadInFlight; rec = this.byId.get(id)) await rec.loadInFlight;
 	}
 
 	private async loadRecord(id: string, recoverUnadopted?: () => void): Promise<boolean> {
@@ -865,7 +977,7 @@ export class PdfInkStore {
 				this.noteOnce(
 					rec,
 					"noticed",
-					"Handwriting: this PDF's ink file could not be read yet. New ink on it is not saved until it loads."
+					tl("Handwriting: this PDF's ink file could not be read yet. New ink on it is not saved until it loads.")
 				);
 				return false;
 			}
@@ -883,7 +995,7 @@ export class PdfInkStore {
 				this.noteOnce(
 					rec,
 					"futureNoticed",
-					"Handwriting: this PDF's ink was written by a newer version of Handwriting. ink drawn on it is not saved."
+					tl("Handwriting: this PDF's ink was written by a newer version of Handwriting. ink drawn on it is not saved.")
 				);
 				// Zero strokes out of a schema we do not fully understand is
 				// ambiguous - erased, or written in a form we cannot decode -
@@ -898,7 +1010,9 @@ export class PdfInkStore {
 			// renamed the claim off while the file was locked.
 			const off = renamedOffUnderLock.get(rec);
 			renamedOffUnderLock.delete(rec);
-			const disk = (result.data.pdfPaths ?? []).filter((p) => !off?.has(p));
+			// Less the names a waiting claim move took off, as a restored wait's record holds them.
+			const gone = this.claimWaits.get(id)?.gone;
+			const disk = (result.data.pdfPaths ?? []).filter((p) => !off?.has(p) && gone?.has(p) !== true);
 			rec.claimedPaths = [...new Set([...disk, ...(rec.claimedPaths ?? [])])];
 			// Session strokes drawn while the read was in flight come FIRST in
 			// time but must not be lost to it, so the persisted set is merged
@@ -1092,7 +1206,7 @@ export class PdfInkStore {
 	 */
 	forgetIfUnchanged(id: string, generation: number): boolean {
 		const rec = this.byId.get(id);
-		if (!rec || rec.loadInFlight || rec.unreadableLocked || rec.futureLocked) return false;
+		if (!rec || rec.loadInFlight || rec.unreadableLocked || rec.futureLocked || this.claimWaits.has(id)) return false;
 		if (rec.mutationGeneration !== generation) return false;
 		this.byId.delete(id);
 		return true;
@@ -1292,13 +1406,60 @@ export class PdfInkStore {
 		for (const id of this.byId.keys()) if (isPdfInkId(id)) ids.add(id);
 		const claims = new Map<string, string[]>();
 		for (const id of ids) {
-			const disk = await store.readPdfPaths(id);
+			const disk = this.offWaiting(id, await store.readPdfPaths(id));
 			// A blank opened before the list was full claims for nothing yet: its path stays offered to the deleted inks.
 			const held = this.earlyBlank(id) ? [] : (this.byId.get(id)?.claimedPaths ?? []);
 			if (disk !== null || held.length) claims.set(id, [...new Set([...(disk ?? []), ...held])]);
 			else if (listed.has(id)) unread?.add(id);
 		}
 		return claims;
+	}
+
+	/** An ink file's claims less the names a waiting claim move of that ink took off. */
+	private offWaiting(id: string, paths: string[] | null): string[] | null {
+		const wait = this.claimWaits.get(id);
+		return wait && paths ? paths.filter((p) => !wait.gone.has(p)) : paths;
+	}
+
+	/** Ink `id`'s claims as an open counts them while a claim move took names off: the moved names when the moved PDF is there, else as read. */
+	async claimsLessMovedOff(id: string, paths: string[], unlistedNow: Set<string>, familyAt: (path: string) => Promise<string | null>): Promise<string[]> {
+		const off = this.claimMovedOff(id);
+		if (!off || !paths.some((p) => off.gone.has(p))) return paths;
+		const moved = [...new Set([...paths.filter((p) => !off.gone.has(p)), ...off.to])];
+		// Never none: ink that claims nothing is adopted by any copy.
+		if (moved.length === 0) return paths;
+		if (this.listPending) {
+			for (const p of off.to) unlistedNow.add(p);
+			return moved;
+		}
+		for (const to of off.to) {
+			let there: string | null | undefined;
+			try { there = await familyAt(to); }
+			catch { there = undefined; }
+			if (there === familyOf(id)) return moved;
+		}
+		return paths;
+	}
+
+	/** The names a claim move of `id` took off and the PDF's names now, from the wait till its write lands; null when none. */
+	claimMovedOff(id: string): { gone: ReadonlySet<string>; to: readonly string[] } | null {
+		const wait = this.claimWaits.get(id);
+		let gone: ReadonlySet<string>;
+		let to: readonly string[];
+		if (wait) {
+			gone = wait.gone;
+			to = wait.claims.filter((p) => !wait.gone.has(p));
+		} else {
+			const landing = this.landing.get(id);
+			if (!landing) return null;
+			if (!landing.store.hasQueuedWrite(id)) {
+				this.landing.delete(id);
+				return null;
+			}
+			({ gone, to } = landing);
+		}
+		const off = new Set(gone);
+		return off.size > 0 ? { gone: off, to } : null;
 	}
 
 	/**
@@ -1377,6 +1538,12 @@ export class PdfInkStore {
 			// The file now on the path, or none: what is of its bytes there is read again.
 			if (oldPath === path || newPath === path) this.readOnto(path, pending);
 		}
+		// An ended deletion's record follows a vault rename as a waiting one's does.
+		for (const w of this.ended.values()) {
+			if (!w) continue;
+			if (w.existing.has(oldPath)) w.existing.add(newPath);
+			if (w.held.delete(oldPath)) w.held.add(newPath);
+		}
 		if (changed) this.savePendingDeletes();
 	}
 
@@ -1438,6 +1605,12 @@ export class PdfInkStore {
 	 */
 	notePdfCreated(path: string, at = Date.now()): void {
 		this.createdAt.set(path, at);
+		this.lookNowAt(path);
+	}
+
+	/** A file came to or went from the path a waiting claim move left: its late look runs now. */
+	private lookNowAt(path: string): void {
+		for (const [id, wait] of this.claimWaits) if (wait.from === path) this.armLateLook(id, wait, 0);
 	}
 
 	/**
@@ -1461,8 +1634,10 @@ export class PdfInkStore {
 		newAtDeferAtDeletion?: readonly string[]
 	): void {
 		const pending = this.recordDeletion(path, context, existingAtDeletion, heldAtDeletion, pairedAtDeletion, arrivedAtDeletion, newAtDeferAtDeletion);
+		if (this.layoutReadyNow()) this.heardLive.add(pending);
 		this.armRetirement(path, pending, context.graceMs);
 		this.savePendingDeletes();
+		this.lookNowAt(path);
 	}
 
 	/** markDeletedPath's entry, in place of any at `path`, not yet armed and not yet saved. */
@@ -1551,6 +1726,9 @@ export class PdfInkStore {
 	cancelPendingDeletes(): void {
 		for (const pending of this.pendingDeleted.values()) timerHost().clearTimeout(pending.timer);
 		this.pendingDeleted.clear();
+		for (const wait of this.claimWaits.values()) timerHost().clearTimeout(wait.timer);
+		this.claimWaits.clear();
+		this.waitsEnded.clear();
 	}
 
 	private cancelPending(path: string): void {
@@ -1695,10 +1873,12 @@ export class PdfInkStore {
 					if (this.pendingDeleted.get(path) !== pending) return;
 					// Not onto a path a pane's ink came to claim during the awaits (heldByOtherInk).
 					if (this.inkReady(id) && !this.heldByOtherInk(id, next)) {
-						this.renameGone(id, path, gone, paths, next);
+						const held = this.writeWaits(id, pending.store);
+						this.renameGone(id, path, gone, paths, next, false, held);
+						if (held) this.holdWrite(id, path, next, pending, gone, loaded);
 						claims.set(id, paths.filter((p) => !gone.has(p)).concat(next));
 						moved = true;
-						this.followLeaves(pending, id, path, next, followers, claims);
+						this.followLeaves(pending, id, path, next, followers, claims, { from: path, pending, loaded });
 						pending.inkPairedOnto?.(next, id);
 					}
 				}
@@ -1741,10 +1921,12 @@ export class PdfInkStore {
 					// run. Where a leave's `was` holds the name, the copy moved back: the move is the copy's own, ends the
 					// deletion, and the leave follows, as on any other name.
 					const late = follows !== undefined && back.length === 0;
-					this.renameGone(id, path, gone, paths, next, late);
+					const held = this.writeWaits(id, pending.store);
+					this.renameGone(id, path, gone, paths, next, late, held);
+					if (held) this.holdWrite(id, path, next, pending, gone, loaded);
 					claims.set(id, paths.filter((p) => !gone.has(p)).concat(next));
 					moved = true;
-					if (!late) this.followLeaves(pending, id, path, next, followers, claims);
+					if (!late) this.followLeaves(pending, id, path, next, followers, claims, { from: path, pending, loaded });
 					// The leave moves with the claim, as at a rename, and its found ink is let go at the end (`loaded`), so
 					// the leave runs now on the name the copy is at, not at the next launch.
 					if (back.length > 0) {
@@ -1777,8 +1959,10 @@ export class PdfInkStore {
 			// The last look at the ink file before acting on it. The record can be older than the file: another
 			// device renamed the PDF and the ink file, now claiming the new name, synced in while this session
 			// held the record without taking that revision in.
-			const disk = await this.claimOnDisk(pending.store, id);
+			const found = await this.claimOnDisk(pending.store, id);
 			if (this.pendingDeleted.get(path) !== pending) return;
+			// The names a waiting claim move took off this ink are off the file's claims too.
+			const disk = typeof found === "string" ? found : this.offWaiting(id, found)!;
 			// The file is there but its claim cannot be read: leave it alone, as an unreadable record is above.
 			if (disk === "unreadable") continue;
 			// The look failed: what the file claims is not known. Left alone, the ink still claims only the deleted path,
@@ -1798,7 +1982,7 @@ export class PdfInkStore {
 			// A file that claims no path, still the very bytes this record was read from, while the record claims the
 			// deleted path: the record's own claim never reached it. It is this record's file, not another revision.
 			const own =
-				disk !== "none" && disk.length === 0 && (rec.claimedPaths ?? paths).some((p) => gone.has(p)) && (await this.isOwnRevision(pending, id));
+				Array.isArray(found) && found.length === 0 && (rec.claimedPaths ?? paths).some((p) => gone.has(p)) && (await this.isOwnRevision(pending, id));
 			if (this.pendingDeleted.get(path) !== pending) return;
 			// A file of these bytes opened during that read can claim its own name on this record, the deletion still
 			// waiting, so what the record claims is read only now. Its pane can also close during the read and let the
@@ -1813,7 +1997,7 @@ export class PdfInkStore {
 			// A path only the file claims is still claimed.
 			const left = [...new Set([...(disk === "none" ? [] : disk), ...held])].filter((p) => !gone.has(p));
 			// Any other file that claims no path at all is a legacy one that any copy of these bytes can still adopt.
-			const legacy = disk !== "none" && disk.length === 0 && !own;
+			const legacy = Array.isArray(found) && found.length === 0 && !own;
 			// Written over only when the file claims the deleted path and nothing the record does not hold.
 			const writable = own || disk === "none" || (disk.some((p) => gone.has(p)) && disk.every((p) => held.includes(p)));
 			if (left.length === 0 && !legacy) {
@@ -1849,6 +2033,8 @@ export class PdfInkStore {
 				}
 				this.byId.delete(id);
 				loaded.delete(id);
+				const wait = this.claimWaits.get(id);
+				if (wait) this.endWait(id, wait);
 			} else if (left.length > 0 && writable) {
 				rec.claimedPaths = left;
 				rec.mutationGeneration++;
@@ -1861,6 +2047,7 @@ export class PdfInkStore {
 		}
 		if (this.pendingDeleted.get(path) !== pending) return;
 		if (!deferred) {
+			this.noteEnded(path, pending);
 			this.cancelPending(path);
 			return;
 		}
@@ -1872,6 +2059,36 @@ export class PdfInkStore {
 		pending.retryMs = Math.min(pending.retryMs > 0 ? pending.retryMs * 2 : DEFERRED_RETRY_FIRST_MS, DEFERRED_RETRY_MOST_MS);
 		this.armRetirement(path, pending, pending.retryMs);
 		this.savePendingDeletes();
+	}
+
+	/** The deletions heard live this session (markDeletedPath), after the layout. */
+	private readonly heardLive = new WeakSet<PendingPdfDeletion>();
+	/** Per path, the last deletion heard live whose wait ended, as the wait read it less any defer's set; null once a second one ends. Memory only. */
+	private readonly ended = new Map<string, EndedDeletion | null>();
+
+	private noteEnded(path: string, pending: PendingPdfDeletion): void {
+		if (!this.heardLive.has(pending)) return;
+		const w = this.waitingOf(path, pending);
+		const kept: EndedDeletion = {
+			existing: new Set(w.existing),
+			held: new Set(w.held),
+			paired: w.paired,
+			arrived: new Set(w.arrived),
+			...(w.ontoFamily !== undefined ? { ontoFamily: w.ontoFamily } : {}),
+			...(w.cameWithInk ? { cameWithInk: true as const } : {}),
+		};
+		this.ended.set(path, this.ended.has(path) ? null : kept);
+	}
+
+	/** Whether the app's layout has come, asked now. */
+	private layoutReadyNow(): boolean {
+		this.whenLayoutReady(() => {});
+		return !this.waitsForLayout();
+	}
+
+	/** The deletions this session heard whose wait ended, by path (noteEnded). */
+	endedDeletions(): ReadonlyMap<string, WaitingDeletion | null> {
+		return this.ended;
 	}
 
 	/**
@@ -2070,22 +2287,24 @@ export class PdfInkStore {
 	 * fresh instance - its sidecar is born with the first stroke, exactly
 	 * as before, so merely opening a PDF still writes nothing. `freed`: names
 	 * at which the open read another document (PdfClaims), no file of this ink.
+	 * `adopted`: the open adopted this ink; a deleted path it claims moves here, `path` claimed or not.
 	 */
-	claimPath(id: string, path: string, freed?: ReadonlySet<string>): void {
+	claimPath(id: string, path: string, freed?: ReadonlySet<string>, adopted = false): void {
 		const rec = this.record(id);
-		if (rec.claimedPaths?.includes(path)) {
-			// A path a file was renamed onto in its deletion's grace stays that deletion's until the grace ends.
+		const claimed = rec.claimedPaths?.includes(path) === true;
+		// A path a file was renamed onto in its deletion's grace stays that deletion's until the grace ends.
+		const kept = (): void => {
 			if (!this.deletionRenamedOnto(path)) this.cancelPending(path);
-			return;
-		}
-		this.noteArrived(path, id);
+		};
+		if (claimed && !adopted) return kept();
+		if (!claimed) this.noteArrived(path, id);
 		// A blank's first claim while the vault's list is pending (earlyBlank).
 		if (this.listPending && rec.claimedPaths === null && rec.basePage === null && strokeCount(rec) === 0) {
 			this.openedBeforeList.add(id);
 		}
 		const moved = rec.claimedPaths?.find((old) => {
 			const pending = this.pendingDeleted.get(old);
-			return pending && !pending.existingPaths.has(path);
+			return old !== path && pending && !pending.existingPaths.has(path);
 		});
 		if (moved) {
 			// The file taking the ink is the deleted file's next name, and this ends that deletion. The names the deletion
@@ -2104,6 +2323,7 @@ export class PdfInkStore {
 			if (deleted) this.followLeaves(deleted, id, moved, path, found);
 			return;
 		}
+		if (claimed) return kept();
 		rec.claimedPaths = [...(rec.claimedPaths ?? []), path];
 		rec.mutationGeneration++;
 		if (rec.basePage !== null || strokeCount(rec) > 0) this.persist(id, rec);
@@ -2115,9 +2335,142 @@ export class PdfInkStore {
 	 * deletion goes on; then each old name of the deleted file, as a claim its rename passed over (`missed`), which
 	 * leaves a deletion waiting at that name alone.
 	 */
-	private renameGone(id: string, path: string, gone: ReadonlySet<string>, paths: readonly string[], next: string, missed = false): void {
-		if (paths.includes(path)) this.renamePath(id, path, next, missed);
-		for (const old of gone) if (old !== path && paths.includes(old)) this.renamePath(id, old, next, true);
+	private renameGone(id: string, path: string, gone: ReadonlySet<string>, paths: readonly string[], next: string, missed = false, held = false): void {
+		if (paths.includes(path)) this.renamePath(id, path, next, missed, held);
+		for (const old of gone) if (old !== path && paths.includes(old)) this.renamePath(id, old, next, true, held);
+	}
+
+	/** Whether a claim move of `id` made now waits to be written: a sound record with no save out, a file to write, its stamp known. */
+	private writeWaits(id: string, store: PdfClaimStore): boolean {
+		const rec = this.byId.get(id);
+		return (
+			rec !== undefined &&
+			this.inkReady(id) &&
+			!store.hasQueuedWrite(id) &&
+			!this.parkedById.has(id) &&
+			(rec.basePage !== null || strokeCount(rec) > 0) &&
+			store.knownHash.has(id)
+		);
+	}
+
+	/** The write of the claim move a retirement just made for `id` onto `to` waits CLAIM_WAIT_MS; a second pairing joins the first's wait. */
+	private holdWrite(id: string, from: string, to: string, pending: PendingPdfDeletion, gone: ReadonlySet<string>, loaded: Set<string>): void {
+		loaded.delete(id);
+		let wait = this.claimWaits.get(id);
+		if (wait) for (const g of gone) wait.gone.add(g);
+		else {
+			const stamp = pending.store.knownHash.get(id)!;
+			wait = { from, stamp, gone: new Set(gone), claims: [], restored: false, store: pending.store, release: pending.release, timer: 0, retryMs: 0 };
+			this.claimWaits.set(id, wait);
+		}
+		// Paired back onto a name the wait took off: that name is the PDF's again.
+		wait.gone.delete(to);
+		wait.retryMs = 0;
+		this.armLateLook(id, wait, CLAIM_WAIT_MS);
+		this.savePendingDeletes();
+	}
+
+	/** Run the late look of `id`'s waiting claim move in `ms`, in turn with every retirement. */
+	private armLateLook(id: string, wait: ClaimWait, ms: number): void {
+		timerHost().clearTimeout(wait.timer);
+		wait.timer = timerHost().setTimeout(() => {
+			const run = this.retiring.then(() => this.lateLook(id, wait));
+			this.retiring = run.catch(() => {});
+			runDetached(run, `write PDF ink claim for ${id}`);
+		}, ms);
+	}
+
+	/** The wait's end: the file still the pairing's is written with the claims less the names gone; another is not written. */
+	private async lateLook(id: string, wait: ClaimWait): Promise<void> {
+		if (this.claimWaits.get(id) !== wait) return;
+		const look = await this.fileLook(wait.store, id);
+		if (this.claimWaits.get(id) !== wait) return;
+		if (!this.byId.has(id)) return this.endWait(id, wait);
+		// A restored wait's record not read from the pairing's bytes is read again, and the write waits for that read.
+		if (typeof look !== "string" && look.stamp === wait.stamp) this.unreadRestored(id, wait);
+		if (wait.restored) this.readRestored(id);
+		if (look === "failed" || !this.inkReady(id)) {
+			wait.retryMs = Math.min(wait.retryMs > 0 ? wait.retryMs * 2 : DEFERRED_RETRY_FIRST_MS, DEFERRED_RETRY_MOST_MS);
+			this.armLateLook(id, wait, wait.retryMs);
+			return;
+		}
+		if (wait.store.hasQueuedWrite(id) || this.parkedById.has(id) || look === "none" || look === "unreadable") return this.endWait(id, wait);
+		if (look.stamp === wait.stamp && wait.restored && !this.fromPairing(id, wait)) {
+			wait.retryMs = Math.min(wait.retryMs > 0 ? wait.retryMs * 2 : DEFERRED_RETRY_FIRST_MS, DEFERRED_RETRY_MOST_MS);
+			this.armLateLook(id, wait, wait.retryMs);
+			return;
+		}
+		const rec = this.held(id)!;
+		if (look.stamp === wait.stamp) this.writeMove(id, rec, wait);
+		else if (look.stamp === wait.store.knownHash.get(id) && this.savedBeforeMove(look.paths, wait, rec)) {
+			// Another device's save, read into the record: the move is written from it, with that save's claims.
+			rec.claimedPaths = [...new Set([...look.paths, ...(rec.claimedPaths ?? [])])];
+			this.writeMove(id, rec, wait);
+		} else rec.claimedPaths = [...new Set([...look.paths, ...(rec.claimedPaths ?? [])])].filter((p) => !wait.gone.has(p));
+		this.endWait(id, wait);
+	}
+
+	/** Whether an ink file's claims are from before the move: a name it took off, and none of the names it moved to. */
+	private savedBeforeMove(paths: readonly string[], wait: ClaimWait, rec: PdfRecord): boolean {
+		const moved = (rec.claimedPaths ?? []).filter((p) => !wait.gone.has(p));
+		return paths.some((p) => wait.gone.has(p)) && !paths.some((p) => moved.includes(p));
+	}
+
+	/** The waiting claim move is written: the record's claims less the names gone. */
+	private writeMove(id: string, rec: PdfRecord, wait: ClaimWait): void {
+		const to = [...new Set(rec.claimedPaths ?? [])].filter((p) => !wait.gone.has(p));
+		// A wait that knows no name the PDF stands at writes nothing: the ink file keeps the names it has on disk.
+		if (to.length === 0) return;
+		rec.claimedPaths = to;
+		rec.mutationGeneration++;
+		this.persist(id, rec);
+		this.landing.set(id, { gone: new Set(wait.gone), to: [...rec.claimedPaths], store: wait.store });
+	}
+
+	/** Whether the write of a claim move of `id` that waited at the last quit waits now (restoreWait). */
+	restoredClaimWaits(id: string): boolean {
+		return this.claimWaits.get(id)?.restored === true;
+	}
+
+	/** Whether the write of a claim move of `id` waits, restored at launch or not. */
+	claimWaiting(id: string): boolean {
+		return this.claimWaits.has(id);
+	}
+
+	/** Let `id` go once none of `ids` has a waiting claim move, at once if none has; asked again, it is still let go once. */
+	releaseAfterClaimWaits(id: string, ids: readonly string[], release: (id: string) => void): void {
+		if (!ids.some((i) => this.claimWaits.has(i))) return release(id);
+		this.waitsEnded.set(id, { ids: [...ids], release });
+	}
+
+	/** The wait of `id` ends: the saved list loses its deletion, and the record is let go unless `release` is false. */
+	private endWait(id: string, wait: ClaimWait, release = true): void {
+		if (this.claimWaits.get(id) !== wait) return;
+		timerHost().clearTimeout(wait.timer);
+		this.claimWaits.delete(id);
+		this.savePendingDeletes();
+		// Each ink let go once at this end: this wait's own, then those whose waits are all over now.
+		const letGo = new Map<string, (id: string) => void>();
+		if (release) letGo.set(id, wait.release);
+		for (const [i, w] of this.waitsEnded) {
+			if (w.ids.some((x) => this.claimWaits.has(x))) continue;
+			this.waitsEnded.delete(i);
+			if (!letGo.has(i)) letGo.set(i, w.release);
+		}
+		for (const [i, r] of letGo) r(i);
+	}
+
+	/** The ink file of `id` as it is now: its stamp and claims, no file, bytes that do not parse, or a look that failed. */
+	private async fileLook(store: PdfClaimStore, id: string): Promise<{ stamp: string; paths: string[] } | "none" | "unreadable" | "failed"> {
+		try {
+			if ((await store.readPdfClaim(id)) === null) return "none";
+			const text = await store.readText(await store.resolvePath(id));
+			const page = parsePage(text, id);
+			if (page.damaged) return "unreadable";
+			return { stamp: contentStamp(text), paths: [...(page.data.pdfPaths ?? [])] };
+		} catch {
+			return "failed";
+		}
 	}
 
 	/** The found inks of the leaves owed off the deleted `path` for `kept`, each among `leaving` (PdfIdentity.isLeavingClaim). */
@@ -2178,11 +2531,15 @@ export class PdfInkStore {
 		path: string,
 		next: string,
 		found: readonly string[],
-		claims?: Map<string, string[]>
+		claims?: Map<string, string[]>,
+		/** At a retirement: each found ink's move waits as the kept ink's would. */
+		hold?: { from: string; pending: PendingPdfDeletion; loaded: Set<string> }
 	): void {
 		for (const f of found) {
 			if (this.inkReady(f) && this.byId.get(f)?.claimedPaths?.includes(path) === true) {
-				this.renamePath(f, path, next, true);
+				const held = hold !== undefined && this.writeWaits(f, hold.pending.store);
+				this.renamePath(f, path, next, true, held);
+				if (held) this.holdWrite(f, hold.from, next, hold.pending, new Set([path]), hold.loaded);
 				const counted = claims?.get(f);
 				if (counted !== undefined) claims!.set(f, counted.filter((p) => p !== path).concat(next));
 			}
@@ -2196,7 +2553,7 @@ export class PdfInkStore {
 	 * the file left it; a deletion waiting there now is a later file's, one that came to the name since and went, and goes
 	 * on to its grace.
 	 */
-	renamePath(id: string, oldPath: string, newPath: string, missed = false): void {
+	renamePath(id: string, oldPath: string, newPath: string, missed = false, held = false): void {
 		// An id that arrived at a path a file was renamed onto leaves with that file: the deletion there is the
 		// deleted file's, and goes on to its grace.
 		const left = missed ? undefined : this.pendingDeleted.get(oldPath);
@@ -2221,7 +2578,9 @@ export class PdfInkStore {
 		if (rec.unreadableLocked) {
 			renamedOffUnderLock.set(rec, (renamedOffUnderLock.get(rec) ?? new Set<string>()).add(oldPath));
 		}
-		if (rec.basePage !== null || strokeCount(rec) > 0 || rec.unreadableLocked) this.persist(id, rec);
+		// `held`: a retirement's move whose write waits (holdWrite).
+		if (!held && (rec.basePage !== null || strokeCount(rec) > 0 || rec.unreadableLocked)) this.persist(id, rec);
+		if (this.claimWaits.has(id)) this.savePendingDeletes();
 	}
 
 	/**
@@ -2257,3 +2616,6 @@ export class PdfInkStore {
 		this.host.notice(message);
 	}
 }
+
+/** A deletion whose wait ended, kept for this session: its sets follow vault renames as a waiting one's do. */
+type EndedDeletion = WaitingDeletion & { existing: Set<string>; held: Set<string> };

@@ -31,8 +31,8 @@ let penSeen = false;
  * every read after that is a constant.
  *
  * `nibIsLit` was reading it that way, which is why the pen button would not
- * go dark when a mouse click handed the tip back to text (alan, 2026-09-02:
- * "doesnt unhighlight the boxes, they are still lit"). This flag answers the
+ * go dark when a mouse click handed the tip back to text (2026-09-02: the
+ * boxes did not unhighlight and stayed lit). This flag answers the
  * question that one actually wanted - does the tip ink WITHOUT mouse ink -
  * and only genuine pen contact or pen hover may set it.
  */
@@ -56,9 +56,9 @@ let penHardware = false;
  *                    never cleared with it.
  *
  * WHAT IT IS FOR. The Keyboard button's existence (`ButtonSpec.shownOn`,
- * MobileTools.ts). Alan, 2026-09-05, ruling on it directly: "yeah mouse only
- * users should never see it, i think" - a machine that has never held a pen
- * has no pen to turn off, so the button is 32px of a row he had just called
+ * MobileTools.ts). Ruled directly on 2026-09-05: mouse-only users should
+ * never see it - a machine that has never held a pen
+ * has no pen to turn off, so the button is 32px of a row already judged
  * too wide for a phone.
  *
  * WHY NOT `penSeen`, which is what the brief asked for. It is `true` for a
@@ -68,9 +68,9 @@ let penHardware = false;
  * WHY NOT `penHardwareSeen()`, which is the honest read of "a pen is here".
  * Because it GOES BACK TO FALSE. `clearPenHardwareSeen` clears it on every
  * mouse-ink-off, and does so deliberately - see its own comment - while
- * deliberately sparing `penSeen`, because Alan separated the two precisely so
- * the toolbar would stop vanishing ("why the fuck would the toolbar
- * disappear"). Keying a BUTTON's existence off a flag that goes false is that
+ * deliberately sparing `penSeen`, because the two were separated precisely so
+ * the toolbar would stop vanishing (the complaint: a toolbar must never
+ * disappear). Keying a BUTTON's existence off a flag that goes false is that
  * same complaint at one button's scale, and this slice's own brief forbids it
  * in as many words: nothing may disappear based on state.
  *
@@ -79,9 +79,9 @@ let penHardware = false;
  * strip, and a predicate over anything that could go back down would freeze a
  * button into whichever answer the build happened to catch.
  *
- * PERSISTED SINCE 1.4.12, and no longer session-scoped. Alan, 2026-09-05,
- * ruling on the session-scoped version above: "mouse only users should never
- * see it". The half that still needed fixing was the other one - a PEN user
+ * PERSISTED SINCE 1.4.12, and no longer session-scoped. The 2026-09-05
+ * ruling on the session-scoped version above: mouse-only users should never
+ * see it. The half that still needed fixing was the other one - a PEN user
  * who restarts Obsidian got no Keyboard button until the pen next touched the
  * glass, which reads as the button being broken on the device that has the
  * most right to it. So the latch outlives the session: main.ts writes it to
@@ -119,11 +119,11 @@ export function setPersistPenHardwareSeen(fn: (() => void) | null): void {
 /**
  * WHERE THE LATCH IS WRITTEN DOWN: this DEVICE's own store, not `data.json`.
  *
- * data.json syncs between machines. Alan's vaults sync between a Surface with
+ * data.json syncs between machines. A vault synced between a Surface with
  * a pen and a desktop with only a mouse, so a latch kept in settings taught
  * the desktop that it had held a pen and put a Keyboard button on a machine
  * that can never use one - the exact outcome the ruling this feature serves
- * forbids ("mouse only users should never see it", 2026-09-05). The settings
+ * forbids (mouse-only users never see it, 2026-09-05). The settings
  * field's own comment called this edge accepted and said "revisit it if anyone
  * reports the button on a machine with no pen". Someone did.
  *
@@ -217,7 +217,7 @@ export function restorePenHardwareEverSeenFromStore(): void {
  * changes the mode or marks a pen calls it on the next line. The PDF surface
  * is not in that set - main.ts holds its controllers in a different map, and
  * the note's fan-out has never looked there - so "Pen toolbar → Hide" hid the
- * strip on notes and left it on screen over every PDF (alan, 2026-09-02).
+ * strip on notes and left it on screen over every PDF (2026-09-02).
  *
  * A registry HERE rather than a second fan-out in main.ts, because the two
  * things that can change the answer - `setPenToolsMode` and `markPenSeen` -
@@ -500,8 +500,8 @@ export function penHardwareEverSeen(): boolean {
 /**
  * Has this device seen a pen?
  *
- * The one function every caller reads for "pen-less" (alan's addendum to
- * "button should become the truth", 2026-09-05: mouse-draws-from-a-lit-tool
+ * The one function every caller reads for "pen-less" (the addendum to the
+ * button-becomes-the-truth rule, 2026-09-05: mouse-draws-from-a-lit-tool
  * on a pen-less device, MouseInk.ts), so the meaning has a single home
  * rather than a flag test copied to each call site.
  *
@@ -561,7 +561,7 @@ export function deviceHasNeverSeenAPen(): boolean {
  * `pen-ink-toggle` (main.ts) used to call `markPenSeen()` on every press,
  * on or off: someone who turns the pen off on a machine that has never
  * shown the strip would otherwise have no visible switch to turn it back
- * on. Alan's "and hide" ruling narrows that to a device that has actually
+ * on. The later and-hide ruling narrows that to a device that has actually
  * held a pen - turning the pen off from a hotkey or the palette must not
  * be what FIRST raises a strip nobody has needed yet.
  *
@@ -585,19 +585,19 @@ export function shouldRaiseStripOnPenOff(hardwareSeen: boolean): boolean {
 /**
  * Forget the pen, for the LIGHT only. Turning mouse ink off calls this.
  *
- * ALAN'S RULE, 2026-09-03, in his words: the pen button "should be dark until
- * you touch with your pen", and turning mouse ink off should turn the light
- * off "at any point". Before this, one stroke from a real pen latched
+ * THE RULE, 2026-09-03: the pen button stays dark until the pen touches the
+ * glass, and turning mouse ink off turns the light
+ * off at any point. Before this, one stroke from a real pen latched
  * `penHardware` for the rest of the session, so the button stayed lit however
- * many times mouse ink was switched off afterwards - he read that as the light
+ * many times mouse ink was switched off afterwards - it read as the light
  * being stuck, and testing it by hand could not make it go dark.
  *
  * It clears `penHardware` and DELIBERATELY NOT `penSeen`. Those two answer
- * different questions and he separated them explicitly when asked: `penSeen`
- * decides whether the pen TOOLBAR exists, and he does not want the toolbar
- * disappearing ("why the fuck would the toolbar disappear"). `penHardware`
+ * different questions and were separated explicitly when asked: `penSeen`
+ * decides whether the pen TOOLBAR exists, and the toolbar must never
+ * disappear on its own. `penHardware`
  * decides only whether the nib reads as able to ink. Clearing both would take
- * the strip away from under him, which is the opposite of what he asked for.
+ * the strip away mid-use, which is the opposite of what was asked for.
  *
  * AND DELIBERATELY NOT `penHardwareEver`, for the same reason one step down.
  * The latch decides whether the Keyboard BUTTON exists; clearing it here
@@ -607,8 +607,8 @@ export function shouldRaiseStripOnPenOff(hardwareSeen: boolean): boolean {
  *
  * Nothing is lost by clearing it: every real pen contact calls
  * `markPenHardwareSeen` again on both surfaces, so the next touch of the nib
- * lights it straight back up. That is the whole of "dark until you touch with
- * your pen".
+ * lights it straight back up. That is the whole of the dark-until-pen-contact
+ * rule.
  *
  * No `announce()`. This changes no surface's existence - only how the strip
  * draws - and both callers follow it with `refreshPenToolsAll()`, which is the
@@ -616,13 +616,15 @@ export function shouldRaiseStripOnPenOff(hardwareSeen: boolean): boolean {
  */
 export function clearPenHardwareSeen(): void {
 	penHardware = false;
+	// Mouse ink off also darkens a picked nib on a device that has had a pen.
+	if (penHardwareEver) clearToolPicked();
 }
 
 /**
  * Put a tool DOWN with a mouse: hand the pointer back to text, light out.
  *
  * The two halves are paired here, once, because they are one rule with two
- * writers. Mouse ink going off darkens the nib light "at any point" (alan,
+ * writers. Mouse ink going off darkens the nib light at any point (rule of
  * 2026-09-03); the loud toggle command spells that pair out itself, and this
  * is the quiet path that the strip's own buttons take. Written twice - once
  * per ink surface's host - it would be the same duplication that has cost
@@ -654,11 +656,11 @@ export function releaseMouseInkQuietly(): void {
 /**
  * May this pointer raise the pen toolbar? "Can it ink", not "is it a pen".
  *
- * ALAN REVERSED HIS OWN 1.4.6 RULING TO GET THIS, 2026-09-03. He was asked
- * directly, with the old rationale quoted back to him - "a mouse in the room,
+ * THE 1.4.6 RULING WAS REVERSED TO GET THIS, 2026-09-03. Asked
+ * directly, with the old rationale quoted back - "a mouse in the room,
  * reticle off, raised the pen toolbar in auto mode for a pointer that was
- * never a pen" (1.4.6-design.md 5m/AF5) - and answered "with mouse ink armed,
- * yes a hovering mouse should bring toolbar out". AF5 refused the mouse
+ * never a pen" (1.4.6-design.md 5m/AF5) - the answer was that with mouse ink
+ * armed, a hovering mouse should bring the toolbar out. AF5 refused the mouse
  * outright; the armed mouse is the case it did not separate out, and a mouse
  * whose owner has deliberately turned mouse ink on is asking for the tools.
  * The unarmed mouse is still refused, which is the half of AF5 that stands.

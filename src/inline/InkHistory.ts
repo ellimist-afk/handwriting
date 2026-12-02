@@ -117,6 +117,8 @@ export type InkOp =
 	 * halves, so an undo writes the before copy back byte for byte, with no float inverse of a turn.
 	 */
 	| ({ type: "transform"; path: string; strokeIds: string[]; before: StrokeShape[]; after: StrokeShape[] } & InkOpIdentity)
+	/** A recolour: each listed stroke's colour before and after, in the order of `strokeIds`. */
+	| ({ type: "recolour"; path: string; strokeIds: string[]; before: string[]; after: string[] } & InkOpIdentity)
 	/**
 	 * Attach, Change attachment and Detach (InkAttachments.ts): the group's record before and after, null for none, and
 	 * the members' stored points moved in the same step when it settles them (Attach by each member's own correction,
@@ -132,7 +134,7 @@ export type InkOp =
  * (the shipped behaviour through 1.2.0) therefore recorded a swap whose
  * "before" side was never added by anything: the first undo dutifully put
  * the freehand back, and then there was no second step to press, so the
- * stroke sat in the note un-removable by undo (alan, 2026-08-27).
+ * stroke sat in the note un-removable by undo (2026-08-27).
  *
  * Two ops fix it by making the history tell the truth about what happened:
  * the stroke landed, then the snap replaced it. Undo peels them off in
@@ -160,10 +162,10 @@ export function snapHistoryOps(
  * the swap - that is what `snapHistoryOps` above is. A mouse stroke is
  * committed as drawn first and its `add` has already gone into the history by
  * the time the Snap chip is pressed, so the chip publishes THIS op alone and
- * the two undo steps Alan gets are the same two: back to the freehand, then
+ * the two undo steps on offer are the same two: back to the freehand, then
  * gone. What must never happen is a second, separately-written replace
  * drifting from this one - the un-snap is the half that has already been got
- * wrong once (alan, 2026-08-27).
+ * wrong once (2026-08-27).
  */
 export function snapReplaceOp(
 	path: string,
@@ -270,6 +272,16 @@ export function invertInkOp(op: InkOp): InkOp {
 				before: op.after,
 				after: op.before,
 			};
+		case "recolour":
+			return {
+				type: "recolour",
+				path: op.path,
+				historyIdentity: op.historyIdentity,
+				pageId: op.pageId,
+				strokeIds: op.strokeIds,
+				before: op.after,
+				after: op.before,
+			};
 	}
 }
 
@@ -298,6 +310,7 @@ function isInkStep(effect: StateEffect<unknown>): boolean {
 		case "attach":
 			return typeof op.id === "string" && op.before !== undefined && op.after !== undefined;
 		case "transform":
+		case "recolour":
 			return Array.isArray(op.strokeIds) && Array.isArray(op.before) && Array.isArray(op.after);
 		default:
 			return false;

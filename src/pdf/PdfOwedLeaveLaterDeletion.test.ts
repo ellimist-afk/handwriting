@@ -1436,10 +1436,11 @@ async function opensLagging(v: Vault, path: string, at: { lagging: string; strok
  * The lagging ink after a retirement, off disk: live or not, what it claims, and whether its file went to the trash
  * whole since the launch.
  */
-function laggingEnd(v: Vault, at: { lagging: string; strokes: readonly string[]; trashBefore: readonly (readonly string[])[] }) {
+function laggingEnd(v: Vault, at: { lagging: string; strokes: readonly string[]; trashBefore: readonly (readonly string[])[] }, held?: ReturnType<typeof session>) {
 	return {
 		live: v.adapter.files.has(`.handwriting/${at.lagging}.json`),
-		claims: v.sidecar(at.lagging)?.pdfPaths ?? [],
+		// `held`: the claims the session's record holds, in place of the file's.
+		claims: (held ? held.pdfStore.claimedInstances((i) => i === at.lagging)[0]?.paths : v.sidecar(at.lagging)?.pdfPaths) ?? [],
 		inTrash: trashSince(v, at.trashBefore).some((t) => t.join("\n") === [...at.strokes].sort().join("\n")),
 	};
 }
@@ -1527,7 +1528,7 @@ describe("the lagging ink's guards: the made PDF's deletion at the old name, hea
 			await vi.advanceTimersByTimeAsync(10_001);
 			await turnsWhile(() => s.pdfStore.deletionAt(OTHER) !== undefined);
 			await s.store.flush();
-			const retry = { deletion: s.pdfStore.deletionAt(OTHER) === undefined ? "ended" : "waiting", lagging: laggingEnd(v, at) };
+			const retry = { deletion: s.pdfStore.deletionAt(OTHER) === undefined ? "ended" : "waiting", lagging: laggingEnd(v, at, s) };
 			layoutReady();
 			await runOut(s);
 			const name = (id: string) => (id === early.id ? "kept" : id === x1 ? "found" : id === made.id ? "made" : id);
@@ -1584,6 +1585,7 @@ describe("the lagging ink's guards: the made PDF's deletion at the old name, hea
 			// Past the first waits a deletion kept for the leave's run would take (10 s, 20 s, 40 s).
 			await vi.advanceTimersByTimeAsync(70_001);
 			await turnsWhile(() => s.pdfStore.deletionAt(OTHER) !== undefined, 200);
+			await vi.advanceTimersByTimeAsync(91_000);
 			await s.store.flush();
 			const end = {
 				deletion: s.pdfStore.deletionAt(OTHER) === undefined ? "gone" : "waiting",
@@ -1611,6 +1613,7 @@ describe("the lagging ink's guards: the made PDF's deletion at the old name, hea
 				await s.deleteFile(OTHER);
 				expect(s.pdfStore.deletionAt(OTHER), "precondition: the made PDF's deletion waits in its grace").toBeDefined();
 				await graceOutBeforeLayout(s, OTHER);
+				await vi.advanceTimersByTimeAsync(91_000);
 				await s.store.flush();
 				expect({ lagging: laggingEnd(v, at), madeInTrash: v.trashInk().some((t) => t.includes("made")), madeLive: v.adapter.files.has(`.handwriting/${made.id}.json`) }, "the listing order changed where the inks ended").toEqual({
 					lagging: { live: true, claims: [NEW], inTrash: false },

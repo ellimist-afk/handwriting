@@ -1,8 +1,9 @@
+import { tl } from "../i18n/tl";
 /**
  * The mouse's half of shape snap: an OFFER, never a correction.
  *
- * THE DEFECT (Alan, hardware, 2026-09-05, verbatim): "it's correcting into a
- * straight line", "one stub". Shape snap measures its dwell as time since the
+ * THE DEFECT (hardware, 2026-09-05): a mouse stroke was corrected into a
+ * straight line, one stub. Shape snap measures its dwell as time since the
  * last raw pointer MOVE, with no device term in it. A pen leaving the glass
  * keeps producing movement, so a pen's dwell really is a deliberate hold. A
  * mouse does not move at all while the button comes up - the cursor sits
@@ -12,10 +13,10 @@
  * than the pen's. That is why it reads as a line drawn back past where the
  * stroke started. Shape snap is on by default, so every mouse user has it.
  *
- * ALAN'S RULING (verbatim): "i dont like teaching hotkeys, this must be the
- * only one required", and then "yeah that sounds great, chip on a certain
- * dwell sounds great as long as it doesnt get in the way during normal
- * handwriting OR drawing art". So: no modifier key, no new setting, and
+ * THE RULING: no hotkeys to teach, this must be the only one
+ * required; then, a chip on a certain dwell, as long as it never gets in
+ * the way during normal handwriting OR drawing art. So: no modifier key,
+ * no new setting, and
  * nothing at all on an ordinary mouse stroke. A mouse that dwells AND that
  * the fitter would accept gets its stroke committed exactly as drawn, plus
  * this one small button beside where the stroke ended. Handwriting stays
@@ -52,7 +53,7 @@
 export const SNAP_CHIP_CLASS = "handwriting-snap-chip";
 
 /** The whole of its copy. No hotkey in it, and no jargon. */
-export const SNAP_CHIP_LABEL = "Snap";
+export const SNAP_CHIP_LABEL = tl("Snap");
 
 /**
  * How long an unanswered offer stands. Long enough to notice and reach, short

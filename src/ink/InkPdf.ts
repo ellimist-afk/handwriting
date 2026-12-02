@@ -397,8 +397,8 @@ export const PDF_PAGE_DARK = "#2d2d2d";
  *
  * The code cannot see them - `InkPdfAppend` reads a page dictionary, never
  * pixels - and a boolean could only offer "guess white" or "guess nothing",
- * neither of which is "the page is dark". Alan asked for the third state
- * himself after finding black ink invisible on a dark page.
+ * neither of which is "the page is dark". The third state was asked for
+ * after black ink was found invisible on a dark page.
  */
 export type PdfPageAssumption = "darken" | "lighten" | "keep";
 

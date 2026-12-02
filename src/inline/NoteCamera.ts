@@ -1,7 +1,7 @@
 /**
  * Each note's last zoom and scroll, kept on this device across restarts (GitHub issue 9, discussion 42).
  *
- * Alan's contract for Back: it never changes scroll or zoom. Obsidian turns Back into a history step on the leaf,
+ * The contract for Back: it never changes scroll or zoom. Obsidian turns Back into a history step on the leaf,
  * which either rebuilds the note's editor on the same file or switches the editor to another note and later back.
  * Both used to open the note at 100 percent and the top. The overlay saves the camera here when a note leaves the
  * editor (unmount, note switch) and when the page comes to rest, and gives it back when the note opens again. A note

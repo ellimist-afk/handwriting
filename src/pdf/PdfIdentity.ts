@@ -132,8 +132,8 @@ export async function pdfInkId(bytes: ArrayBuffer | Uint8Array, crypto?: Crypto)
 //
 // Content identity alone cannot tell two byte-identical files apart - and on
 // launch day that surfaced immediately: export the same OneNote page twice
-// and the second copy arrived already wearing the first one's ink (alan,
-// 2026-09-01). So a content id becomes a FAMILY, and each vault file gets an
+// and the second copy arrived already wearing the first one's ink
+// (2026-09-01). So a content id becomes a FAMILY, and each vault file gets an
 // INSTANCE within it: `pdf-<hash>` for the first (which is exactly the
 // pre-instance id, so every existing sidecar is instance one and nobody's
 // ink moves), `pdf-<hash>-2` and up for fresh copies.
@@ -485,6 +485,28 @@ function adoptsPending(
 }
 
 /**
+ * Whether ink `id` claiming `paths` would have followed its file to `path` in the wait of a deletion this session saw
+ * end (`ended`, null for a path ended twice): adoptsPending over those. Never while a claimed path's deletion waits now.
+ */
+export function followsAfterWait(
+	id: string,
+	paths: readonly string[],
+	path: string,
+	exists: (path: string) => boolean,
+	ended: ReadonlyMap<string, WaitingDeletion | null>,
+	waitingNow: (path: string) => boolean
+): boolean {
+	const done = new Map<string, WaitingDeletion>();
+	for (const p of paths) {
+		const w = ended.get(p);
+		if (w === null || waitingNow(p)) return false;
+		if (w !== undefined && (w.paired || w.held.has(path))) return false;
+		if (w !== undefined) done.set(p, w);
+	}
+	return adoptsPending({ id, paths: [...paths] }, path, exists, done, () => undefined);
+}
+
+/**
  * The waiting claims an open of a family counts: those of every ink file of
  * the family, as the retirement counts them, one another pane is opening now
  * among them.
@@ -575,6 +597,14 @@ function namedForOpen(
 	return { decided: true, heldFor: [...new Set(offered.filter((o) => o.fresh.includes(path)).map((o) => o.deleted))] };
 }
 
+/** Of inks whose every file is gone with no deletion waiting, the one the file at `path` adopts, by old name. */
+function goneNearest(gone: readonly InstanceClaim[], path: string): InstanceClaim | undefined {
+	if (gone.length === 0) return undefined;
+	const scores = gone.map((c) => Math.max(...c.paths.map((p) => trailingPartsShared(p, path))));
+	const top = Math.max(...scores);
+	return gone[scores.indexOf(top)];
+}
+
 /**
  * Which instance of a content family the file at `path` is.
  *
@@ -651,9 +681,11 @@ export function chooseInstance(
 	for (const c of candidates) {
 		if (c.paths.length === 0) return { id: c.id, action: "adopt", ...marks };
 	}
-	for (const c of candidates) {
-		if (c.paths.every((p) => !exists(p) && !adoptWaiting.has(p))) return { id: c.id, action: "adopt", ...marks };
-	}
+	const gone = goneNearest(
+		candidates.filter((c) => c.paths.every((p) => !exists(p) && !adoptWaiting.has(p))),
+		path
+	);
+	if (gone) return { id: gone.id, action: "adopt", ...marks };
 	return {
 		id: nextInstanceId(
 			family,

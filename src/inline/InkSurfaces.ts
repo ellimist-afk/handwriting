@@ -280,8 +280,8 @@ export const INK_SURFACES: readonly InkSurface[] = [
  *   - `penOff?` is optional in the TYPE and required of both here, and it is
  *     the newest entry precisely because it spent two days being the other
  *     kind. It shipped note-only - the pdf passed nothing, so its router never
- *     gated on the pen-off state - and the owner reversed that ("why would you
- *     take keyboard mode away from pdf"): the state is whether this router
+ *     gated on the pen-off state - and that was reversed (the pdf keeps
+ *     keyboard mode too): the state is whether this router
  *     claims the pen at all, which is a question every ink surface has the
  *     same answer to. It is here so the next surface that quietly stops
  *     wiring the gate fails this scan instead of shipping a switch that does
@@ -297,8 +297,8 @@ export const INK_SURFACES: readonly InkSurface[] = [
  *     exactly the one-surface divergence this array exists to make loud.
  *
  *     A WINDOW BLUR is no longer such a path, and this entry named it as the
- *     example until 2026-09-04. The owner's ruling that day ("alt tab mid
- *     stroke - sure make it consistent") made a blur COMMIT: the router's blur
+ *     example until 2026-09-04. The ruling that day (an alt-tab mid-stroke
+ *     behaves the same as everywhere else) made a blur COMMIT: the router's blur
  *     handler runs `finishActiveStroke()`, which reaches `onPenUp` exactly as
  *     a lift does. What still abandons is a surface tearing its own stroke
  *     down - the note switch (`InkOverlayPlugin.update`) and the pdf's

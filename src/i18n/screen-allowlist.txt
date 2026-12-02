@@ -1,0 +1,82 @@
+# Raw English left at a screen position: file, text as JSON (expressions as {}), why it stays.
+src/PluginApply.ts	"Handwriting: eraser {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/PluginApply.ts	"Handwriting: {} size {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/PluginApply.ts	"Handwriting: {} {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: eraser"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: highlighter"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: insert space"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: lasso"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: pan"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: paper {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"Handwriting: toolbar {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterDiagCommands.ts	"Diagnostics: PDF ink calibration marks"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: clear PDF pan trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: clear pen trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: clear pointer hit probe"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: clear scroll trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: open pen probe"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show PDF pan trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show PDF view report"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show ink metrics"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show pointer hit report"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show presentation capture"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show region census"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show scroll trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: show zoom report"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: start ink trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: stop ink trace"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Diagnostics: toggle pointer hit probe"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: PDF calibration marks off"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: PDF calibration marks on (page 1 and every 10th)"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: PDF pan trace cleared"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: could not prepare the presentation capture. See the developer console."	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: pen trace cleared"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: pointer hit probe cleared"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: pointer hit probe {}"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterDiagCommands.ts	"Handwriting: scroll trace cleared"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterExportCommands.ts	"Handwriting: pasted {} stroke(s)"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/diag/InkTrace.ts	"Handwriting: stopping ink trace, saving the file..."	diag: bound 4 - an ink trace notice
+src/ink/EraserSize.ts	"bold"	eraser size name is saved; needs its own display word
+src/ink/EraserSize.ts	"fine"	eraser size name is saved; needs its own display word
+src/ink/EraserSize.ts	"medium"	eraser size name is saved; needs its own display word
+src/ink/InkColor.ts	"black"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"blue"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"blue"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"graphite"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"green"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"green"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"orange"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"orange"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"pink"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"purple"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"red"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"white"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkColor.ts	"yellow"	colour name in the public demo bundle, which cannot load the table; needs its own display word
+src/ink/InkPresetHost.ts	"Handwriting: starred {}{}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/ink/InkPresetHost.ts	"Handwriting: {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/ink/InkSize.ts	"bold"	size name builds a command id and is saved; needs its own display word
+src/ink/InkSize.ts	"fine"	size name builds a command id and is saved; needs its own display word
+src/ink/InkSize.ts	"medium"	size name builds a command id and is saved; needs its own display word
+src/inline/AttachDecoration.ts	"#dcddde"	a colour value, not words
+src/inline/InkOverlayKeys.ts	"Handwriting: copied {} stroke(s)"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/inline/InkOverlayKeys.ts	"Handwriting: pasted {} stroke(s)"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/inline/InkOverlayToolState.ts	"Handwriting: {} {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/input/PenDiagnosticsView.ts	"#{} {} {} id={} btn={}/{} p={} tilt={},{} tw={} co={} @{},{}"	pen data row of field names and numbers
+src/input/PenDiagnosticsView.ts	"Clear"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Do each gesture in the box below, and press Next test between them. When the script is finished, press Show JSON and then Copy. The moving pen does not print rows here on purpose; the counts above the log are how you can tell it is recording."	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Next test (1)"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Next test ({})"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Pause"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Pause"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Resume"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Show JSON"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Show summary"	diag: bound 4 - the pen probe view, title and body
+src/input/PenDiagnosticsView.ts	"Write / touch / hover here"	diag: bound 4 - the pen probe view, title and body
+src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for deletedAsk to fill; not words
+src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for hasInkLine to fill; not words
+src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for newNoteDoes to fill; not words
+src/recover/FindInk.ts	"{name}"	a tl() slot that keeps its own placeholder for restoreDoes to fill; not words
+src/recover/RecoverInk.ts	"{name}"	a tl() slot that keeps its own placeholder for notOpenedLine to fill; not words
+src/view/PenLabView.ts	"Clear"	diag: bound 4 - the pen lab view, title and body
+src/view/PenLabView.ts	"Reset view"	diag: bound 4 - the pen lab view, title and body
+src/view/PenLabView.ts	"ink"	diag: bound 4 - the pen lab view, title and body

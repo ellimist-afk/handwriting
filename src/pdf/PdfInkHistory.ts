@@ -100,6 +100,14 @@ export function applyOp(strokes: readonly InkStroke[], op: InkOp): InkStroke[] {
 		// Only the note surface resizes and rotates ink in this build: a PDF's stroke list and its order stay as they are.
 		case "transform":
 			return out;
+		// New stroke objects, as a move makes: ids and order stay.
+		case "recolour": {
+			const to = new Map(op.strokeIds.map((id, i) => [id, op.after[i]!] as const));
+			return out.map((s) => {
+				const color = to.get(s.id);
+				return color === undefined || color === s.color ? s : { ...s, color };
+			});
+		}
 	}
 }
 

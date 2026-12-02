@@ -333,6 +333,10 @@ const FOCUS_ALLOWED: Readonly<Record<string, Exemption>> = {
 		max: 1,
 		why: "the delete-all-ink confirm dialog focusing its Cancel button so Enter takes the safe branch. A dialog button, not a surface reclaiming the keyboard after a gesture",
 	},
+	"/src/recover/ReplaceInkHost.ts": {
+		max: 1,
+		why: "the Replace question window focusing its Cancel button on open, as Delete all's does. A question window's button, not an ink surface: no pen gesture, nothing stripped a native focus this restores",
+	},
 	"/src/slides/SlidesPenGuards.ts": {
 		max: 1,
 		why: "the slides surface focusing REVEAL'S OWN DECK WRAPPER before it claims a pen contact, never an ink surface and never the editor. Reveal is embedded with keyboardCondition:\"focused\" and focuses itself off the same pointerdown (S4); doing it first, in the capture phase, is what keeps the focus/blur cycle from straddling the start of a stroke. Nothing here strips a native focus, so there is nothing for stripPenFocus to restore",

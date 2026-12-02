@@ -20,6 +20,8 @@ import { DEFAULT_TOOLBAR_CORNER, ToolbarCorner } from "../inline/ToolbarCorner";
  * (`held`), the id its text carries (`id`), the timer rounds it has had,
  * whether a round made the old Slides file the new id's live file, and the
  * content stamp of what a round made the new id's live inline file.
+ * `kind`: "move" takes the old files, "copy" leaves them; none finishes as a copy.
+ * `copied`: per old id a round of the copy copied, the content stamp of that old file's text then.
  */
 export interface PartDoneFollow {
 	held: string;
@@ -27,6 +29,8 @@ export interface PartDoneFollow {
 	rounds: number;
 	keptLive: boolean;
 	wrote?: string;
+	kind?: "move" | "copy";
+	copied?: Record<string, string>;
 }
 
 export interface HandwritingSettings {
@@ -64,14 +68,14 @@ export interface HandwritingSettings {
 	 * time either way - the stroke keeps the colour it was written or
 	 * imported with, and turning this off paints it again. It exists because
 	 * OneNote exports its ink as #000000 and Obsidian's dark theme paints the
-	 * page near-black, so an imported page reads as blank (alan, 2026-09-04).
+	 * page near-black, so an imported page reads as blank (2026-09-04).
 	 */
 	inkAdaptsToTheme: boolean;
 	/**
 	 * Guarantee exported ink is readable where it lands. Default ON.
 	 *
 	 * The opposite default to `inkAdaptsToTheme` above, and deliberately so
-	 * (alan, 2026-09-08: "export toggle should default on"). On screen you are
+	 * (ruled 2026-09-08). On screen you are
 	 * looking at your own canvas and the expected behaviour is the colour you
 	 * picked; in an export you are producing something for elsewhere and the
 	 * expected behaviour is that you can read it. Same principle, opposite
@@ -108,8 +112,8 @@ export interface HandwritingSettings {
 	toolbarCorner: ToolbarCorner;
 	/**
 	 * The order the strip's buttons leave the first row in when the pane is
-	 * too narrow for all of them (alan, 2026-09-05: "maybe we can have a way
-	 * you can rearrange the symbols in the fold list").
+	 * too narrow for all of them (2026-09-05: a way to rearrange the buttons in
+	 * the fold list).
 	 *
 	 * Command ids, and only ids that are allowed to fold - see
 	 * `normalizeFoldOrder` in MobileTools.ts, which is what makes a file
@@ -163,8 +167,8 @@ export interface HandwritingSettings {
 	/** Ruled paper background (v0.13.16): none, lines, grid or dots. Per device. */
 	paperStyle: PaperStyle;
 	/**
-	 * The faint page-end lines on Infinite Canvas notes. ON by default (Alan, 2026-11-09: "yeah give a setting,
-	 * default on"), so its load coercion reads `!== false`: a vault that never stored the key keeps its guides.
+	 * The faint page-end lines on Infinite Canvas notes. ON by default (ruled 2026-11-09, with a setting),
+	 * so its load coercion reads `!== false`: a vault that never stored the key keeps its guides.
 	 * Off sets `handwriting-page-guides-off` on every window's body (applyPaperTo); styles.css hides the box under it.
 	 */
 	pageGuides: boolean;
@@ -180,7 +184,7 @@ export interface HandwritingSettings {
 	 * word count, backlink and property counts and other plugins' items, and
 	 * this shipped hiding it with no way to say no - the status bar vanished on
 	 * every inked note, came back only by disabling the plugin, and survived a
-	 * restart because the class is re-stamped at layout (Alan, 1.4.19). Hence
+	 * restart because the class is re-stamped at layout (1.4.19). Hence
 	 * opt-in: default behaviour is the expected one, the option is there for
 	 * whoever wants the surface clear.
 	 */
@@ -237,9 +241,8 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	pressureChoice: true,
 	inkSmoothing: true,
 	/*
-	 * OFF BY DEFAULT, on the owner's ruling: "leave it off default, because
-	 * expected behaviour should be default and then the option if they need
-	 * it". Black ink drawn black is what a reader expects; drawing it light
+	 * OFF BY DEFAULT, by ruling: the expected behaviour is the default, and
+	 * the option is there for whoever needs it. Black ink drawn black is what a reader expects; drawing it light
 	 * on a dark theme is the surprising thing, however useful it is for an
 	 * imported page that would otherwise read as blank.
 	 *
@@ -252,7 +255,7 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	 */
 	inkAdaptsToTheme: false,
 	/**
-	 * ON by default, on Alan's ruling ("export toggle should default on") -
+	 * ON by default, by ruling -
 	 * the opposite answer to the line above, for the reason recorded on the
 	 * interface field.
 	 *
@@ -266,8 +269,8 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	 */
 	inkReadableInExports: true,
 	/**
-	 * ON, on Alan's ruling of 2026-09-08 ("ink readable on white pages" then
-	 * "with a toggle in the setings"): the common page is white, so the
+	 * ON, by the ruling of 2026-09-08 (ink readable on white pages, with a
+	 * toggle in the settings): the common page is white, so the
 	 * guarantee holds by default and the toggle is there for the pages where
 	 * assuming white costs more than it pays. Its load coercion is `!== false`
 	 * for the reason spelled out beside `inkReadableInExports`.
@@ -292,7 +295,7 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	pageGuides: true,
 	extendCanvasWhileScrolling: false,
 	/*
-	 * OFF, on Alan's ruling: status bar visible by default, with the toggle
+	 * OFF, by ruling: status bar visible by default, with the toggle
 	 * for people who want the old hide-on-inked-note behaviour. Default-OFF,
 	 * so its load coercion below must read `=== true` - absence counts as off.
 	 * `!== false` there would leave this line decorative and ship the hiding

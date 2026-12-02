@@ -266,7 +266,7 @@ async function settleGrace(s: Session) {
 async function startingSession(
 	v: Vault,
 	flooded: readonly string[],
-	opts: { readyAfterMs?: number; deleteBeforeReady?: boolean; check?: () => void } = {}
+	opts: { readyAfterMs?: number; deleteBeforeReady?: boolean; check?: () => void; afterMs?: number } = {}
 ) {
 	const s = session(v, { ready: false });
 	vi.useFakeTimers();
@@ -289,6 +289,7 @@ async function startingSession(
 	}
 	await settleGrace(s);
 	opts.check?.();
+	if (opts.afterMs) await vi.advanceTimersByTimeAsync(opts.afterMs);
 	vi.useRealTimers();
 	return s;
 }
@@ -321,21 +322,21 @@ describe("a PDF renamed on another device and synced in while Obsidian starts ke
 	it("a create before ready at a path this device never saw is the new file: the ink follows it", async () => {
 		const v = vault();
 		const { old } = await sessionOne(v, [OLD]);
-		await startingSession(v, [OLD, NEW]);
+		await startingSession(v, [OLD, NEW], { afterMs: 91_000 });
 		await expectFollowed(v, old);
 	});
 
 	it("the same with the delete heard before ready too", async () => {
 		const v = vault();
 		const { old } = await sessionOne(v, [OLD]);
-		await startingSession(v, [OLD, NEW], { deleteBeforeReady: true });
+		await startingSession(v, [OLD, NEW], { deleteBeforeReady: true, afterMs: 91_000 });
 		await expectFollowed(v, old);
 	});
 
 	it("the layout ready more than a grace after the create: the ink still follows, the grace counting from ready", async () => {
 		const v = vault();
 		const { old } = await sessionOne(v, [OLD]);
-		await startingSession(v, [OLD, NEW], { readyAfterMs: RECYCLE_GRACE_MS + 1_000 });
+		await startingSession(v, [OLD, NEW], { readyAfterMs: RECYCLE_GRACE_MS + 1_000, afterMs: 91_000 });
 		await expectFollowed(v, old);
 	});
 
@@ -348,6 +349,7 @@ describe("a PDF renamed on another device and synced in while Obsidian starts ke
 		await s.clock(1_000);
 		await s.deleteFile(OLD);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		await expectFollowed(v, old);
 	});

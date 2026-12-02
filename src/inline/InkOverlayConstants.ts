@@ -96,8 +96,8 @@ export const PAN_SETTLE_ZOOM_BAND = { below: 0.8, above: 1.25 };
 /**
  * The most device pixels one extent raster may hold, per layer. Below 100 percent a note's whole ink, drawn once, fills the strips a
  * pan uncovers by copy instead of by path: on the MCB EXAM 3 note at 10 percent a strip drew 160,000 to 198,000 path points (17 to
- * 24 ms on the rig, far more on Orion), and a far fling at 17 percent froze for 543 to 951 ms redrawing the whole layer. That note's
- * ink is 6.2 million device px at 10 percent and 18.1 million at 17 percent at a ratio of 2 (15.1 million on Orion), so the desktop
+ * 24 ms on the rig, far more on a Surface Pro), and a far fling at 17 percent froze for 543 to 951 ms redrawing the whole layer. That note's
+ * ink is 6.2 million device px at 10 percent and 18.1 million at 17 percent at a ratio of 2 (15.1 million on a Surface Pro), so the desktop
  * cap holds the largest exam note at 17 percent: 80 MB a layer at most. Mobile canvas memory is tight, so a phone or tablet keeps
  * the smaller cap and pans a larger note by path as before.
  */
@@ -173,7 +173,7 @@ export function extentPairFits(buildPx: number, heldPx: number, mobile: boolean 
  * that maps a point (a pen down, a new pinch, a wheel, a touch) takes the
  * page to its rest first.
  *
- * HALF A SECOND, matched to OneNote's overscroll as Alan filmed it (release to
+ * HALF A SECOND, matched to OneNote's overscroll as filmed (release to
  * rest about 0.53 s at 15 fps, one ease, never past the rest). It was 180 ms; if
  * that feels slow on the device, this one number sets it back.
  */
@@ -182,14 +182,14 @@ export const OVERSCROLL_BOUNCE_MS = 500;
 export const OVERSCROLL_BOUNCE_MIN_PX = 2;
 /**
  * THE GIVE AT AN END, painted px before the external scale: about an inch, the distance
- * Alan asked for ("give a little, then spring back"). A drag or a fling that runs out of
+ * asked for (give a little, then spring back). A drag or a fling that runs out of
  * page may hold it this far past the end and no further; the lift eases it back through
  * the bounce above. Multiplied by the external scale at the point of use, so the give is
  * an inch of GLASS whatever the pane is scaled to. The ruled constant A.
  *
  * ONE CONSTANT FOR BOTH LANES: the fling's give at an end and the give a two-finger drag
  * preview gets past its bound are the same quantity, so the drag band reads this and no second copy
- * exists. Alan's reference for the drag half is about 90 px dragging down at 72%. A first guess, to
+ * exists. The reference for the drag half is about 90 px dragging down at 72%. A first guess, to
  * be tuned on the device, not a measured constant.
  */
 export const OVERSCROLL_GIVE_PX = 96;
@@ -340,7 +340,7 @@ export type PenMode = "ink" | "erase" | "lasso" | "space" | "pan";
  * desynchronized wet canvas "can reach the compositor while the main thread
  * is still drawing a long committed stroke"; the ordering there mitigates
  * that, and under sustained input the queue outran the mitigation. Turning
- * this off ended the flicker alan had been chasing since the night before.
+ * this off ended the flicker that had been chased since the night before.
  *
  * Long strokes were where it showed: at `true`, any stroke past ~200ms
  * degraded while flicks stayed clean. At `false`, a 2988ms stroke carrying

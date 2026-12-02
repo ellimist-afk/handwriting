@@ -10,6 +10,7 @@ import { canvasForNote, onCanvasOverrideChanged } from "./CanvasNoteOverride";
 import { MAX_PINCH_SCALE, MIN_PINCH_SCALE } from "./PinchScale";
 import { nextZoomStep } from "./ZoomStep";
 import { type MobileToolsHost } from "./MobileToolsHost";
+import { tl } from "../i18n/tl";
 
 const liveNoteZoomControls = new Set<NoteZoomControls>();
 
@@ -91,7 +92,7 @@ export class NoteZoomControls {
 	constructor(parent: HTMLElement, private readonly host: Pick<MobileToolsHost, "noteViewport" | "notePath">) {
 		const viewport = host.noteViewport;
 		if (!viewport) throw new Error("note zoom controls need a note viewport");
-		this.element = parent.createDiv({cls:"handwriting-note-viewport-controls",attr:{role:"group","aria-label":"Note zoom"}});
+		this.element = parent.createDiv({cls:"handwriting-note-viewport-controls",attr:{role:"group","aria-label":tl("Note zoom")}});
 		// + and − move one quarter step on the grid (ZoomStep.ts), never double.
 		const step = (direction: 1 | -1): void => {
 			const zoom = viewport.getNoteViewportState().zoom;
@@ -99,10 +100,10 @@ export class NoteZoomControls {
 			if (next !== zoom) viewport.zoomNoteBy(next / zoom);
 		};
 		for (const [label, value, action] of [
-			["Zoom out", "−", () => step(-1)],
-			["Reset note zoom to 100%", "100%", () => viewport.resetNoteZoom()],
-			["Zoom in", "+", () => step(1)],
-			["Fit handwriting", "Fit", () => viewport.fitHandwriting()],
+			[tl("Zoom out"), "−", () => step(-1)],
+			[tl("Reset note zoom to 100%"), "100%", () => viewport.resetNoteZoom()],
+			[tl("Zoom in"), "+", () => step(1)],
+			[tl("Fit handwriting"), tl("Fit"), () => viewport.fitHandwriting()],
 		] as const) {
 			const button = this.element.createEl("button", {text:value,attr:{type:"button","aria-label":label,title:label}});
 			button.addEventListener("pointerdown", e => e.preventDefault());

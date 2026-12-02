@@ -40,8 +40,8 @@ export interface PredictionCaps {
  * frame and a half ahead is right when the ink is a frame and a half behind.
  * Turning INLINE_DESYNCHRONIZED off took the software path to ~7ms (the
  * measurements live on that constant), and this horizon then overshot by the
- * difference - the tip leading the nib instead of sitting under it (alan,
- * hardware, 2026-08-30: "writing slightly offset").
+ * difference - the tip leading the nib instead of sitting under it (hardware,
+ * 2026-08-30: the writing read as slightly offset).
  *
  * Halved rather than matched to 7ms on purpose: age@present measures OUR
  * path only, and the digitizer and the panel add latency it cannot see.

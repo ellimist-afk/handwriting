@@ -674,7 +674,7 @@ describe("a note's edited id is followed by its Slides ink", () => {
 		await v.store.flush();
 		expect(inlineInk.pageIdOf(ORIG), "precondition: the note followed its new id").toBe(EDITED);
 		expect(onDisk(v.adapter, slidesSidecarId(EDITED)), "the Slides ink stayed under the old id").toEqual(["drawn-here"]);
-		expect(v.adapter.files.has(sidecarPath(slidesSidecarId(OWN))), "the old Slides file stayed where nothing names it").toBe(false);
+		expect(v.adapter.files.has(sidecarPath(slidesSidecarId(OWN))), "the old Slides file did not stay under its name").toBe(true);
 	});
 
 	it("when the new id already has Slides ink, the ink drawn here is listed beside it by fix ink de-sync", async () => {
@@ -703,7 +703,7 @@ describe("a note's edited id is followed by its Slides ink", () => {
 		expect(local, "precondition: the stroke is on the deck").toBeDefined();
 		await v.closeAndFlush();
 		expect(onDisk(v.adapter, slidesSidecarId(EDITED)) ?? [], "the stroke drawn after the change went to a file the note does not name").toEqual(["drawn-here", local.id]);
-		expect(v.adapter.files.has(sidecarPath(slidesSidecarId(OWN))), "the deck kept writing the old id's Slides file").toBe(false);
+		expect(onDisk(v.adapter, slidesSidecarId(OWN)) ?? [], "the deck kept writing the old id's Slides file").not.toContain(local.id);
 	});
 
 	it("control: a duplicate-locked copy that edits its id leaves the shared Slides file as it was", async () => {

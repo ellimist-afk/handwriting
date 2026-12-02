@@ -55,6 +55,7 @@ import {
 	readPdf,
 	setEntries,
 } from "../pdf/PdfSyntax";
+import { tl } from "../i18n/tl";
 
 /**
  * `leftOut` counts the strokes on pages past the end of the document - ink
@@ -200,9 +201,9 @@ interface Placed {
  * `assumption` is the settings dropdown, and it DEFAULTS TO `"darken"` so that
  * every existing caller and every geometry test keeps the shipped behaviour
  * without naming it. See the destination comment at the content call below for
- * what each answer costs. Alan ruled the default ("ink readable on white
- * pages"), then the control ("pdf ink three way dropdown") after finding that
- * neither position of a boolean helped black ink on a dark page.
+ * what each answer costs. The default was ruled first (ink readable on white
+ * pages), then the control (a three-way dropdown) once neither position of a
+ * boolean was found to help black ink on a dark page.
  */
 export function appendInkToPdf(
 	original: Uint8Array,
@@ -230,7 +231,7 @@ export function appendInkToPdf(
 		if (!Number.isInteger(index) || index < 1) {
 			return {
 				ok: false,
-				reason: `the ink names page ${index}, and this document has ${pages.length}`,
+				reason: tl("the ink names page {index}, and this document has {length}", { index, length: pages.length }),
 			};
 		}
 		// A whole page number past the end: another app cut pages off after
@@ -362,11 +363,11 @@ export function appendInkToPdf(
 		multiply: boolean
 	): { draw: string; resources: string } | { reason: string } | { wash: true } => {
 		const res = page.resources === null ? "<< >>" : dictAt(page.resources);
-		if (res == null) return { reason: `page ${page.index} has resources this writer cannot read` };
+		if (res == null) return { reason: tl("page {index} has resources this writer cannot read", { index: page.index }) };
 		const entries = dictEntries(res);
 		const own = (key: string): string | null | undefined => dictAt(entries.get(key));
 		let states = own("/ExtGState");
-		if (states === null) return { reason: `page ${page.index} has a graphics state this writer cannot read` };
+		if (states === null) return { reason: tl("page {index} has a graphics state this writer cannot read", { index: page.index }) };
 		// The wash places its state in the nearest level's own /ExtGState: with one there, it hides nothing above.
 		const washFits = states !== undefined;
 		let forms = own("/XObject");
@@ -383,13 +384,13 @@ export function appendInkToPdf(
 		};
 		if (states === undefined) {
 			const up = fromAbove("/ExtGState");
-			if (up === false) return { reason: `page ${page.index} has resources this writer cannot read` };
-			if (up === null) return { reason: `page ${page.index} has a graphics state this writer cannot read` };
+			if (up === false) return { reason: tl("page {index} has resources this writer cannot read", { index: page.index }) };
+			if (up === null) return { reason: tl("page {index} has a graphics state this writer cannot read", { index: page.index }) };
 			states = up;
 		}
 		if (forms === undefined) {
 			const up = fromAbove("/XObject");
-			if (up === false) return washFits ? { wash: true } : { reason: `page ${page.index} has resources this writer cannot read` };
+			if (up === false) return washFits ? { wash: true } : { reason: tl("page {index} has resources this writer cannot read", { index: page.index }) };
 			if (up === null) return { wash: true };
 			forms = up;
 		}
@@ -444,7 +445,7 @@ export function appendInkToPdf(
 		const resRef = asRef(page.resources);
 		const resDict = resRef === null ? page.resources : objectBody(doc, resRef);
 		if (resDict === null || !resDict.startsWith("<<")) {
-			return { reason: `page ${page.index} has resources this writer cannot read` };
+			return { reason: tl("page {index} has resources this writer cannot read", { index: page.index }) };
 		}
 		const site = resRef === null ? `page:${page.num}` : `object:${resRef}`;
 		const done = placedAt.get(site);
@@ -454,7 +455,7 @@ export function appendInkToPdf(
 		const gsEntryRef = asRef(gsEntry);
 		const gsDict = gsEntry === undefined ? null : gsEntryRef === null ? gsEntry : objectBody(doc, gsEntryRef);
 		if (gsEntry !== undefined && (gsDict === null || !gsDict.startsWith("<<"))) {
-			return { reason: `page ${page.index} has a graphics state this writer cannot read` };
+			return { reason: tl("page {index} has a graphics state this writer cannot read", { index: page.index }) };
 		}
 		const name = gsDict === null ? GS_BASE : freeName(new Set(dictEntries(gsDict).keys()));
 		const merged =
@@ -577,7 +578,7 @@ export function appendInkToPdf(
 		const contentNum = add(streamObject(stream));
 
 		const body = objectBody(doc, page.num);
-		if (body === null) return { ok: false, reason: `page ${page.index} could not be read back` };
+		if (body === null) return { ok: false, reason: tl("page {index} could not be read back", { index: page.index }) };
 		const changes = new Map<string, string>([
 			["/Contents", contentsArray(dictEntries(body).get("/Contents"), contentNum)],
 		]);

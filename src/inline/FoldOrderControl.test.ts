@@ -1049,7 +1049,7 @@ describe("fold order: drag handles only", () => {
 		// as a fallback, is the ruling being undone.
 		expect(count('createEl("button"')).toBe(2);
 		expect(code).toContain('setIcon(grip, "grip-vertical")');
-		expect(code).toContain('text: "Reset to default"');
+		expect(code).toContain('text: tl("Reset to default")');
 		expect(code).not.toMatch(/"(arrow|chevron|move|triangle)-(up|down)"/);
 		expect(code).not.toContain("Move up");
 		expect(code).not.toContain("Move down");

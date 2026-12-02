@@ -4,13 +4,18 @@
  */
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
-import { InkOp } from "../inline/InkHistory";
+import { InkOp, snapHistoryOps } from "../inline/InkHistory";
+import { recolourEdits, recolourHex, recolourStands } from "../ink/InkRecolour";
+import { DWELL_MS, snapStroke } from "../ink/ShapeSnap";
+import type { InkStroke, InkTool } from "../ink/Stroke";
+import { shapeSnapOn } from "../inline/InkOverlayToolState";
 import { stripPenUp } from "../inline/StripPenChrome";
 import { toPagePoint } from "./PageMap";
 import { ProbedViewer, probeViewer } from "./PdfViewerProbe";
 import { installMethods } from "../inline/InstallMethods";
 import { isOwnLayerRecord } from "./PdfInkBand";
 import { type Attached, INK_OVER_CLASS, type OpMode, OWN_CLASSES, OWN_TOOLBAR_SELECTOR, type PenFrame, PROBE_MAX_AGE_MS, removedByHistory, SYNC_MIN_GAP_MS, type PdfInkController } from "./PdfInkController";
+import { SNAP_HOLD_PX } from "./PdfInkPenPath";
 
 declare module "./PdfInkController" {
 	interface PdfInkController {
@@ -18,6 +23,8 @@ declare module "./PdfInkController" {
 		dressWet(attached: Attached | undefined): void;
 		undressWet(attached: Attached | undefined): void;
 		addFinalPoint(ev: PointerEvent, frame: PenFrame): void;
+		snapHeld(ev: PointerEvent, frame: PenFrame): boolean;
+		landShape(id: string, freehand: InkStroke, shape: InkStroke): void;
 		emitOp(op: InkOp, mode?: OpMode): boolean;
 		recordOp(op: InkOp): void;
 		apply(op: InkOp, onlyPage?: number, mode?: OpMode): boolean;
@@ -25,6 +32,7 @@ declare module "./PdfInkController" {
 		refreshPage(pageNumber: number): void;
 		historyStep(redo: boolean): boolean;
 		emit(op: InkOp): boolean;
+		recolourInk(ids: readonly string[], tool: InkTool, color: string): boolean;
 		probe(): ProbedViewer | null;
 		isOwnMutation(record: MutationRecord): boolean;
 		invalidateProbe(): void;
@@ -157,6 +165,8 @@ export function releaseHistory(controller: PdfInkController): void {
 		// left the glass is missing - visible as ends being cut off
 		// (hardware, 2026-08-29). The note surface closes the same gap.
 		if (ev?.type === "pointerup" && frame && this.builder && !this.erasing) this.addFinalPoint(ev, frame);
+		// A pen held still to a real lift asks for its shape.
+		const held = ev?.type === "pointerup" && frame !== null && this.builder !== null && !this.erasing && this.snapHeld(ev, frame);
 		const builder = this.builder;
 		const page = this.strokePageNumber;
 		const id = this.documentId();
@@ -218,7 +228,9 @@ export function releaseHistory(controller: PdfInkController): void {
 		}
 		// The page is the stroke's, from pen-down. Everything downstream - the
 		// store, the sidecar, the render filter - keys on this one field.
-		this.emit({ type: "add", path: id, strokes: [{ ...stroke, page }] });
+		const shape = held ? snapStroke(stroke, true) : null;
+		if (shape) this.landShape(id, { ...stroke, page }, { ...shape, page });
+		else this.emit({ type: "add", path: id, strokes: [{ ...stroke, page }] });
 		// Committed first, wet second, both in THIS frame. Clearing first left a
 		// frame with neither drawn, because emit only schedules the repaint - and
 		// the two layers do not agree at the ends: the wet layer applies the start
@@ -276,7 +288,7 @@ export function releaseHistory(controller: PdfInkController): void {
 	 * WASH, drawn at HIGHLIGHTER_ALPHA, and it belongs UNDER the ink it marks.
 	 * Untold, a highlighter stroke was opaque and above everything while it
 	 * was being drawn and dropped to a wash underneath the instant it landed
-	 * (alan, on hardware, 2026-08-30).
+	 * (on hardware, 2026-08-30).
 	 *
 	 * The committed canvas is raised rather than the wet one lowered. Both
 	 * sit over a page whose own layers this plugin does not control, and
@@ -356,6 +368,22 @@ export function releaseHistory(controller: PdfInkController): void {
 		const cam = this.cameraFor(box);
 		const pair = this.wetOn(box.pageNumber);
 		if (cam && pair) pair.wet.finishStroke(cam, this.strokeStyle);
+	}
+
+	/** True when a pen stroke's lift ends a hold: no move over SNAP_HOLD_PX for DWELL_MS, lift point included, on the event clock. */
+	function snapHeld(this: PdfInkController, ev: PointerEvent, frame: PenFrame): boolean {
+		if (!this.snapPen || !shapeSnapOn) return false;
+		const rect = frame.scroller.getBoundingClientRect();
+		if (Math.hypot(ev.clientX - rect.left - this.snapMoveX, ev.clientY - rect.top - this.snapMoveY) > SNAP_HOLD_PX) return false;
+		return ev.timeStamp - this.snapMoveT >= DWELL_MS;
+	}
+
+	/** The shape lands in the freehand's place: one add, then two undo steps as on a note (freehand back, then gone). */
+	function landShape(this: PdfInkController, id: string, freehand: InkStroke, shape: InkStroke): void {
+		if (!this.apply({ type: "add", path: id, strokes: [shape] })) return;
+		const all = this.allStrokes();
+		const at = all.findIndex((s) => s.id === shape.id);
+		for (const op of snapHistoryOps(id, freehand, [shape], at >= 0 ? at : all.length)) this.recordOp(op);
 	}
 
 	/**
@@ -474,6 +502,12 @@ export function releaseHistory(controller: PdfInkController): void {
 				this.refreshStrip();
 				return true;
 			}
+		} else if (op.type === "recolour") {
+			// Whole or not at all, as the note surface does: a stroke gone or recoloured since leaves the step spent.
+			if (!recolourStands(this.allStrokes(), op.strokeIds, op.before)) {
+				this.refreshStrip();
+				return true;
+			}
 		}
 		if (!this.emitOp(op)) return false;
 		this.refresh();
@@ -485,6 +519,18 @@ export function releaseHistory(controller: PdfInkController): void {
 	function emit(this: PdfInkController, op: InkOp): boolean {
 		if (!this.apply(op)) return false;
 		this.recordOp(op);
+		return true;
+	}
+
+	/** Give the listed strokes of one kind a colour, as one undo step; false when none changes or the op is refused. */
+	function recolourInk(this: PdfInkController, ids: readonly string[], tool: InkTool, color: string): boolean {
+		const hex = recolourHex(color);
+		const id = this.documentId();
+		if (hex === null || !id) return false;
+		if (this.dragFrom) this.penUp();
+		const edits = recolourEdits(this.allStrokes(), ids, tool, hex, this.unknownTool);
+		if (edits.strokeIds.length === 0 || !this.emit({ type: "recolour", path: id, ...edits })) return false;
+		this.refreshStrip();
 		return true;
 	}
 
@@ -710,6 +756,8 @@ export function installPdfInkCommit(proto: PdfInkController): void {
 		dressWet,
 		undressWet,
 		addFinalPoint,
+		snapHeld,
+		landShape,
 		emitOp,
 		recordOp,
 		apply,
@@ -717,6 +765,7 @@ export function installPdfInkCommit(proto: PdfInkController): void {
 		refreshPage,
 		historyStep,
 		emit,
+		recolourInk,
 		probe,
 		isOwnMutation,
 		invalidateProbe,

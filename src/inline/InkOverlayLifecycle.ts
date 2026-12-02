@@ -12,7 +12,7 @@ import { noteCameras } from "./NoteCamera";
 /** How long the camera must be still before it is saved at rest. */
 const NOTE_CAMERA_REST_MS = 500;
 import { tipMode } from "./TipMode";
-import { MobileTools, ensureNoteZoomControls, destroyNoteZoomControls } from "./MobileTools";
+import { MobileTools, ensureNoteZoomControls, destroyNoteZoomControls, type MobileToolsHost } from "./MobileTools";
 import { clipboardSize } from "./InkClipboard";
 import { getPenToolsMode, penSeenThisSession, penToolsVisible } from "./PenToolsMode";
 import { deviceHasTouch } from "./DeviceInput";
@@ -295,7 +295,7 @@ declare module "./InkOverlay" {
 				// marked a pen seen for both - `mouseActsAsPen` lets a plain
 				// mouse move reach here whenever mouse ink is armed. That is
 				// one of the two writers that made nibIsLit's flag a constant
-				// for a mouse-only user (alan, 2026-09-02).
+				// for a mouse-only user (2026-09-02).
 				onPenHover: (s, pt) => {
 					this.showPenCursor(s, pt);
 					this.attachHover(s, pt);
@@ -315,8 +315,8 @@ declare module "./InkOverlay" {
 				onForeignPointer: () => this.hidePenCursor(),
 				// A finger just landed with nothing else on the glass, so a
 				// mouse's hover ring is the one it means - and it is not wanted
-				// while the hand writes (alan, 1.4.12: "hide the mouse reticle
-				// when a finger or pen is active"). The router asks only on
+				// while the hand writes (1.4.12: the mouse reticle hides while
+				// a finger or pen is active). The router asks only on
 				// that edge; `InlinePenRouter.onHandOnGlass` carries the whole
 				// rule.
 				//
@@ -344,7 +344,7 @@ declare module "./InkOverlay" {
 					else this.hidePenRing();
 				},
 				onPinch: (phase, ratio, centroid) => this.pinch(phase, ratio, centroid),
-				// THE GIVE BELONGS TO INFINITE CANVAS (Alan: the bounce shows you cannot
+				// THE GIVE BELONGS TO INFINITE CANVAS (the bounce shows you cannot
 				// go further, and the lack of it shows the direction is infinite). With the canvas
 				// off the note scrolls like any other Obsidian note and answers zero, which also
 				// switches off the router's edge re-arm - both predicates read this number.
@@ -526,7 +526,7 @@ declare module "./InkOverlay" {
 			// on pinch-end, and a pinch that never delivered its end left it
 			// stuck - suppressing every repaint for the rest of the session,
 			// so the camera went stale and the reticle drew far from the pen
-			// (alan, 1.3.1, hardware). This cannot wedge: it expires on its
+			// (1.3.1, hardware). This cannot wedge: it expires on its
 			// own a few frames after the last pinch-driven scroll, whatever
 			// happens to the gesture.
 			if (performance.now() - this.pinchScrollAt < PINCH_SCROLL_QUIET_MS) return;
@@ -542,7 +542,7 @@ declare module "./InkOverlay" {
 		// Wholly diagnostic, so the whole body is behind the switch (RC4).
 		this.wheelFn = (e: WheelEvent) => {
 			if (!this.pinchPreview) this.endPreviewPaper("input");
-			// Alan: "a scroll should perform the elastic bounce/settle". A WHEEL OR TOUCHPAD
+			// A scroll performs the elastic bounce and settle. A WHEEL OR TOUCHPAD
 			// SCROLL NO LONGER KILLS AN EASE THAT IS ALREADY PLAYING. This called cancelOverscrollBounce(),
 			// which puts the offset on 0 in ONE frame. Measured mid-ease with 153.8 px still owed, the frame
 			// series after a wheel was [153.8, 0, 0, ...]: the whole correction closed as a single step, so the
@@ -601,8 +601,8 @@ declare module "./InkOverlay" {
 			// re-land a fresh pointerdown, so erasing the last stroke re-armed
 			// this gate and the very next landing of the SAME scrub announced
 			// that there was no ink to erase - to the person who had just
-			// erased it (alan, 1.4.12: "flip to erase end worked but it also
-			// gave me the toast for no ink to erase"). Emptying a page is the
+			// erased it (1.4.12: flipping to the eraser end worked, but the
+			// no-ink-to-erase toast showed too). Emptying a page is the
 			// one ink change that must NOT make the sentence worth saying
 			// again: the user knows, they did it. Ink arriving still re-arms,
 			// which is the case the gate exists for - a note that gains ink and
@@ -922,6 +922,7 @@ declare module "./InkOverlay" {
 			canPasteInk: () => clipboardSize() > 0,
 			recordingOn: () => diagnosticsEnabled(),
 			hasInkSelection: () => !this.selection.isEmpty,
+			...noteSelectionColour(this),
 			mouseInkOn: () => mouseInkEnabled(),
 			armMouseInkQuietly: () => armMouseInkQuietlyEverywhere(),
 			disarmMouseInkQuietly: () => releaseMouseInkQuietlyEverywhere(),
@@ -1362,6 +1363,22 @@ declare module "./InkOverlay" {
 		this.noteCameraRestore = null;
 		return "restored";
 	}
+
+/** The strip's selection reads and recolour for one note pane. */
+export function noteSelectionColour(
+	overlay: InkOverlayPlugin
+): Pick<MobileToolsHost, "strokeSelected" | "recolourSelected" | "inkGestureLive"> {
+	return {
+		strokeSelected: () => overlay.selection.strokeIds.length > 0,
+		recolourSelected: (tool, hex) => overlay.recolourInk(overlay.selection.strokeIds, tool as InkTool, hex),
+		inkGestureLive: () =>
+			overlay.builder != null ||
+			overlay.dragTotal != null ||
+			overlay.lassoPts.length > 0 ||
+			overlay.spaceSnapshot != null ||
+			overlay.spaceLineY != null,
+	};
+}
 
 export function installLifecycle(proto: InkOverlayPlugin): void {
 	installMethods(proto, {

@@ -33,8 +33,8 @@ declare module "./InkOverlay" {
 	 * these lines comes from - the same stale state, reached without a switch,
 	 * and the branch that repairs it can never run because no path changed.
 	 *
-	 * NOT THE WINDOW BLUR ANY MORE (alan, 2026-09-04: "alt tab mid stroke -
-	 * sure make it consistent"). A blur mid-stroke now COMMITS what was drawn,
+	 * NOT THE WINDOW BLUR ANY MORE (2026-09-04: alt-tab mid-stroke made
+	 * consistent). A blur mid-stroke now COMMITS what was drawn,
 	 * through the router's `finishActiveStroke()` -> `onPenUp` -> `penUp()`,
 	 * which is the rule `docs/manual.md` already states for the pdf viewer
 	 * rebuilding under the pen. What this method is FOR is the teardown that

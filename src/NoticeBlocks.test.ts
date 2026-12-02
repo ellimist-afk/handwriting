@@ -27,6 +27,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { noticeBlocks } from "./main";
+import { EN } from "./i18n/en";
 
 /**
  * The live string, sliced out of source rather than duplicated here.
@@ -45,9 +46,11 @@ async function shippedAdoptionMessage(): Promise<string> {
 	const semi = src.indexOf(";", at);
 	expect(semi, "no statement end after ADOPTION_STILL_FAILING").toBeGreaterThan(at);
 	const decl = src.slice(at + marker.length, semi).trim();
-	// A single double-quoted literal, with its escapes still written as escapes.
-	expect(decl.startsWith('"') && decl.endsWith('"'), `unexpected shape: ${decl}`).toBe(true);
-	return JSON.parse(decl) as string;
+	// tl() around a single double-quoted literal, with its escapes still written as escapes.
+	expect(decl.startsWith('tl("') && decl.endsWith('")'), `unexpected shape: ${decl}`).toBe(true);
+	const text = JSON.parse(decl.slice(3, -1)) as string;
+	expect(EN, "the toast's English is a table entry").toContain(text);
+	return text;
 }
 
 describe("a notice written in blocks arrives in blocks", () => {

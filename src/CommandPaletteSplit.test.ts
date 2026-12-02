@@ -33,6 +33,7 @@ import applySrc from "./PluginApply.ts?raw";
 import tabSrc from "./settings/HandwritingSettingTab.ts?raw";
 import { gatedCommandGroups } from "./main";
 import { codeOnly } from "./CodeOnly";
+import { EN } from "./i18n/en";
 import {
 	ALWAYS_COMMANDS,
 	GATED_FIXED_COMMANDS,
@@ -76,10 +77,11 @@ function gatedBlocks(): string[] {
 	return out;
 }
 
-/** `id: "<id>", name: "<name>"`, whitespace-tolerant across the newline. */
+/** `id: "<id>", name: tl("<name>")`, whitespace-tolerant across the newline. */
 function idThenName(id: string, name: string): RegExp {
+	expect(EN, `${name} is an English table entry`).toContain(name);
 	const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return new RegExp(`id:\\s*"${esc(id)}"\\s*,\\s*name:\\s*"${esc(name)}"`);
+	return new RegExp(`id:\\s*"${esc(id)}"\\s*,\\s*name:\\s*tl\\("${esc(name)}"\\)`);
 }
 
 describe("the gated set: table and registration agree", () => {
@@ -125,11 +127,11 @@ describe("the gated set: table and registration agree", () => {
 	it("registers the generated ones from the same three constants", () => {
 		for (const needle of [
 			"id: `ink-size-${step.name}`",
-			"name: `Ink size: ${step.name}`",
+			'name: tl("Ink size: {name}", { name: step.name })',
 			"id: `ink-color-${name}`",
-			"name: `Ink color: ${inkColorCommandLabel(name)}`",
+			'name: tl("Ink color: {inkColorCommandLabel}", { inkColorCommandLabel: inkColorCommandLabel(name) })',
 			"id: `highlighter-color-${c.name}`",
-			"name: `Highlighter color: ${inkColorLabel(\"highlighter\", i)}`",
+			'name: tl("Highlighter color: {inkColorLabel}", { inkColorLabel: inkColorLabel("highlighter", i) })',
 		]) {
 			expect(MAIN, needle).toContain(needle);
 		}
@@ -212,8 +214,8 @@ describe("the settings row prints the shared table", () => {
 	// Both anchors asserted, and the window asserted non-trivial: the three
 	// ways a bounded-slice guard goes vacuous are a missing opener, a missing
 	// closer, and a window that closes before it opens.
-	const OPEN = 'name: "Extra commands for hotkeys"';
-	const CLOSE = 'heading: "Developer"';
+	const OPEN = 'name: tl("Extra commands for hotkeys")';
+	const CLOSE = 'heading: tl("Developer")';
 
 	function row(): string {
 		const from = TAB.indexOf(OPEN);

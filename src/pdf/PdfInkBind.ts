@@ -257,7 +257,7 @@ declare module "./PdfInkController" {
 				// while a note's reads a real rate. That is the exact failure
 				// StrokeMetrics' own header was hardened against - "a stat with
 				// no samples did not measure zero, nothing measured it", written
-				// after `frame 0/0ms` sent a flicker hunt astray on Alan's
+				// after `frame 0/0ms` sent a flicker hunt astray on real
 				// hardware - and moveHz is a bare number rather than a Stat, so
 				// it cannot say "(not recorded)". It can only lie quietly.
 				//
@@ -272,9 +272,9 @@ declare module "./PdfInkController" {
 				// expensive defect shape rebuilt at small scale.
 				onPenMove: (_ev, count) => this.metrics.recordEvent("move", count, 0, false),
 				onPenUp: (ev) => this.penUp(ev),
-				// A HAND IS LANDING WITH NOTHING ELSE ON THE GLASS (alan,
-				// 1.4.12: "hide the mouse reticle when a finger or pen is
-				// active"). `InlinePenRouter.onHandOnGlass` fires only on that
+				// A HAND IS LANDING WITH NOTHING ELSE ON THE GLASS (1.4.12:
+				// the mouse reticle hides while a finger or pen is active).
+				// `InlinePenRouter.onHandOnGlass` fires only on that
 				// edge - a stale mouse ring left over from before the finger or
 				// pen arrived. This surface had no reticle to stand down until
 				// 1.4.12, so it was left `undefined` (an optional, note-only
@@ -303,10 +303,9 @@ declare module "./PdfInkController" {
 				// overlay's line, because it is byte-for-byte the same rule.
 				// This surface passed NOTHING for two days - the state was
 				// declared note-only on the grounds that a pdf has nothing to
-				// type into - and the owner reversed it: "i think the dude was
-				// having trouble with his keyboard coming up on pdf when he
-				// didnt want it to? so why would you take keyboard mode away
-				// from pdf". Off means this router claims nothing, so the pen
+				// type into - and that was reversed: the report behind it was a
+				// keyboard coming up on a pdf when it was not wanted, which is no
+				// reason to take keyboard mode away from pdf. Off means this router claims nothing, so the pen
 				// is a native pointer on the viewer: it selects text, follows
 				// a link, reaches a form field, and a tap in one raises the
 				// keyboard the way any other app's would.
@@ -354,8 +353,8 @@ declare module "./PdfInkController" {
 	/**
 	 * A live gesture was torn down inside the router with no pointerup.
 	 *
-	 * NOT THE WINDOW BLUR ANY MORE (alan, 2026-09-04: "alt tab mid stroke -
-	 * sure make it consistent"). A blur mid-stroke now COMMITS what was drawn,
+	 * NOT THE WINDOW BLUR ANY MORE (2026-09-04: an alt-tab mid stroke behaves
+	 * the same as on a note). A blur mid-stroke now COMMITS what was drawn,
 	 * through the router's `finishActiveStroke()` -> `penUp()`, the rule
 	 * `docs/manual.md` already states for the viewer rebuilding under the pen.
 	 * What still arrives here is the teardown that really does drop a stroke:

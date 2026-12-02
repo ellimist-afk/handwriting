@@ -40,6 +40,7 @@ beforeAll(async () => {
 			write: false,
 			format: "iife",
 			platform: "browser",
+			alias: { obsidian: fileURLToPath(new URL("../obsidian-stub.ts", import.meta.url)) },
 		});
 		script = result.outputFiles![0]!.text;
 	});

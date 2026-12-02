@@ -1,4 +1,5 @@
 import type { InkPresence } from "./InlineInkStore";
+import { tl } from "../i18n/tl";
 
 /**
  * "This tool has nothing to work on" - said once, not once per contact.
@@ -9,9 +10,9 @@ import type { InkPresence } from "./InlineInkStore";
  * `EmptyPageNotices.test.ts`'s header). Both fire at the gesture's own
  * discovery, which was right, and both fire ONCE PER CONTACT, which was not:
  *
- *   Alan, hardware, 1.4.12, on `vault test 2`: "holding ctrl and touching
- *   eraser end to screen spams toast notification - there is no ink on the
- *   note to erase, even though there is".
+ *   On hardware, 1.4.12, on `vault test 2`: holding ctrl and touching the
+ *   eraser end to the screen spammed the toast that there is no ink on the
+ *   note to erase, even though there was.
  *
  * An eraser is the one tool nobody uses with a single contact. The router
  * already says so in its own words, at the pen-down branch that reclassifies
@@ -20,7 +21,7 @@ import type { InkPresence } from "./InlineInkStore";
  * `penDown`, and - before this module - a fresh Notice. Twenty toasts for one
  * piece of news, each with its own timeout, the oldest one still on screen
  * last. Ctrl has nothing to do with it and is read by no code on this path;
- * it is simply what Alan's hand was holding while he scrubbed.
+ * it is simply what the other hand was holding during the scrub.
  *
  * WHY NOT `ownedNotice` (main.ts). That helper solves the neighbouring
  * defect - a TOGGLE spammed by a button, where every press is real news and
@@ -65,8 +66,8 @@ export type EmptyPageTool = "erase" | "select";
  * are pinnable without any state at all.
  *
  * "unknown" is silence. The store has not read the sidecar yet, so claiming
- * the page is empty would be the very sentence Alan called wrong ("even
- * though there is"). The caller kicks a load instead and the next contact -
+ * the page is empty would be the very sentence found wrong on hardware
+ * (the page had ink). The caller kicks a load instead and the next contact -
  * or the repaint the load triggers - tells the truth.
  */
 export function emptyPageNoticeText(
@@ -75,8 +76,8 @@ export function emptyPageNoticeText(
 ): string | null {
 	if (presence !== "none") return null;
 	return kind === "erase"
-		? "Handwriting: no ink on the page to erase"
-		: "Handwriting: no ink on the page to select";
+		? tl("Handwriting: no ink on the page to erase")
+		: tl("Handwriting: no ink on the page to select");
 }
 
 /**
@@ -94,8 +95,8 @@ export function emptyPageNoticeText(
  * and each re-land is a fresh pointerdown, so erasing the last stroke
  * re-armed this gate and the very next landing of the SAME scrub announced
  * that there was no ink to erase - to the person who had just erased it
- * (alan, 1.4.12: "flip to erase end worked but it also gave me the toast
- * for no ink to erase").
+ * (1.4.12: flipping to the eraser end worked, but it also raised the toast
+ * for no ink to erase).
  *
  * Emptying a page is the one ink change that must NOT re-arm it: the user
  * knows the page is empty, because they are the one who emptied it. Ink

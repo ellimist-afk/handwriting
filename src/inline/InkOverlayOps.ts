@@ -4,7 +4,8 @@
  * installed on its prototype when InkOverlay.ts loads.
  */
 import { isolateHistory } from "@codemirror/commands";
-import { BBox, InkStroke } from "../ink/Stroke";
+import { BBox, InkStroke, type InkTool } from "../ink/Stroke";
+import { recolourHex, recolourStands } from "../ink/InkRecolour";
 import { inkApplied, inkEffect, InkOp } from "./InkHistory";
 import { applyAttachOp } from "./AttachFollow";
 import type { AttachmentData, AttachStep } from "./InkAttachments";
@@ -25,6 +26,7 @@ declare module "./InkOverlay" {
 		currentIndexes(path: string): StrokeIndex[];
 		moveLive(path: string, ids: readonly string[], dx: number, dy: number): void;
 		scheduleRepaint(via?: string): void;
+		recolourInk(ids: readonly string[], tool: InkTool, color: string): boolean;
 	}
 }
 
@@ -200,6 +202,12 @@ export function attachStands(op: AttachStep & { path: string }, docChanged = fal
 				if (!docChanged) this.retakeLineAnchors(op.path, op.strokeIds);
 				inlineInk.save(op.path);
 				break;
+			case "recolour":
+				// Whole or not at all, as a move: a stroke gone or recoloured since leaves the step spent.
+				if (!recolourStands(inlineInk.strokes(op.path), op.strokeIds, op.before)) return;
+				inlineInk.recolourStrokes(op.path, op.strokeIds, op.after);
+				inlineInk.save(op.path);
+				break;
 		}
 		const current = this.filePath();
 		if (current === op.path) {
@@ -353,7 +361,26 @@ export function attachStands(op: AttachStep & { path: string }, docChanged = fal
 				return attachStands({ ...op, path }, docChanged) !== null;
 			case "transform":
 				return transformStands(path, op);
+			case "recolour":
+				return recolourStands(inlineInk.strokes(path), op.strokeIds, op.before);
 		}
+	}
+
+	/** Give the listed strokes of one kind a colour, as one history step; false when none of them changes. */
+	function recolourInk(this: InkOverlayPlugin, ids: readonly string[], tool: InkTool, color: string): boolean {
+		const hex = recolourHex(color);
+		if (hex === null) return false;
+		this.commitLiveDrag();
+		const path = this.filePath();
+		if (!path) return false;
+		const edits = inlineInk.recolourEdits(path, ids, tool, hex);
+		if (edits.strokeIds.length === 0) return false;
+		inlineInk.recolourStrokes(path, edits.strokeIds, edits.after);
+		inlineInk.save(path);
+		this.dispatchInk({ type: "recolour", path, ...edits });
+		this.scheduleRepaint();
+		this.repaintPath(path);
+		return true;
 	}
 
 export function installInkOps(proto: InkOverlayPlugin): void {
@@ -367,5 +394,6 @@ export function installInkOps(proto: InkOverlayPlugin): void {
 		currentIndexes,
 		moveLive,
 		scheduleRepaint,
+		recolourInk,
 	});
 }

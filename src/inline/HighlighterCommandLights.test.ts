@@ -32,6 +32,7 @@ import { markPenHardwareSeen, markPenSeen, resetPenToolsForTest } from "./PenToo
 import { penInkEnabled, resetPenInkForTest } from "./PenInk";
 import { FakeDoc, FakeEl } from "../testUtils/fakeDom";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
+import { tl } from "../i18n/tl";
 
 // The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
@@ -53,6 +54,7 @@ function highlighterCommand(): () => void {
 		"setInlinePanMode",
 		"routineNoticesVisible",
 		"Notice",
+		"tl",
 	];
 	const deps: Record<string, unknown> = {
 		markPenSeen,
@@ -65,6 +67,7 @@ function highlighterCommand(): () => void {
 		setInlinePanMode,
 		routineNoticesVisible,
 		Notice: class {},
+		tl,
 	};
 	const spec = new Function(...names, js)(...names.map((n) => deps[n])) as { callback: () => void };
 	return spec.callback;

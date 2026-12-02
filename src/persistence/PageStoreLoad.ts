@@ -6,11 +6,12 @@ import { ensureFolder } from "./InkFolder";
 import { emptyPage, PageData, parsePage, ParseResult, serializePage } from "../model/PageData";
 import { installMethods } from "../inline/InstallMethods";
 import { contentStamp, folderOf, type LoadResult, stripJson, type PageStore } from "./PageStore";
+import { markLoadedRead } from "./PageStoreWrite";
 
 declare module "./PageStore" {
 	interface PageStore {
-		load(pageId: string, options?: { restore?: boolean }): Promise<LoadResult | null>;
-		loadFromDisk(pageId: string, options: { restore?: boolean }): Promise<LoadResult | null>;
+		load(pageId: string, options?: { restore?: boolean; reloadRead?: boolean }): Promise<LoadResult | null>;
+		loadFromDisk(pageId: string, options: { restore?: boolean; reloadRead?: boolean }): Promise<LoadResult | null>;
 		findInterruptedSave(pageId: string, final: string): Promise<{ tmp: string; live: string; text: string; result: ParseResult } | null>;
 		restoreFromTrash(pageId: string): Promise<ParseResult | null>;
 		restoreFirstOf(pageId: string, candidates: Array<{ file: string; home: string }>): Promise<ParseResult | null>;
@@ -119,7 +120,7 @@ async function lookPastExists(
 	 * placeholder). It still carries `damaged`, so every caller keeps failing
 	 * closed, and the poll keeps watching the page (see observeUnreadable).
 	 */
-	async function load(this: PageStore, pageId: string, options: { restore?: boolean } = {}): Promise<LoadResult | null> {
+	async function load(this: PageStore, pageId: string, options: { restore?: boolean; reloadRead?: boolean } = {}): Promise<LoadResult | null> {
 		// The page is opened again: a deleted note's move of its live file still to be tried is not this page's now, and
 		// the file stays where the load finds it.
 		this.dropLiveMoveRetry(pageId);
@@ -148,7 +149,7 @@ async function lookPastExists(
 		return result;
 	}
 
-	async function loadFromDisk(this: PageStore, pageId: string, options: { restore?: boolean }): Promise<LoadResult | null> {
+	async function loadFromDisk(this: PageStore, pageId: string, options: { restore?: boolean; reloadRead?: boolean }): Promise<LoadResult | null> {
 		const adapter = this.app.vault.adapter;
 		let readFrom: string | undefined;
 		try {
@@ -158,13 +159,26 @@ async function lookPastExists(
 			// resolvePath - which also PINS what it finds, so the save that
 			// follows this load writes to the file the load read. Inside the
 			// try because it builds paths, and path() asserts.
-			const final = await this.resolvePath(pageId);
+			let final = await this.resolvePath(pageId);
 			readFrom = final;
 			// `exists` answers false on any error, so a false is looked at once more (lookPastExists). A live file
 			// that could not be looked at ends this load as a read that threw (the catch below), not as a page with
 			// no ink file, whose carrier or trash generation would then be written over it.
-			const look = (await adapter.exists(final)) ? null : await lookPastExists(adapter, final);
+			let look = (await adapter.exists(final)) ? null : await lookPastExists(adapter, final);
 			if (look?.kind === "unseen") throw look.err;
+			// Absent here: each other folder's file is looked at once more, and the first one met is read and pinned.
+			for (const folder of look?.kind === "absent" ? this.searchFolders() : []) {
+				const other = this.pathIn(folder, pageId);
+				if (other === final) continue;
+				const there = await lookPastExists(adapter, other);
+				if (there.kind !== "present") continue;
+				final = other;
+				readFrom = other;
+				look = there;
+				this.resolved.set(pageId, other);
+				this.provisional.delete(pageId);
+				break;
+			}
 			if (look === null || look.kind === "present") {
 				// Stat BEFORE read, deliberately: if an external writer lands
 				// between the two, the recorded mtime is then OLDER than the
@@ -178,7 +192,9 @@ async function lookPastExists(
 				const result = parsePage(text, pageId);
 				if (!result.damaged) {
 					if (st) this.knownMtime.set(pageId, st.mtime);
-					this.knownHash.set(pageId, contentStamp(text));
+					const stamp = contentStamp(text);
+					this.knownHash.set(pageId, stamp);
+					markLoadedRead(this, pageId, stamp, options.reloadRead === true);
 					// A LOAD HIT confirms the pin. `resolveFor` has just proven
 					// no copy exists in any other well-known folder, and the
 					// page has now been READ from this one, so it is no longer
@@ -244,7 +260,7 @@ async function lookPastExists(
 						// Into the .tmp's OWN folder: a save interrupted in the
 						// other well-known folder comes back there, where the
 						// vault's other devices can see it.
-						await adapter.rename(tmp, live);
+						await this.putAtLiveName(pageId, () => adapter.rename(tmp, live));
 						// The page now exists, so where it exists is settled -
 						// a fact, not a provisional guess.
 						this.resolved.set(pageId, live);
@@ -488,7 +504,7 @@ async function lookPastExists(
 			const final = this.pathIn(home, pageId);
 			try {
 				await ensureFolder(adapter, home);
-				await adapter.rename(file, final);
+				await this.putAtLiveName(pageId, () => adapter.rename(file, final));
 			} catch (err) {
 				// The ink is still in the trash and still readable; returning
 				// it un-restored is better than failing the load.
@@ -592,8 +608,10 @@ async function lookPastExists(
 			if (recheck.data.pageId !== pageId) return { kind: "abandoned" };
 			// (5) both files are what was inspected. Only now does anything move.
 			const keptAs = await this.freeDamagedPath(final, damagedMtime);
-			await adapter.rename(final, keptAs);
-			await adapter.rename(tmp, final);
+			await this.putAtLiveName(pageId, async () => {
+				await adapter.rename(final, keptAs);
+				await adapter.rename(tmp, final);
+			});
 			const after = await adapter.stat(final).catch(() => null);
 			if (after) this.knownMtime.set(pageId, after.mtime);
 			this.knownHash.set(pageId, contentStamp(tmpText));
@@ -721,18 +739,48 @@ async function lookPastExists(
 				const mtime = (await adapter.stat(carrier).catch(() => null))?.mtime ?? 0;
 				const aside = await this.freeKeptPath(final, "flush-conflict", mtime);
 				await adapter.write(aside, pageText);
+				// On the device before the carrier, its only other copy, goes (flushToDisk).
+				const flushedAside = this.flushToDisk(aside);
+				if (flushedAside) await flushedAside;
 				await adapter.remove(carrier);
 				console.warn("[handwriting] background flush was built on other bytes; kept it as", aside);
 				return { kind: "aside", keptAs: aside };
 			}
 			let keptAs: string | null = null;
+			const tmp = this.tmpFor(final);
+			if (liveStamp === null) await ensureFolder(adapter, folderOf(final));
+			// A .tmp already there, this session's or not, is kept as a conflict copy before the name is reused.
+			if (await adapter.exists(tmp)) {
+				const tst = await adapter.stat(tmp).catch(() => null);
+				const stranded = await this.freeConflictPath(final, tst?.mtime ?? 0);
+				await adapter.rename(tmp, stranded);
+				this.parkConflict(pageId, stranded);
+			}
+			this.ownTmp.add(tmp);
+			await adapter.write(tmp, pageText);
+			// On the device before the carrier, its only other copy, goes (flushToDisk).
+			const flushed = this.flushToDisk(tmp);
+			if (flushed) await flushed;
 			if (liveStamp !== null) {
 				keptAs = await this.freeKeptPath(final, "superseded", liveMtime);
 				await adapter.rename(final, keptAs);
-			} else {
-				await ensureFolder(adapter, folderOf(final));
 			}
-			await adapter.write(final, pageText);
+			// The live name is reached only by this rename, refused if a file landed there.
+			try {
+				await adapter.rename(tmp, final);
+			} catch (err) {
+				// Not this session's any more: the next save keeps it as a copy, and the next launch promotes it.
+				this.ownTmp.delete(tmp);
+				if (!(await adapter.exists(final))) throw err;
+				// A file landed at the live name: the carrier's page is kept aside and named, and the carrier goes after.
+				const mtime = (await adapter.stat(carrier).catch(() => null))?.mtime ?? 0;
+				const aside = await this.freeKeptPath(final, "flush-conflict", mtime);
+				await adapter.rename(tmp, aside);
+				await adapter.remove(carrier);
+				console.warn("[handwriting] a file landed at the page's name during flush recovery; kept the flush as", aside);
+				return { kind: "aside", keptAs: aside };
+			}
+			this.ownTmp.delete(tmp);
 			await adapter.remove(carrier);
 			const after = await adapter.stat(final).catch(() => null);
 			if (after) this.knownMtime.set(pageId, after.mtime);
@@ -741,7 +789,7 @@ async function lookPastExists(
 		};
 		let outcome: Outcome;
 		try {
-			outcome = await this.chainBehindAll(pageId, run);
+			outcome = await this.putAtLiveName(pageId, () => this.chainBehindAll(pageId, run));
 		} catch (err) {
 			console.error("[handwriting] background flush recovery failed", pageId, err);
 			return null;

@@ -183,11 +183,11 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 		{
 			const onBlur = () => {
 				if (this.activePenId !== null) tr("blur", null, "DURING STROKE: committing");
-				// COMMITS, it does not abandon (alan, 2026-09-04: "alt tab mid
-				// stroke - sure make it consistent"). A blur used to run
+				// COMMITS, it does not abandon (2026-09-04: alt-tab mid
+				// stroke made consistent). A blur used to run
 				// `abandonActiveStroke()` and drop whatever had been drawn, so
-				// alt-tabbing away mid-word threw the word away - "it never
-				// landed", on hardware. The manual already states the opposite
+				// alt-tabbing away mid-word threw the word away - it never
+				// landed, on hardware. The manual already states the opposite
 				// rule for the other teardown a writer can hit mid-stroke, the
 				// pdf viewer rebuilding under the pen: the stroke commits what
 				// was drawn instead of vanishing, and only the gesture ends.
@@ -274,8 +274,8 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 		// The linked-mentions band (`.embedded-backlinks`) renders in the SAME
 		// view but OUTSIDE the scroller, so a pen landing there was never
 		// claimed: the contact stayed native and the browser synthesized a
-		// click - erasing near the band pressed its buttons (orion
-		// 2026-08-26). One capture listener on the view root claims
+		// click - erasing near the band pressed its buttons
+		// (2026-08-26). One capture listener on the view root claims
 		// eraser-intent contacts whose target sits inside the band; after the
 		// claim, setPointerCapture retargets the rest of the gesture to the
 		// scroller and every existing listener takes over. Tip and side button
@@ -454,7 +454,7 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 				// "palm placed before pen" rule keys off pen hover, and
 				// Pencil hover only exists on recent iPads - on the rest the
 				// palm reaches the contenteditable with no pen signal yet and
-				// the keyboard slides up before a stroke is drawn (alan,
+				// the keyboard slides up before a stroke is drawn (on an
 				// iPad). Contact size is the only signal at that instant.
 				// The radius threshold is the one constant here chosen without
 				// hardware to check it against. Trace what the device actually
@@ -520,7 +520,7 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 				// Mouse-ink mode: hover moves run the pen-hover path, so the
 				// palm gate reads "pen near" whenever the mouse just moved -
 				// and a right-click straight after moving is the NORMAL case.
-				// The first click ate the menu (orion 2026-08-26); the mouse
+				// The first click ate the menu (2026-08-26); the mouse
 				// keeps its menu, and only its own stroke/tail suppress it.
 				const pt = (ev as PointerEvent).pointerType;
 				// PEN OFF, and PEN ONLY. `contextMenuSuppressed` answers true
@@ -541,8 +541,8 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 					return;
 				}
 				// A finger planted to stabilize the hand BEFORE the pen
-				// arrives long-presses into a right-click on windows (orion
-				// 2026-08-26: switch note, plant finger, menu). Chromium
+				// arrives long-presses into a right-click on windows
+				// (2026-08-26: switch note, plant finger, menu). Chromium
 				// stamps that contextmenu pointerType "touch". Once a pen
 				// has been seen this session, a touch long-press on the
 				// writing surface is a stabilizing hand; sessions that never

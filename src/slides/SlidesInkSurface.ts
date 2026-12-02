@@ -5,7 +5,7 @@ import { slideActionAvailable, type SlidesAction, type SlidesActions, type Slide
  * ink is still there the next time the note is presented.
  *
  * This file replaces `SlidesInkProbe.ts`. Everything the probe learned on
- * Alan's screen is carried over unchanged and is NOT re-litigated here - the
+ * real hardware is carried over unchanged and is NOT re-litigated here - the
  * mount signal, the coordinate mapping, the stroke session reducer and the
  * gesture guard are the probe's, verified on hardware 2026-09-05. What is new
  * is persistence, slide identity, the wet/committed split, and the tap rule.
@@ -79,8 +79,8 @@ import { slideActionAvailable, type SlidesAction, type SlidesActions, type Slide
  *
  * ---- what this file adds -------------------------------------------------
  *
- * A1  **The tap rule** (design §3.3, Alan: "pen should be able to tap the next
- *     slide arrow yep"). The probe swallowed every click while a pen owned the
+ * A1  **The tap rule** (design §3.3: a pen can tap the next-slide arrow).
+ *     The probe swallowed every click while a pen owned the
  *     contact, which cost the pen the arrows and the close button. Here a
  *     contact only becomes a STROKE once it has moved more than TAP_SLOP_PX or
  *     lasted more than TAP_MS; until then it records nothing and its click
@@ -89,14 +89,14 @@ import { slideActionAvailable, type SlidesAction, type SlidesActions, type Slide
  *     pure predicate (`contactBecameStroke`) rather than a target whitelist.
  *
  * A3  **A tap runs uncaptured.** A1 let the tap's click through, but the click
- *     still did not turn the page (Alan, mouse, 2026-09-05). `setPointerCapture`
+ *     still did not turn the page (mouse, 2026-09-05). `setPointerCapture`
  *     at pointerdown retargets the pointerup to `.reveal`, and the browser
  *     builds the compatibility `click` from the common ancestor of the down
  *     and up targets - `.reveal`, never `.navigate-right` - so Reveal's
  *     Controls, which bind `click` on the buttons, never fired. Capture is
  *     therefore taken at PROMOTION (the slop test on a move, or the TAP_MS
  *     test at the end of a motionless hold), not at contact. An eraser
- *     contact takes the SAME promotion (Alan, Orion, pen, 2026-09-05: the
+ *     contact takes the SAME promotion (Surface Pro, pen, 2026-09-05: the
  *     close button ate every eraser tap because the eraser used to capture,
  *     and swallow the navigation click, at pointerdown) - it is just as
  *     capable of being a tap, and until promoted it hit-tests nothing.
@@ -105,7 +105,7 @@ import { slideActionAvailable, type SlidesAction, type SlidesActions, type Slide
  *     The committed one is static: it is repainted on a slide change, a load,
  *     a resize or an erase, and never per sample. The live stroke goes through
  *     `WetInkRenderer`, which is the whole of "no lag" - the probe redrew every
- *     committed stroke on every sample, which is the lag Alan saw and is not a
+ *     committed stroke on every sample, which is the lag seen on hardware and is not a
  *     renderer limit.
  *
  *     The viewport, not the deck box: the reader is looking at the whole
@@ -168,7 +168,7 @@ import { StrokeBuilder } from "../ink/StrokeBuilder";
 import { TailRenderer } from "../ink/TailRenderer";
 import { WetInkRenderer } from "../ink/WetInkRenderer";
 import { PageData } from "../model/PageData";
-import type { LoadResult } from "../persistence/PageStore";
+import type { ExternalAdoptionPrep, LoadResult, PreparedExternalAdoption } from "../persistence/PageStore";
 import { SlidesMoveTrace } from "./SlidesMoveTrace";
 import { type StoredSlide } from "./SlidesSections";
 import {
@@ -182,6 +182,7 @@ import { installSlidesPointerPath } from "./SlidesPointerPath";
 import { installSlidesBind } from "./SlidesBind";
 import { FOLLOW_TIMEOUT_MS, installSlidesTransition, type SlidesFollow } from "./SlidesTransition";
 import { describe, log, now } from "./SlidesController";
+import { tl } from "../i18n/tl";
 
 export const COMMITTED_CLASS = "handwriting-slides-ink";
 export const WET_CLASS = "handwriting-slides-ink-wet";
@@ -332,11 +333,15 @@ export interface SlidesInkHost {
 	claimId(path: string, proposedId: string): Promise<{ pageId: string; futureVersion?: number }>;
 	/** A fresh page id to propose. */
 	newPageId(): string;
-	/** `transient` on a damaged result: the read threw, and the file may be healthy. */
-	loadSidecar(sidecarId: string): Promise<LoadResult | null>;
+	/** `transient` on a damaged result: the read threw, and the file may be healthy. `reloadRead`: the read is a slides reload's own, after its first pair step. */
+	loadSidecar(sidecarId: string, options?: { reloadRead?: boolean }): Promise<LoadResult | null>;
 	scheduleSidecar(sidecarId: string, page: PageData): void;
 	/** Includes queued, in-flight, and failed writes awaiting retry. */
 	hasQueuedSidecar?(sidecarId: string): boolean;
+	/** Writes the -outgoing / -incoming pair before a reload takes another device's file (PageStore's, surface "slides"). `again`: the same reload's second pair step. */
+	prepareExternalAdoption?(sidecarId: string, outgoing: PageData, again?: boolean): Promise<ExternalAdoptionPrep>;
+	/** The prepared file becomes the baseline the next save is measured against. */
+	acceptExternalAdoption?(prepared: PreparedExternalAdoption): void;
 	/** No quiet period: the first save after an identity claim. */
 	saveSidecarNow(sidecarId: string, page: PageData): Promise<void>;
 	nib(): SlideNib;
@@ -692,7 +697,7 @@ export class SlidesDeck implements SlidesActions {
 			label = this.history[action](this.strokes);
 		} else {
 			const indexes = action === "clear-all" ? [...this.strokes.keys()] : [status.index];
-			label = action === "clear-all" ? "Clear all presentation ink" : `Clear ink on slide ${status.index + 1}`;
+			label = action === "clear-all" ? tl("Clear all presentation ink") : tl("Clear ink on slide {index}", { index: status.index + 1 });
 			const changes = indexes.map(index => ({ index, before: this.strokes.get(index) ?? [], after: [] }));
 			if (!this.history.record(label, changes)) return false;
 			for (const index of indexes) this.strokes.delete(index);
@@ -701,13 +706,13 @@ export class SlidesDeck implements SlidesActions {
 		this.repaint();
 		this.persist();
 		this.actionsChanged();
-		this.host.notify(`Handwriting: ${action === "undo" ? "Undid " : action === "redo" ? "Redid " : ""}${label}`);
+		this.host.notify(tl("Handwriting: {value}{label}", { value: action === "undo" ? tl("Undid ") : action === "redo" ? tl("Redid ") : "", label }));
 		return true;
 	}
 	recordGesture(label: string): void {
 		const before = this.gestureBefore;
 		this.gestureBefore = null;
-		if (before) this.history.record(`${label} on slide ${before.index + 1}`, [{ index: before.index, before: before.strokes, after: this.strokes.get(before.index) ?? [] }]);
+		if (before) this.history.record(tl("{label} on slide {index}", { label, index: before.index + 1 }), [{ index: before.index, before: before.strokes, after: this.strokes.get(before.index) ?? [] }]);
 		this.actionsChanged();
 	}
 
@@ -844,7 +849,7 @@ export class SlidesDeck implements SlidesActions {
 	/** The one point every coalesced sample is mapped into (§3.2). */
 	readonly samplePoint: SlidePoint = { x: 0, y: 0 };
 	/**
-	 * The move-path instrument (SlidesMoveTrace.ts), for the Orion mouse lag.
+	 * The move-path instrument (SlidesMoveTrace.ts), for the Surface Pro mouse lag.
 	 *
 	 * The host is three arrow functions rather than a captured window,
 	 * because a field initialiser cannot rely on `this.revealEl` having been

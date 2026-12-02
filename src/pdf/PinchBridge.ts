@@ -53,7 +53,7 @@ export class PinchBridge {
 	private liveRatio = 1;
 	/**
 	 * The centre is LOCKED where the pinch began - the note surface's rule
-	 * ("pinch anchors where it started"), adopted here on Alan's call
+	 * ("pinch anchors where it started"), adopted here by ruling
 	 * (2026-08-31): following the fingers read as the page wandering while
 	 * zooming. Finger drift is ignored; every step anchors to this point.
 	 */
@@ -339,7 +339,7 @@ export class PinchBridge {
 	 * the commit flies on a measured gain the very first time. This used
 	 * to run at pane-open as a blip-and-restore, and it showed: any
 	 * synthesized zoom makes the viewer re-rasterize, and a page twitching
-	 * at rest reads as a bug (alan, 2026-08-31, twice). Under two moving
+	 * at rest reads as a bug (2026-08-31, twice). Under two moving
 	 * fingers the same twitch is part of the gesture. The 3% it adds is
 	 * never restored - the commit reads the scale fresh at release and
 	 * aims relative to it, so the pinch simply absorbs it.

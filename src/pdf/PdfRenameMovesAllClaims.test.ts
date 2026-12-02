@@ -916,8 +916,21 @@ describe("the second ink's first read already running at the rename", () => {
 		const reached = await Promise.race([read.reached.then(() => true), running.then(() => false)]);
 		expect(reached, "precondition: the second ink's first read runs, held").toBe(true);
 		expect(s.pdfStore.inkReady(x2), "precondition: the second ink's read has not landed").toBe(false);
+		// The move waits out the second ink's held read on the store's settle.
+		let atRead = false;
+		const movedToRead = new Promise<void>((done) => {
+			const settle = s.pdfStore.settle.bind(s.pdfStore);
+			s.pdfStore.settle = ((...a: Parameters<typeof settle>) => {
+				if (s.pdfStore.readOut(x2)) {
+					atRead = true;
+					done();
+				}
+				return settle(...a);
+			}) as typeof settle;
+		});
 		const { moves } = await s.hearRename(OLD, NEW);
-		await Promise.race([moves, drain()]);
+		await Promise.race([moves, movedToRead]);
+		expect(atRead, "precondition: the rename's move came to the second ink while its read was held").toBe(true);
 		read.gate.release();
 		await running;
 		await moves;

@@ -107,8 +107,8 @@ function dropPenHoverClass(plugin: InkOverlayPlugin): void {
 		}
 		// Visibility for anything that can ink - a mouse hovering with mouse
 		// ink armed still wants the strip, and gating that would silently take
-		// the toolbar away from every mouse-ink user. Alan ruled for exactly
-		// this on 2026-09-03 and made the pdf surface match it; the predicate
+		// the toolbar away from every mouse-ink user. The ruling for exactly
+		// this came on 2026-09-03 and made the pdf surface match it; the predicate
 		// is `pointerRaisesPenTools` (PenToolsMode.ts) and both surfaces read
 		// it now, so neither can drift from the other again.
 		//
@@ -167,7 +167,7 @@ function dropPenHoverClass(plugin: InkOverlayPlugin): void {
 		// delete the pen's only guard against a stranded reticle. An explicit
 		// "pen" says pen and is believed.
 		//
-		// The pdf reached this ruling first (a7eba85, alan, hardware, mouse
+		// The pdf reached this ruling first (a7eba85, hardware, mouse
 		// ink armed) and this surface was left with no exemption at all -
 		// which is this project's most expensive defect shape, so the two
 		// sites are now the same rule spelled the same way. Cleared either
@@ -178,8 +178,8 @@ function dropPenHoverClass(plugin: InkOverlayPlugin): void {
 			pointerType === "mouse" || (pointerType === undefined && this.mouseStroke);
 		// A HAND IS ON THE GLASS: THE MOUSE PAINTS NOTHING.
 		//
-		// The ruling, alan, 1.4.12: "hide the mouse reticle when a finger or
-		// pen is active". With mouse ink armed a parked mouse is still
+		// The ruling, 1.4.12: hide the mouse reticle while a finger or
+		// pen is active. With mouse ink armed a parked mouse is still
 		// HOVERING, so its ring sits wherever the pointer was last left the
 		// whole time a finger flings the page or the pen writes - a marker for
 		// a pointer nobody is using, and on a tablet a smudge on the glass.
@@ -409,7 +409,7 @@ function dropPenHoverClass(plugin: InkOverlayPlugin): void {
 	 * It became visible when the overlay moved inside the scroller: a stale
 	 * reticle used to sit at a fixed screen position, and now it is glued to
 	 * the document and scrolls along with the text, which reads as a mark ON
-	 * the page (alan, hardware). The staleness was always there; the band just
+	 * the page (hardware). The staleness was always there; the band just
 	 * stopped hiding it.
 	 *
 	 * So the reticle stops depending on an event that may never arrive. A
@@ -542,7 +542,7 @@ function dropPenHoverClass(plugin: InkOverlayPlugin): void {
 	 * for the reason `penReticleShown` (PenCursor.ts) sets out - it is the one
 	 * gesture that scrolls the overlay out from under the rect its samples are
 	 * mapped through, so the ring flung itself away from the nib and flickered
-	 * (alan, 2026-09-05, hardware).
+	 * (2026-09-05, hardware).
 	 *
 	 * `hidePenCursor` FIRST, then the class. It clears the hover watchdog that
 	 * would otherwise fire mid-drag, takes `PEN_HOVER_CLASS`'s `cursor: none`

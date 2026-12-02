@@ -436,7 +436,7 @@ it("Chromium touch input pans without native coast; wheel scrolling remains avai
 // drives the canvas key, and says something.
 it("lists the Infinite canvas setting with a description",()=>{
  const tab=readFileSync(fileURLToPath(new URL("../../src/settings/HandwritingSettingTab.ts",import.meta.url)),"utf8");
- const row=tab.match(/name:\s*"Infinite canvas",\s*desc:\s*"([^"]*)",\s*control:\s*\{\s*type:\s*"toggle",\s*key:\s*"extendCanvasWhileScrolling"\s*\}/);
+ const row=tab.match(/name:\s*tl\("Infinite canvas"\),\s*desc:\s*tl\("([^"]*)"\),\s*control:\s*\{\s*type:\s*"toggle",\s*key:\s*"extendCanvasWhileScrolling"\s*\}/);
  expect(row,"the Infinite canvas toggle row").not.toBeNull();
  expect((row![1] ?? "").trim().length).toBeGreaterThan(0);
 });

@@ -6,13 +6,13 @@ import type { MobileTools, NoteZoomControls } from "./MobileTools";
  * (note: InkOverlay.ts; pdf: PdfInkController.ts) so a fix to one is a fix to
  * both. Every entry on this list is a release where the note surface got a
  * fix and the pdf surface did not: the pen reticle, the selection commands,
- * the strip dispatch, the pen-down chrome (tools-59, 2026-09-02: "selecting
- * eraser and then touching it to pdf to erase doesnt close the slider/
- * selection box" - the pdf's `penDown` called neither `setInking` nor
- * `closeInkSliders` at all), and now the FIFTH, keyboard focus (alan, device,
- * 2026-09-02: "lasso'd it, trashcan lit up, hit delete, trashcan and undo
- * dimed, but nothing deleted" - he never said whether "delete" was the key or
- * the trash button, and this seam covers only the key - see `stripPenFocus`).
+ * the strip dispatch, the pen-down chrome (tools-59, 2026-09-02: on a pdf,
+ * picking the eraser and then erasing with it left the slider and the
+ * selection box open - the pdf's `penDown` called neither `setInking` nor
+ * `closeInkSliders` at all), and now the FIFTH, keyboard focus (device,
+ * 2026-09-02: after a lasso the trash can lit up, delete was hit, trash and
+ * undo dimmed, but nothing was deleted - it was never said whether delete was
+ * the key or the trash button, and this seam covers only the key - see `stripPenFocus`).
  * Each hand-copy is another chance to diverge, so both surfaces call only
  * these functions;
  * StripPenChrome.test.ts sweeps every non-test .ts file under src for
@@ -32,9 +32,9 @@ export function stripPenDown(tools: MobileTools | null | undefined, zoom?: NoteZ
 	tools?.setInking(true);
 	zoom?.setInking(true);
 	// Which pops close on pen contact: every one closeInkSliders knows about,
-	// the eraser's included (alan, 2026-09-02, reversing Slice Q's exception:
-	// "you eraser pop should close when pen touches down... we did it for
-	// other tools but never did it for eraser"). The decision of WHICH pops
+	// the eraser's included (2026-09-02, reversing Slice Q's exception: the
+	// eraser pop closes when the pen touches down, as the other tools' pops
+	// already did). The decision of WHICH pops
 	// that is lives entirely inside MobileTools.closeInkSliders - this is the
 	// one call, not a list, so both surfaces follow it without a second
 	// divergence if it ever changes again.
@@ -90,7 +90,7 @@ export function armStripPenFocus(root: HTMLElement | null | undefined): void {
  * listener bound to its own root, which therefore only fires when focus is
  * already inside that pane. So after a pen lasso on a pdf the key went to
  * `document.body`, or in a split to the note in the other pane where
- * Backspace edits text, and Delete over a visible lasso did nothing (alan,
+ * Backspace edits text, and Delete over a visible lasso did nothing (on
  * device, 2026-09-02). Pen-specific: a finger or a mouse tap is not claimed
  * and does focus the pane, which is why it looked intermittent and why no
  * desktop mouse test reproduced it.

@@ -1,7 +1,6 @@
 /**
- * The palette split (1.4.12). Alan, 2026-09-05: "people are opening the
- * command palette and not seeing the flatten or the export as svg bc there
- * are too many gd options".
+ * The palette split (1.4.12, 2026-09-05): the command palette held so many
+ * options that people opening it did not find flatten or export as SVG.
  *
  * ONE table, read by three callers, which is the whole point of the file:
  * main.ts registers from it, the settings tab lists it under the switch, and
@@ -25,6 +24,7 @@
 import { HIGHLIGHTER_COLORS, PEN_COLORS, inkColorLabel } from "./ink/InkColor";
 import { INK_SIZE_STEPS } from "./ink/InkSize";
 import { PRESET_COMMANDS } from "./ink/InkPresetCommands";
+import { tl } from "./i18n/tl";
 
 /** A palette entry: the hotkey contract (`id`) and what the palette shows. */
 export interface PaletteCommand {
@@ -40,9 +40,9 @@ export interface PaletteCommand {
  *
  * FOURTEEN until 1.4.20: `Pen on / off` absorbed the other pen command, and the toolbar
  * auto/show/hide command left with its retired settings row.
- * Alan, 2026-09-05: "there are two of these Handwriting: Pen and Handwriting:
- * toggle pen input on/off - i think that's stupid there should only be one" ->
- * "Pen on / off like Mouse on / off". `inline-tool-pen` kept its id, so a
+ * On 2026-09-05 "Handwriting: Pen" and "Handwriting: toggle pen input on/off"
+ * became one command, "Pen on / off", named like "Mouse on / off".
+ * `inline-tool-pen` kept its id, so a
  * hotkey bound to it still resolves, and the `pen-ink-toggle` entry that used
  * to sit under this one is gone from the palette entirely. Its MECHANISM is
  * untouched - the strip's keyboard button still flips `penInkEnabled`, and
@@ -53,23 +53,23 @@ export interface PaletteCommand {
  * are reporting instruments, not ink commands, and nothing gates them.
  */
 export const ALWAYS_COMMANDS: readonly PaletteCommand[] = [
-	{ id: "inline-tool-pen", name: "Pen on / off" },
-	{ id: "inline-tool-highlighter", name: "Highlighter" },
-	{ id: "mouse-ink-toggle", name: "Mouse on / off" },
-	{ id: "paper-cycle", name: "Paper: none / lines / grid / dots" },
-	{ id: "toolbar-zoom-bar-toggle", name: "Toolbar on / off" },
-	{ id: "export-ink-svg", name: "Export ink as SVG (drawing only)" },
-	{ id: "export-ink-pdf", name: "Export ink as PDF (drawing only)" },
-	{ id: "flatten-pdf-ink", name: "Flatten ink into a copy of this PDF" },
-	{ id: "snip-pdf-selection", name: "Snip the selection to an image" },
-	{ id: "delete-all-ink", name: "Delete all ink on this note" },
-	{ id: "delete-all-pdf-ink", name: "Delete all ink on this PDF" },
-	{ id: "copy-selected-ink", name: "Lasso: copy selection" },
-	{ id: "cut-selected-ink", name: "Lasso: cut selection" },
-	{ id: "delete-selected-ink", name: "Lasso: delete selection" },
-	{ id: "paste-ink", name: "Lasso: paste" },
-	{ id: "attach-ink-to-text", name: "Lasso: attach ink to text" },
-	{ id: "detach-ink", name: "Lasso: detach ink from text" },
+	{ id: "inline-tool-pen", name: tl("Pen on / off") },
+	{ id: "inline-tool-highlighter", name: tl("Highlighter") },
+	{ id: "mouse-ink-toggle", name: tl("Mouse on / off") },
+	{ id: "paper-cycle", name: tl("Paper: none / lines / grid / dots") },
+	{ id: "toolbar-zoom-bar-toggle", name: tl("Toolbar on / off") },
+	{ id: "export-ink-svg", name: tl("Export ink as SVG (drawing only)") },
+	{ id: "export-ink-pdf", name: tl("Export ink as PDF (drawing only)") },
+	{ id: "flatten-pdf-ink", name: tl("Flatten ink into a copy of this PDF") },
+	{ id: "snip-pdf-selection", name: tl("Snip the selection to an image") },
+	{ id: "delete-all-ink", name: tl("Delete all ink on this note") },
+	{ id: "delete-all-pdf-ink", name: tl("Delete all ink on this PDF") },
+	{ id: "copy-selected-ink", name: tl("Lasso: copy selection") },
+	{ id: "cut-selected-ink", name: tl("Lasso: cut selection") },
+	{ id: "delete-selected-ink", name: tl("Lasso: delete selection") },
+	{ id: "paste-ink", name: tl("Lasso: paste") },
+	{ id: "attach-ink-to-text", name: tl("Lasso: attach ink to text") },
+	{ id: "detach-ink", name: tl("Lasso: detach ink from text") },
 ];
 
 /**
@@ -82,15 +82,15 @@ export const ALWAYS_COMMANDS: readonly PaletteCommand[] = [
  * was retired with the toolbar auto/show/hide settings row.
  */
 export const GATED_FIXED_COMMANDS: readonly PaletteCommand[] = [
-	{ id: "inline-tool-eraser", name: "Toggle eraser on / off" },
-	{ id: "inline-tool-lasso", name: "Toggle lasso on / off" },
-	{ id: "inline-tool-space", name: "Toggle insert space on / off" },
-	{ id: "inline-tool-pan", name: "Toggle pan on / off" },
-	{ id: "ink-color-cycle", name: "Ink color: next" },
-	{ id: "pen-color-cycle", name: "Pen color: next" },
-	{ id: "highlighter-color-cycle", name: "Highlighter color: next" },
-	{ id: "ink-size-cycle", name: "Ink size: next" },
-	{ id: "eraser-size-cycle", name: "Eraser size: next" },
+	{ id: "inline-tool-eraser", name: tl("Toggle eraser on / off") },
+	{ id: "inline-tool-lasso", name: tl("Toggle lasso on / off") },
+	{ id: "inline-tool-space", name: tl("Toggle insert space on / off") },
+	{ id: "inline-tool-pan", name: tl("Toggle pan on / off") },
+	{ id: "ink-color-cycle", name: tl("Ink color: next") },
+	{ id: "pen-color-cycle", name: tl("Pen color: next") },
+	{ id: "highlighter-color-cycle", name: tl("Highlighter color: next") },
+	{ id: "ink-size-cycle", name: tl("Ink size: next") },
+	{ id: "eraser-size-cycle", name: tl("Eraser size: next") },
 ];
 
 /**
@@ -100,11 +100,11 @@ export const GATED_FIXED_COMMANDS: readonly PaletteCommand[] = [
  */
 export function gatedGeneratedCommands(): PaletteCommand[] {
 	const out: PaletteCommand[] = [];
-	for (const step of INK_SIZE_STEPS) out.push({ id: `ink-size-${step.name}`, name: `Ink size: ${step.name}` });
+	for (const step of INK_SIZE_STEPS) out.push({ id: `ink-size-${step.name}`, name: tl("Ink size: {name}", { name: step.name }) });
 	for (const name of inkColorNames())
-		out.push({ id: `ink-color-${name}`, name: `Ink color: ${inkColorCommandLabel(name)}` });
+		out.push({ id: `ink-color-${name}`, name: tl("Ink color: {inkColorCommandLabel}", { inkColorCommandLabel: inkColorCommandLabel(name) }) });
 	for (const [i, c] of HIGHLIGHTER_COLORS.entries())
-		out.push({ id: `highlighter-color-${c.name}`, name: `Highlighter color: ${inkColorLabel("highlighter", i)}` });
+		out.push({ id: `highlighter-color-${c.name}`, name: tl("Highlighter color: {inkColorLabel}", { inkColorLabel: inkColorLabel("highlighter", i) }) });
 	return out;
 }
 

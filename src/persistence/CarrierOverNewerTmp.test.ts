@@ -56,15 +56,20 @@ describe("an interrupted save newer than a leftover flush carrier is not discard
 		expect(fake.files.has(`${LIVE}.flush`), "precondition: carrier on disk").toBe(true);
 
 		// The user draws a2. Its save writes the .tmp, and the process dies
-		// before the rename into place lands.
-		fake.renameGate = new Promise<void>(() => {});
+		// before the rename into place lands. The save first renames the failed
+		// save's whole .tmp in (AUDIT6-P2 bound 3), so only a2's rename is held.
+		const rename = fake.rename.bind(fake);
+		fake.rename = async (from: string, to: string) => {
+			if (from === `${LIVE}.tmp` && fake.files.get(from)?.includes('"a2"')) await new Promise<void>(() => {});
+			return rename(from, to);
+		};
 		store.schedule("p1", pageWith("a0", "a1", "a2"));
 		await vi.advanceTimersByTimeAsync(800);
-		expect(fake.files.has(`${LIVE}.tmp`), "precondition: P2's .tmp on disk").toBe(true);
+		expect(fake.files.get(`${LIVE}.tmp`), "precondition: P2's .tmp on disk").toContain('"a2"');
 		expect(fake.files.has(LIVE), "precondition: no live file").toBe(false);
 
 		// Restart.
-		fake.renameGate = null;
+		fake.rename = rename;
 		const fresh = new PageStore({ vault: { adapter: fake } } as never, ".handwriting", () => 6_000_000);
 		const loaded = await fresh.load("p1");
 		expect(loaded?.data.strokes.map((s) => s.id), "a2 lost: the older carrier won over the newer .tmp").toEqual([

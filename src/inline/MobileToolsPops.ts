@@ -69,9 +69,9 @@ declare module "./MobileTools" {
 	 *
 	 * Returns whether anything was actually open; Escape needs to know.
 	 * Closes every pop the strip can show, the eraser's included - pen-down,
-	 * outsideTap and Escape all route through here now (alan, 2026-09-02:
-	 * "you eraser pop should close when pen touches down... we did it for
-	 * other tools but never did it for eraser"). There used to be a second
+	 * outsideTap and Escape all route through here now (2026-09-02: the
+	 * eraser pop closes when the pen touches down, as the other tools' pops
+	 * already did). There used to be a second
 	 * method, `closePops`, that Escape alone called to also take the eraser
 	 * pop; once this closed it too, `closePops` had nothing left to add over
 	 * this and was removed. */

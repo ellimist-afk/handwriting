@@ -7,13 +7,14 @@ import { DEFAULT_INK_FOLDER, InkFolderListingFailed, isLiveSidecarName, SYNCED_I
 import { isSafePageId, parsePage } from "../model/PageData";
 import { installMethods } from "../inline/InstallMethods";
 import { contentStamp, folderOf, type PageStore } from "./PageStore";
+import { tl } from "../i18n/tl";
 
 declare module "./PageStore" {
 	interface PageStore {
 		pathIn(folder: string, pageId: string): string;
 		path(pageId: string): string;
 		searchFolders(): string[];
-		listIds(prefix: string): Promise<string[]>;
+		listIds(prefix: string, cut?: Set<string>): Promise<string[]>;
 		inkFolder(): string;
 		inkFolders(): string[];
 		holdWrites(): void;
@@ -47,7 +48,7 @@ declare module "./PageStore" {
 	 */
 	function pathIn(this: PageStore, folder: string, pageId: string): string {
 		if (!isSafePageId(pageId)) {
-			throw new Error(`Handwriting: refusing to build a sidecar path for ${JSON.stringify(pageId)}`);
+			throw new Error(tl("Handwriting: refusing to build a sidecar path for {stringify}", { stringify: JSON.stringify(pageId) }));
 		}
 		return normalizePath(`${folder}/${pageId}.json`);
 	}
@@ -120,7 +121,7 @@ declare module "./PageStore" {
 	 * had, a carry was dropped as owed for nothing, a deletion retired with
 	 * its ink still claiming the gone name.
 	 */
-	async function listIds(this: PageStore, prefix: string): Promise<string[]> {
+	async function listIds(this: PageStore, prefix: string, cut?: Set<string>): Promise<string[]> {
 		const adapter = this.app.vault.adapter;
 		if (typeof adapter.list !== "function") return [];
 		const list = adapter.list.bind(adapter);
@@ -176,7 +177,11 @@ declare module "./PageStore" {
 				// The same predicate `adoptInkFolder` decides by, shared so the
 				// two can never drift: a conflict or damaged copy is residue,
 				// not a page, in both answers.
-				if (!n.startsWith(prefix) || !isLiveSidecarName(n)) continue;
+				if (!n.startsWith(prefix)) continue;
+				// A cut save's name (`cut`, when asked): its id, live or not.
+				const cutSuffix = n.endsWith(".json.tmp") ? ".json.tmp" : n.endsWith(".json.flush") ? ".json.flush" : null;
+				if (cut && cutSuffix) cut.add(n.slice(0, -cutSuffix.length));
+				if (!isLiveSidecarName(n)) continue;
 				const id = n.slice(0, -".json".length);
 				if (seen.has(id)) continue;
 				seen.add(id);

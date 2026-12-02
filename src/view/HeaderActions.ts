@@ -14,6 +14,7 @@ import { runDetached } from "../util/Detached";
 import { blockNotice } from "./Notices";
 import { installMethods } from "../inline/InstallMethods";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -68,18 +69,18 @@ declare module "../main" {
 					continue;
 				}
 				if (!actions.has(view)) {
-					const canvas = view.addAction(canvasIcon, "Infinite canvas", () => {
+					const canvas = view.addAction(canvasIcon, tl("Infinite canvas"), () => {
 						const active = view.file?.path;
 						if (active !== path) return;
 						this.applyCanvasChoice(path, !canvasForNote(path, this.settings.extendCanvasWhileScrolling));
 					});
 					canvas.classList.add("handwriting-canvas-action");
-					const paper = view.addAction(paperIcon, "Paper background", () => {
+					const paper = view.addAction(paperIcon, tl("Paper background"), () => {
 						const active = view.file;
 						if (!active || active.path !== path || !this.notePaper) return;
 						const picker = new NotePaperPicker(this.app, path, this.notePaper.choice(active), async choice => {
 							try { await this.notePaper?.save(active, choice); }
-							catch { blockNotice("Could not save the paper background for this note."); }
+							catch { blockNotice(tl("Could not save the paper background for this note.")); }
 						}, () => pickers.delete(picker));
 						pickers.add(picker);
 						picker.open();
@@ -128,7 +129,7 @@ declare module "../main" {
 		runDetached((async () => {
 			const written = await this.canvasOverride?.saveForPath(path, choice);
 			if (written !== true) {
-				new Notice("Handwriting: that note is gone - infinite canvas not changed");
+				new Notice(tl("Handwriting: that note is gone - infinite canvas not changed"));
 				return;
 			}
 			// The override announces the change to every strip over this note;
@@ -137,11 +138,11 @@ declare module "../main" {
 			refreshNoteZoomControlsAll();
 			new Notice(
 				choice === "default"
-					? `Handwriting: Infinite canvas follows the setting (${this.settings.extendCanvasWhileScrolling ? "on" : "off"})`
-					: `Handwriting: Infinite canvas ${choice ? "on" : "off"} for this note`
+					? tl("Handwriting: Infinite canvas follows the setting ({value})", { value: this.settings.extendCanvasWhileScrolling ? tl("on") : tl("off") })
+					: tl("Handwriting: Infinite canvas {value} for this note", { value: choice ? tl("on") : tl("off") })
 			);
 		})(), "save the note's Infinite canvas override", () => {
-			new Notice("Handwriting: could not write infinite canvas to that note");
+			new Notice(tl("Handwriting: could not write infinite canvas to that note"));
 		});
 	}
 

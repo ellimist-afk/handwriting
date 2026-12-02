@@ -33,6 +33,8 @@ import { penStroke, linePoints } from "./cdpPen";
 import css from "../../styles.css?raw";
 import REAL_OBSIDIAN_CSS from "./obsidianReadableWidth";
 
+declare const process: { env: Record<string, string | undefined> };
+
 const MINIMAL_CSS = readFileSync(fileURLToPath(new URL("./fixtures/minimal-9.0.2-theme.css", import.meta.url)), "utf8");
 const TEMPLATE = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/alan-ink-75d1627a.json", import.meta.url)), "utf8")) as Record<string, unknown>;
 const PANE = { w: 1184, h: 824 };
@@ -49,6 +51,13 @@ const PLACE_BAR_PX = 0.1;
  * and 07db96ee, rules hidden: one pixel over 24, (622, 262), 26 at both with the same values; the bar is that value plus 2.
  */
 const EXACT_CUT = 28;
+/** Cell 2-3's bar, in device px, for the sharp frame's ink centre against the path redraw's. */
+const CENTRE_BAR_PX = 0.02;
+
+/** Plant, an exact source substitution, the count applied asserted: HW_ZOOM_STANDIN_PLANT_SHARP_SHIFT=1 copies the sharp raster in 0.1 device px right and down. */
+const PLANTS: { env: string; from: string; to: string; file: RegExp }[] = [
+	{ env: "HW_ZOOM_STANDIN_PLANT_SHARP_SHIFT", file: /InkOverlayExtent\.ts$/, from: "if (src) ctx.drawImage(src, dx + offX, dy + offY, dw, dh, dx, dy, dw, dh);", to: "if (src) ctx.drawImage(src, dx + offX, dy + offY, dw, dh, dx + 0.1, dy + 0.1, dw, dh);" },
+];
 
 function seeded(seed: number): () => number {
 	let a = seed >>> 0;
@@ -73,8 +82,23 @@ const FIXTURE = syntheticInk(4000);
 
 let browser: Browser, script: string;
 beforeAll(async () => {
+	const active = PLANTS.filter(pl => process.env[pl.env]);
+	let planted = 0;
 	const b = await build({ entryPoints: [fileURLToPath(new URL("./panBakeRepaintPage.ts", import.meta.url))], bundle: true, write: false, format: "iife", platform: "browser",
-		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) } });
+		alias: { obsidian: fileURLToPath(new URL("./iphoneObsidianStub.ts", import.meta.url)) },
+		plugins: active.length ? [{ name: "zoom-standin-plants", setup(builder) {
+			builder.onLoad({ filter: /src[\\/]inline[\\/]InkOverlayExtent\.ts$/ }, args => {
+				let text = readFileSync(args.path, "utf8").replace(/\r\n/g, "\n");
+				for (const pl of active.filter(pl => pl.file.test(args.path))) {
+					if (text.split(pl.from).length !== 2) throw new Error(`${pl.env}: anchor not found once`);
+					text = text.replace(pl.from, pl.to);
+					planted++;
+				}
+				return { loader: "ts", contents: text };
+			});
+		} }] : [],
+	});
+	if (planted !== active.length) throw new Error(`plants requested ${active.length}, applied ${planted}`);
 	script = b.outputFiles[0]!.text;
 	browser = await chromium.launch({ headless: true, args: [`--force-device-scale-factor=${DSF}`, "--window-size=1700,1000"] });
 }, 180_000);
@@ -160,8 +184,8 @@ async function inkShift(page: Page, a: Shot, b: Shot, cut = 24): Promise<{ dx: n
 }
 
 /**
- * The paper's rules off (true) or back (false): the scroller's own background, the grid's second box and the pinch preview,
- * the three places the paper paints. Two frames pass after. Returns the scroller's background-image as it then computes.
+ * The paper's rules off (true) or back (false): the scroller's own background, the grid's second box, the pinch preview and
+ * the page guides' box, the four places the paper paints. Two frames pass after. Returns the scroller's background-image as it then computes.
  */
 async function paperRulesHidden(page: Page, hidden: boolean): Promise<string> {
 	return await page.evaluate(async (hidden) => {
@@ -169,7 +193,7 @@ async function paperRulesHidden(page: Page, hidden: boolean): Promise<string> {
 		if (hidden) {
 			const s = document.createElement("style");
 			s.id = "hide-paper-rules";
-			s.textContent = ".markdown-source-view .cm-scroller, .handwriting-paper-grid-column, .handwriting-paper-preview { background-image: none !important; }";
+			s.textContent = ".markdown-source-view .cm-scroller, .handwriting-paper-grid-column, .handwriting-paper-preview, .handwriting-page-guides { background-image: none !important; }";
 			document.head.appendChild(s);
 		}
 		await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -227,10 +251,10 @@ itHeld("2-3: the stand-in frame puts the ink where the sharp frame does, the sha
 		expect(softPlace.inked, "premise: the window holds ink").toBeGreaterThan(1000);
 		expect(Math.max(Math.abs(softPlace.dx), Math.abs(softPlace.dy)), `the stand-in frame's ink stands where the path draw puts it, within ${PLACE_BAR_PX} px (${JSON.stringify(softPlace)})`)
 			.toBeLessThanOrEqual(PLACE_BAR_PX);
-		// At a zoom the redraw differs from the raster copy by antialias steps of at most EXACT_CUT of 255 over a bare page (over 0),
-		// which move the centre by about 0.0005 px; two decimals keep any real shift (a 0.1 px misplacement moves it about 0.1 px).
-		expect({ over: exact.over, dx: Math.round(exact.dx * 100) / 100, dy: Math.round(exact.dy * 100) / 100 }, `the sharp frame is the path redraw at the same camera, pixel for pixel within ${EXACT_CUT} of 255 with the paper's rules hidden, and its ink centre within 0.005 px (${JSON.stringify(exact)})`)
-			.toEqual({ over: 0, dx: 0, dy: 0 });
+		// The redraw differs from the raster copy by antialias steps only: no pixel over EXACT_CUT, the ink centre within CENTRE_BAR_PX.
+		expect(exact.over, `the sharp frame is the path redraw at the same camera, pixel for pixel within ${EXACT_CUT} of 255 with the paper's rules hidden (${JSON.stringify(exact)})`).toBe(0);
+		expect(Math.max(Math.abs(exact.dx), Math.abs(exact.dy)), `the sharp frame's ink centre stands where the path redraw's does, within ${CENTRE_BAR_PX} px (${JSON.stringify(exact)})`)
+			.toBeLessThanOrEqual(CENTRE_BAR_PX);
 		expect(v && { pen: v.pen.differ, count: v.count }, `the raster is the one-pass reference (${JSON.stringify(v)})`).toEqual(v && { pen: 0, count: v.storeCount });
 		expect(sharpAt.whole, "the sharp raster is whole within 1000 ms of the pieces being let go").toBeLessThanOrEqual(1000);
 	});

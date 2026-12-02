@@ -52,6 +52,7 @@ import claimsSource from "./pdf/PdfClaims.ts?raw";
 import commandsSource from "./commands/RegisterCommands.ts?raw";
 import exportCommandsSource from "./commands/RegisterExportCommands.ts?raw";
 import type { InkStroke } from "./ink/Stroke";
+import { tl } from "./i18n/tl";
 
 const notices = vi.hoisted(() => ({ said: [] as string[] }));
 
@@ -141,7 +142,8 @@ for (const block of [DELETE_BLOCK, COPY_BLOCK, CUT_BLOCK, PASTE_BLOCK]) {
 const js = (code: string): string => transformSync(code, { loader: "ts", target: "es2022" }).code;
 
 type Deps = Record<string, unknown>;
-const build = (code: string, deps: Deps): unknown => {
+const build = (code: string, given: Deps): unknown => {
+	const deps: Deps = { tl, ...given };
 	const names = Object.keys(deps);
 	return new Function(...names, js(code))(...names.map((n) => deps[n]));
 };

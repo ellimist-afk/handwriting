@@ -756,6 +756,10 @@ export class LineAnchors {
 	 * it (boxSettled).
 	 */
 	private readonly boxLater = new WeakMap<LineAnchor, number>();
+	/** Each boxLater anchor's correction under the height map at its take. */
+	private readonly boxLaterHeld = new WeakMap<LineAnchor, number>();
+	/** Strokes committed now (anchorNew) whose anchor, the value here, waits on its line's first box read. */
+	private readonly newWaits = new Map<InkStroke, LineAnchor>();
 	/** The layout epoch each line's first box read on record arrived in; goes with the line's box top. */
 	private readonly boxReadEpoch = new Map<number, number>();
 	/** Layout updates other than a box read's own (a transaction, the measure loop, a new signature), counted. */
@@ -1252,11 +1256,20 @@ export class LineAnchors {
 			this.boxDrawn.clear();
 			for (const n of tops.keys()) this.boxDrawn.add(n);
 		}
-		if (!moved && !settled) return false;
-		this.answeredDropped = false;
-		// The held strokes are those still held once every correction is read again.
-		this.boxHeld.clear();
-		return this.layoutChanged(path, src, "box");
+		let shown = false;
+		if (moved || settled) {
+			this.answeredDropped = false;
+			// The held strokes are those still held once every correction is read again.
+			this.boxHeld.clear();
+			shown = this.layoutChanged(path, src, "box");
+		}
+		// New ink whose line has a box now is read once: a first read in the layout it was taken in ends its wait (honoured).
+		if (layout) for (const [s, a] of this.newWaits) {
+			if (!this.boxTops.has(a.line) && this.boxLater.has(a)) continue;
+			this.newWaits.delete(s);
+			if (s.lineAnchor === a) this.honoured(s, a, layout);
+		}
+		return shown;
 	}
 
 	/**
@@ -1303,6 +1316,7 @@ export class LineAnchors {
 		this.boxReadLayout.clear();
 		this.boxSettled.clear();
 		this.boxHeld.clear();
+		this.newWaits.clear();
 		this.boxAnswered.clear();
 		this.answeredDropped = false;
 		this.valid.fill(0);
@@ -1689,6 +1703,9 @@ export class LineAnchors {
 				const a: LineAnchor = { ...old, top: old.top - (liftOf.get(old) ?? 0) };
 				const box = this.boxLater.get(old);
 				if (box !== undefined) this.boxLater.set(a, box);
+				// The map's gap at the take, against the carried top.
+				const atTake = this.boxLaterHeld.get(old);
+				if (atTake !== undefined) this.boxLaterHeld.set(a, atTake + (liftOf.get(old) ?? 0));
 				s.lineAnchor = a;
 				carriedOf.set(s, a);
 				this.stamp(s);
@@ -1835,10 +1852,13 @@ export class LineAnchors {
 		if (takenIn !== undefined && this.boxTops.has(a.line)) {
 			const same = takenIn !== BOX_HELD && this.boxReadEpoch.get(a.line) === takenIn &&
 				this.boxReadLayout.get(a.line) === this.layoutUpdates;
-			if (!same && !this.boxSettled.has(a.line)) {
+			const map = layout.lineTop(a.line) / layout.pxPerWorld, held = map - a.top, atTake = this.boxLaterHeld.get(a);
+			// Settled only when this frame's map, and the map its box was read against, put the line where it was at the take.
+			const offTake = atTake !== undefined &&
+				!(Math.abs(held - atTake) < SAME_DY && Math.abs((this.boxMaps.get(a.line) ?? NaN) - map) < SAME_DY);
+			if (!same && (!this.boxSettled.has(a.line) || offTake)) {
 				if (takenIn !== BOX_HELD) this.boxLater.set(a, BOX_HELD);
 				this.boxHeld.add(s);
-				const held = layout.lineTop(a.line) / layout.pxPerWorld - a.top;
 				if (!Number.isFinite(held) || Math.abs(held) > MAX_LINE_CORRECTION) return null;
 				return Math.abs(held) < SAME_DY ? 0 : held;
 			}
@@ -1928,7 +1948,10 @@ export class LineAnchors {
 		if (!(px > 0) || layout.lines < 1 || !Number.isFinite(s.bbox.y) || !Number.isFinite(h)) return null;
 		const line = this.lineAt((h + dy) * px, layout);
 		const a: LineAnchor = { line, top: this.top(line, layout) / px - dy, y: s.bbox.y, key: this.key(line, layout), width: sig.width, fontPx: sig.fontPx };
-		if (this.boxTops.size > 0 && !this.boxTops.has(line)) this.boxLater.set(a, this.layoutEpoch);
+		if (this.boxTops.size > 0 && !this.boxTops.has(line)) {
+			this.boxLater.set(a, this.layoutEpoch);
+			this.boxLaterHeld.set(a, layout.lineTop(line) / px - a.top);
+		}
 		return a;
 	}
 
@@ -3138,22 +3161,26 @@ export class LineAnchors {
 
 	/**
 	 * Anchor a stroke being committed now, against the line under it as laid out now, at the log head. A stroke committed inside
-	 * the rebase window takes in the measure's entry, so the typed lines' measure does not move it either.
+	 * the rebase window takes in the measure's entry, so the typed lines' measure does not move it either. True when its anchor
+	 * waits on its line's first box read.
 	 */
-	anchorNew(path: string, s: InkStroke): void {
+	anchorNew(path: string, s: InkStroke): boolean {
 		this.own(path);
 		// No signature yet means the editor was never measured: there is no layout to anchor against, so none is read.
 		const sig = this.sig;
-		if (!sig) return;
+		if (!sig) return false;
 		const layout = this.layout();
-		if (!layout) return;
+		if (!layout) return false;
 		const a = this.take(s, layout, sig, 0);
-		if (!a) return;
+		if (!a) return false;
 		s.lineAnchor = a;
 		this.hashLater(s);
 		this.stamp(s);
 		placedAt.set(s, changeCount);
 		this.setDy(s, this.epoch, 0);
+		if (!this.boxLater.has(a)) return false;
+		this.newWaits.set(s, a);
+		return true;
 	}
 
 	/** The generation of the newest entry on the shift log: an anchor at it has applied every change. */

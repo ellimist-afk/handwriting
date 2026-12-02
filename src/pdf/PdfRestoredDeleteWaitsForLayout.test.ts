@@ -32,6 +32,7 @@ import { installFakeWindow } from "../../test/routerHarness";
 import { FakeAdapter } from "../persistence/FakeAdapter";
 import { parsePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
+import { awaitWork, holdDigests } from "./digestHold.testutil";
 
 installFakeWindow();
 
@@ -328,6 +329,7 @@ describe("a PDF deletion saved at the last quit, restored at a cold start before
 		expect(v.trashInk(), "the ink went to the trash before the vault was listed").toEqual([]);
 		listAndReady(v, s);
 		await settle(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.trashInk(), "the ink of a renamed PDF went to the trash").toEqual([]);
 		expect(v.sidecar(id)?.pdfPaths, "the ink file does not claim the new name").toEqual([RENAMED]);
@@ -461,9 +463,23 @@ describe("a PDF deletion saved at the last quit, restored at a cold start before
 		await vi.advanceTimersByTimeAsync(UNLISTED - 1_000);
 		v.state.listed = true;
 		expect(v.trashInk(), "the ink went to the trash before the vault was listed").toEqual([]);
+		// The digests held from the rename to the ready: the move lands before it only because the row awaits it.
+		const held = holdDigests();
+		const moves: Promise<void>[] = [];
+		const moveClaim = s.plugin.movePdfClaimOnRename.bind(s.plugin);
+		s.plugin.movePdfClaimOnRename = (file: TFile, oldPath: string) => {
+			const move = moveClaim(file, oldPath);
+			moves.push(move);
+			return move;
+		};
+		let moved = false;
 		s.rename(NAME, MOVED);
-		await vi.advanceTimersByTimeAsync(0);
+		expect(moves.length, "precondition: the rename started a claim move").toBe(1);
+		void moves[0]!.then(() => (moved = true));
+		await awaitWork(moves[0]!);
 		await s.plugin.store.flush();
+		expect(moved, "precondition: the claim move ran while the layout was not ready").toBe(true);
+		held.free();
 		s.ready();
 		await settle(s);
 		vi.useRealTimers();

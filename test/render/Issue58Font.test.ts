@@ -111,6 +111,8 @@ interface Cell {
 	 * "zoomed", the note was at 300% when the size changed and no anchor pairs the new size with the old width.
 	 */
 	check?: "layout" | "content" | "contact" | "zoomed" | "edge";
+	/** "column": across reads the ink's own x in the column, want 0 (same text size only), not its place against the phrase. */
+	across?: "column";
 	want: Want;
 }
 
@@ -126,6 +128,8 @@ const roomB = (name: string, b: Partial<Dev>): Partial<Cell> => ({ name: name + 
  * dump, arms run 84fd544a: line 7, top 216, its line's key and lines-above hash, size 18, A's width). Same text, same key.
  */
 const PREFIX_ANCHOR = { line: 7, top: 216, key: 2839462505, width: 805, fontPx: 18, above: 2751362125 };
+/** B's family in the Georgia pair; HW_ISSUE58_B_FAMILY sets another for a run. */
+const B_FAMILY = process.env.HW_ISSUE58_B_FAMILY || "Georgia, 'Times New Roman', serif";
 
 const CELLS: Cell[] = [
 	// Red on the base: the text size differs.
@@ -173,7 +177,7 @@ const CELLS: Cell[] = [
 	// Zero pins: green on the base and after.
 	...both({ name: "nothing differs", block: "none", b: {}, want: "zero" }),
 	...both({ name: "B font 14 (A 16)", block: "none", b: { fontPx: 14 }, want: "zero" }),
-	...both({ name: "B Georgia serif, same size", block: "none", b: { fontFamily: "Georgia, 'Times New Roman', serif" }, want: "zero" }),
+	...both({ name: "B Georgia serif, same size", block: "none", b: { fontFamily: B_FAMILY }, across: "column", want: "zero" }),
 	...both({ name: "B column wider (1060)", block: "none", b: { paneW: 1060 }, want: "zero" }),
 	...both({ name: "display math above, B block 80 px (A 56)", block: "math", b: { mathH: 80 }, want: "zero" }),
 	...both({ name: "image above, B column wider (1060)", block: "image", b: { paneW: 1060 }, want: "zero" }),
@@ -332,17 +336,19 @@ const f = (v: unknown, n = 2): string => typeof v === "number" ? v.toFixed(n) : 
  * about its line's start (lineX), whose px part does not: px = ratio x lineX before - lineX after + (ratio - 1) x the ink's own
  * offset before, which is P x (ratio - 1) for P the line's fixed px. 0 at one size. Null when a read lacks the line.
  */
-type Shift = { dx: number | null; dy: number | null; px: number | null };
+type Shift = { dx: number | null; dy: number | null; px: number | null; col: number | null };
 function shift(from: any, to: any): Shift {
 	const ok = (r: any) => r && typeof r.offX === "number" && typeof r.offY === "number";
-	if (!ok(from) || !ok(to)) return { dx: null, dy: null, px: null };
+	if (!ok(from) || !ok(to)) return { dx: null, dy: null, px: null, col: null };
 	const ratio = to.fontZoom / from.fontZoom;
 	const px = typeof from.lineX === "number" && typeof to.lineX === "number" && Number.isFinite(ratio)
 		? ratio * from.lineX - to.lineX + (ratio - 1) * from.offX : null;
-	return { dx: to.offX - from.offX, dy: to.offY - from.offY, px };
+	// col: how far the ink's own x in the column moved.
+	const col = typeof from.inkColX === "number" && typeof to.inkColX === "number" ? to.inkColX - from.inkColX : null;
+	return { dx: to.offX - from.offX, dy: to.offY - from.offY, px, col };
 }
 function line(tag: string, r: any): string {
-	return `${tag.padEnd(9)} off ${f(r.offX)},${f(r.offY)} under "${r.under}" own "${r.own}" | canvas ${r.canvasMode} held ${r.columnHeld} capped ${r.columnCapped} ` +
+	return `${tag.padEnd(9)} off ${f(r.offX)},${f(r.offY)} inkColX ${f(r.inkColX)} textW ${f(r.textW)} under "${r.under}" own "${r.own}" | canvas ${r.canvasMode} held ${r.columnHeld} capped ${r.columnCapped} ` +
 		`colRef ${r.columnRefPx} fontRef ${r.fontRefPx} clientW ${r.clientW} font ${r.fontCss} fontZoom ${f(r.fontZoom, 4)} | anchor L${r.anchorLine} ` +
 		`w ${r.anchorW} font ${r.anchorFont} dy ${f(r.dy)} sig ${r.sigW}/${r.sigFont}`;
 }
@@ -380,7 +386,7 @@ for (const cell of CELLS) {
 		const refsA = savedRefs(a.bytes.sidecar), refsB = cell.bSteps ? savedRefs(b.bytes.sidecar) : null;
 		report.push({ cell: cell.name, devA, devB, shifts, inFrame, refsA, refsB, errors, rows });
 		// eslint-disable-next-line no-console
-		console.log(`ISSUE58FONT ${cell.name}: ` + [...shifts, ...inFrame].map(([t, s]) => `${t} ${f(s.dx)},${f(s.dy)} (px ${f(s.px)})`).join("; ") +
+		console.log(`ISSUE58FONT ${cell.name}: ` + [...shifts, ...inFrame].map(([t, s]) => `${t} ${f(s.dx)},${f(s.dy)} (px ${f(s.px)}, ink col ${f(s.col)})`).join("; ") +
 			`\n  refs A ${refsA}` + (refsB ? `\n  refs B ${refsB}` : "") + "\n  " + rows.map(([t, r]) => line(t, r)).join("\n  "));
 		// eslint-disable-next-line no-console
 		if (MEASURE) console.log(`FIRSTPAINT ${cell.name}\n  ${measureLine("B open", b.open)}` + (reopen ? `\n  ${measureLine("A reopen", reopen.open)}` : ""));
@@ -389,11 +395,13 @@ for (const cell of CELLS) {
 		// Every shift is read against A as drawn: A's own ink must sit on its words there.
 		if (drawn.under !== drawn.own) fails.push(`A's ink is not on its words as drawn: under "${drawn.under}", phrase "${drawn.own}", off ${f(drawn.offX)},${f(drawn.offY)}; blocks at the pen ${JSON.stringify(drawn.blocksAtPen)}, after ${JSON.stringify(drawn.blocks)}; phrase line top, height map / page, at the pen ${JSON.stringify(drawn.topsAtPen)}, after ${JSON.stringify([drawn.cmTop, drawn.domTop])}`);
 		for (const [t, s] of shifts) {
-			if (s.dx === null || s.dy === null) { fails.push(`${t}: ink or phrase not read`); continue; }
+			// Across as the cell reads it: against the phrase, or the ink's own x in the column.
+			const dx = cell.across === "column" ? s.col : s.dx;
+			if (dx === null || s.dy === null) { fails.push(`${t}: ink or phrase not read`); continue; }
 			const w = cell.want, as = t.replace(/ first paint$/, "") === "B" ? "B open" : t.replace(/ first paint$/, "");
 			// Across: the named limit, the line's fixed px times (ratio - 1), read per line; a named dx where the cell gives one.
-			const on = typeof w === "object" && w.on.includes(as), wantDy = on ? w.dy : 0, wantDx = on && w.dx !== undefined ? w.dx : s.px ?? 0;
-			if (Math.abs(s.dx - wantDx) >= 1 || Math.abs(s.dy - wantDy) >= 1) fails.push(`${t}: moved ${f(s.dx)},${f(s.dy)} (want ${f(wantDx)},${f(wantDy)}, under 1 px)`);
+			const on = typeof w === "object" && w.on.includes(as), wantDy = on ? w.dy : 0, wantDx = on && w.dx !== undefined ? w.dx : cell.across === "column" ? 0 : s.px ?? 0;
+			if (Math.abs(dx - wantDx) >= 1 || Math.abs(s.dy - wantDy) >= 1) fails.push(`${t}: moved ${f(dx)},${f(s.dy)}${cell.across === "column" ? " (across: ink x in the column)" : ""} (want ${f(wantDx)},${f(wantDy)}, under 1 px)`);
 		}
 		if (!b.open.first && !cell.noFirst) fails.push("B: no frame painted the opened ink");
 		if (cell.want === "save" && refsB !== refsA) fails.push(`B's save rewrote A's refs:\n    A ${refsA}\n    B ${refsB}`);

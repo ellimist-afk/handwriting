@@ -81,6 +81,8 @@ async function realPage(): Promise<Page> {
 async function mountPaper(p: Page, id = "paper", kind: "lines" | "grid" | "dots" = "lines") {
 	await p.setContent(`<!doctype html><body class="handwriting-paper-${kind}" style="margin:0; background:#ffffff; --background-modifier-border:#777777"></body>`);
 	await p.addStyleTag({ content: css + OBSIDIAN_CAMERA_CSS });
+	// The page guides' line is the rule grey here and reads as a rule: the box stays in the page, not painted.
+	await p.addStyleTag({ content: ".handwriting-page-guides { visibility: hidden !important; }" });
 	await p.addScriptTag({ content: script });
 	await p.evaluate(id => (window as any).viewportFixture.setup(id, "far", 1, 1, ""), id);
 }

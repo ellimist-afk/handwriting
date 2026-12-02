@@ -4,6 +4,7 @@ import mainSource from "./main.ts?raw";
 import headerSource from "./view/HeaderActions.ts?raw";
 import tabSource from "./settings/HandwritingSettingTab.ts?raw";
 import onloadSource from "./PluginOnload.ts?raw";
+import { tl } from "./i18n/tl";
 
 // The onload phases live in PluginOnload.ts, read here with main.ts.
 const source = [mainSource, onloadSource].join("\n").replace(/\r\n/g, "\n");
@@ -53,6 +54,7 @@ function harness(global = false, initialPresence: "ink" | "none" | "unknown" = "
 		applyCanvasChoice(_path: string, on: boolean) { writes.push(on); frontmatter["handwriting-canvas"] = on; override = on; fire("override", file.path); },
 	};
 	const deps = {
+		tl,
 		getIcon: (name: string) => availableIcons.has(name) ? {} : null,
 		apiVersion: "1.13.7",
 		console: { warn: (message: string) => warnings.push(message) },
@@ -111,7 +113,7 @@ function harness(global = false, initialPresence: "ink" | "none" | "unknown" = "
 		}
 	}
 	const paintCode = transformSync(`return (${paintBody})`, { loader: "ts", target: "es2022" }).code;
-	const paint = new Function("Setting", paintCode)(RecordingSetting) as (this: unknown, el: unknown, items: unknown[]) => void;
+	const paint = new Function("Setting", "tl", paintCode)(RecordingSetting, tl) as (this: unknown, el: unknown, items: unknown[]) => void;
 	const tab = {
 		plugin,
 		rerender() {},

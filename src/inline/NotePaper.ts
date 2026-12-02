@@ -1,6 +1,7 @@
 import { Modal, TFile, type MarkdownView, type App, type CachedMetadata, type Plugin } from "obsidian";
 import { PAPER_STYLES, paperClass, type PaperStyle } from "./Paper";
 import { noteChoiceSource, pageIdForPath, readHint, writeHint } from "./NoteChoiceHint";
+import { tl } from "../i18n/tl";
 
 export const NOTE_PAPER_KEY = "handwriting-paper";
 export const NOTE_PAPER_ATTRIBUTE = "data-handwriting-paper";
@@ -44,11 +45,11 @@ export class NotePaper {
 		owner.registerEvent(this.app.workspace.on("window-open", refresh));
 		owner.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
 			if (this.stopped || !(file instanceof TFile) || file.extension !== "md") return;
-			menu.addItem(item => item.setTitle("Paper background").setIcon("file-text").onClick(() => {
+			menu.addItem(item => item.setTitle(tl("Paper background")).setIcon("file-text").onClick(() => {
 				if (this.stopped) return;
 				const picker: NotePaperPicker = new NotePaperPicker(this.app, file.path, this.choice(file), async choice => {
 					try { await this.save(file, choice); }
-					catch { this.notify("Could not save the paper background for this note."); }
+					catch { this.notify(tl("Could not save the paper background for this note.")); }
 				}, () => this.pickers.delete(picker));
 				this.pickers.add(picker);
 				picker.open();
@@ -188,7 +189,7 @@ export class NotePaper {
 }
 
 const PAPER_CHOICES: readonly NotePaperChoice[] = ["default", "none", "lines", "grid", "dots"];
-const PAPER_LABELS: Record<NotePaperChoice, string> = { default: "Global", none: "None", lines: "Lines", grid: "Grid", dots: "Dots" };
+const PAPER_LABELS: Record<NotePaperChoice, string> = { default: tl("Global"), none: tl("None"), lines: tl("Lines"), grid: tl("Grid"), dots: tl("Dots") };
 
 export class NotePaperPicker extends Modal {
 	private selected = false;
@@ -197,15 +198,15 @@ export class NotePaperPicker extends Modal {
 		private choose: (choice: NotePaperChoice) => Promise<void>, private closed: () => void) {
 		super(app);
 		this.returnFocus = this.modalEl.ownerDocument.activeElement as HTMLElement | null;
-		this.setTitle("Paper background");
+		this.setTitle(tl("Paper background"));
 		this.modalEl.addClass("handwriting-paper-picker");
-		this.modalEl.setAttribute("aria-label", "Paper background");
+		this.modalEl.setAttribute("aria-label", tl("Paper background"));
 	}
 	onOpen(): void {
 		const doc = this.modalEl.ownerDocument;
 		this.contentEl.empty();
 		this.contentEl.createDiv({ cls: "handwriting-paper-picker-note", text: this.path });
-		const grid = this.contentEl.createDiv({ cls: "handwriting-paper-picker-grid", attr: { role: "group", "aria-label": "Paper background choices" } });
+		const grid = this.contentEl.createDiv({ cls: "handwriting-paper-picker-grid", attr: { role: "group", "aria-label": tl("Paper background choices") } });
 		const inherited = PAPER_STYLES.find(style => {
 			const cls = paperClass(style);
 			return cls !== null && doc.body.classList.contains(cls);
@@ -220,7 +221,7 @@ export class NotePaperPicker extends Modal {
 			} });
 			if (active) swatch.createSpan({ cls: "handwriting-paper-check", text: "✓" });
 			const label = button.createSpan({ cls: "handwriting-paper-tile-label", text: PAPER_LABELS[choice] });
-			if (choice === "default") label.createSpan({ cls: "handwriting-paper-inherited", text: `Uses global setting · ${PAPER_LABELS[inherited]}` });
+			if (choice === "default") label.createSpan({ cls: "handwriting-paper-inherited", text: tl("Uses global setting · {PAPER_LABELS}", { PAPER_LABELS: PAPER_LABELS[inherited] }) });
 			button.addEventListener("click", () => { void this.selectChoice(choice); });
 			return button;
 		});

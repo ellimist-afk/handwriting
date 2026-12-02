@@ -832,6 +832,7 @@ describe("a pane on a blank opened before the vault lists every file, when the g
 		await settleGrace(next);
 		await movesSettled(next);
 		const at = next.plugin.pdfIds.get(early.root) as string;
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(at, "the pane did not move to the deleted ink").toBe(x1);
 		expect(next.pdfStore.strokes(at).map((x) => x.id), "the pane does not show the deleted ink").toEqual(["ink-0"]);

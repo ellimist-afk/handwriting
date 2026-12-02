@@ -9,9 +9,8 @@ import { Notice } from "obsidian";
  *
  * `Notice` sets TEXT, and a newline in text does not become a line break
  * without a `white-space` rule we do not own - so a message written in blocks
- * arrives as one run-on line. Alan wants the breaks and the reason is
- * legibility: "i want the line break it helps with visibility" (1.4.13), for
- * this notice and for the boox and ipad hints.
+ * arrives as one run-on line. The breaks are wanted for legibility (1.4.13),
+ * for this notice and for the boox and ipad hints.
  *
  * One block is still a plain string Notice, so nothing pays for a fragment it
  * does not use. Splits on a blank line only - a single newline inside a block
@@ -20,7 +19,7 @@ import { Notice } from "obsidian";
 /**
  * The blocks a notice message is written in, blank-line separated.
  *
- * Exported and pure so the property Alan actually asked for - that the message
+ * Exported and pure so the property actually asked for - that the message
  * ARRIVES as more than one line - is pinned by a test rather than by reading
  * Obsidian's stylesheet. Someone collapsing the string to one line, or a
  * refactor losing the escape, fails `NoticeBlocks.test.ts` instead of shipping

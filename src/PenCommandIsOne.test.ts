@@ -118,7 +118,7 @@ describe("the palette carries one pen command, named for what it does", () => {
 		// And main.ts registers it under that name - the table is what the
 		// settings row prints, not what Obsidian shows.
 		expect(MAIN).toContain('id: "inline-tool-pen"');
-		expect(MAIN).toContain('name: "Pen on / off"');
+		expect(MAIN).toContain('name: tl("Pen on / off")');
 	});
 
 	it("keeps the id, so a hotkey bound to the old `Pen` still resolves", () => {

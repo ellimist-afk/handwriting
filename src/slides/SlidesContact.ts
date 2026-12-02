@@ -59,8 +59,8 @@ export const PEN_GUARDED_EVENTS: readonly string[] = [
 
 /**
  * The event types swallowed for a TOUCH contact the whole time a pen owns the
- * glass - the palm guard (Alan, 2026-09-05: "palm during a stroke, yes add the
- * palm rejection so it is bullet proof").
+ * glass - the palm guard (2026-09-05: palm rejection during a stroke, made
+ * bullet proof).
  *
  * Reveal 4 navigates touch through its POINTER handlers as well as its touch
  * handlers - `onPointerMove` forwards a `pointerType === "touch"` event
@@ -238,7 +238,7 @@ export function suppressDeckContextMenu(opts: {
 /**
  * Should this event be swallowed because a pen owns the contact?
  *
- * The whole of Alan's ruling as one pure predicate, in two rules that stack:
+ * The whole of the ruling as one pure predicate, in two rules that stack:
  *
  * - The PALM rule (`penOwnsGlass`): from the instant a pen claims the glass,
  *   promoted or not, every touch-shaped event is swallowed. A resting palm
@@ -289,7 +289,7 @@ export function swallowDuringPenContact(
 /**
  * Should this pointer contact be claimed as a slides-ink gesture?
  *
- * Bug: "slides dont work with mouse ink" (Alan, Paladin, mouse-only,
+ * Bug: slides did not work with mouse ink (a mouse-only desktop,
  * 2026-09-05) - this used to be pen-only (`pointerType === "pen"`), so
  * turning on mouse-ink mode (`MouseInk.ts`, roadmap: mouse input) had no
  * effect here even though the editor surface already honoured it.
@@ -371,9 +371,8 @@ export function isEraserContact(buttons: number, button: number): boolean {
  * The pen arm asks `penContactIntent` for "erase", which is `eraserEnd ||
  * mode === "eraser"`, deliberately identical to the
  * router's. It used to be the tail end alone, and that divergence was
- * documented here as intentional; Alan overruled it ("slides needs to be
- * able to be erased with eraser end", "with a pen", "it should work
- * seamlessly", 2026-09-05). The mode arm is not a convenience: it is the only
+ * documented here as intentional; it was overruled (2026-09-05: a slide
+ * erases with the pen's eraser end and in eraser mode, seamlessly). The mode arm is not a convenience: it is the only
  * way a pen with NO tail eraser can erase on a slide at all, and remote
  * desktop drops the eraser-end flag even for pens that have one, so without
  * it those pens could ink on a deck and never take anything back off it.

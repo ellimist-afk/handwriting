@@ -57,7 +57,7 @@ const FROM_EMBED = ["isNotColumn", "queueReplace"];
 const FROM_ROOT = ["embedInkAnchor"];
 
 /** Every name EmbedInk.ts takes from the new file, and nothing else. */
-const FROM_MEASURE = ["HeldTops", "lineMemos", "lineSources", "measureSpans"];
+const FROM_MEASURE = ["HeldTops", "holdBlankRoom", "holdsBlankRoom", "leadRoomOf", "lineMemos", "lineSources", "measureSpans", "releaseBlankRoom"];
 
 const embedSrc = embedRaw.replace(/\r\n/g, "\n");
 const measureSrc = measureRaw.replace(/\r\n/g, "\n");
@@ -130,9 +130,9 @@ describe("one door each way", () => {
 		expect(importedNames(measureSrc, "\\./EmbedInkRoot")).toEqual(FROM_ROOT);
 	});
 
-	it("EmbedInk.ts takes exactly four names from EmbedInkMeasure.ts", () => {
+	it("EmbedInk.ts takes exactly eight names from EmbedInkMeasure.ts", () => {
 		const names = importedNames(embedSrc, "\\./EmbedInkMeasure");
 		expect(names).toEqual([...FROM_MEASURE].sort());
-		expect(names).toHaveLength(4);
+		expect(names).toHaveLength(8);
 	});
 });

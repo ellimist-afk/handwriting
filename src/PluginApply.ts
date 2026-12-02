@@ -21,6 +21,7 @@ import { runDetached } from "./util/Detached";
 import { blockNotice } from "./view/Notices";
 import { installMethods } from "./inline/InstallMethods";
 import type { HandwritingPlugin } from "./main";
+import { tl } from "./i18n/tl";
 
 /** On the body of every window while the Page guides setting is off; styles.css hides the guides' box under it. */
 const PAGE_GUIDES_OFF_CLASS = "handwriting-page-guides-off";
@@ -55,7 +56,7 @@ declare module "./main" {
 	/**
 	 * Selecting a color picks up its tool: choosing "highlighter yellow" is
 	 * reaching for the yellow highlighter, not annotating a preference for
-	 * later (alan, 2026-08-31). The nib goes active and every tip mode ends,
+	 * later (2026-08-31). The nib goes active and every tip mode ends,
 	 * exactly as the tool's own command does it.
 	 */
 	function pickUpNib(this: HandwritingPlugin, tool: InkTool): void {
@@ -79,7 +80,7 @@ declare module "./main" {
 	 * rebuild it. Opening the pop from the palette button rebuilds it, which
 	 * is exactly the workaround the report describes: change the color, see
 	 * nothing move, open the palette from the ink color icon, and the ring is
-	 * suddenly right (StellarRaccoon, issue #5).
+	 * suddenly right (issue #5).
 	 *
 	 * "Ink color: next" made it worse. It calls pickUpNib first, which
 	 * refreshes, and only then lands here to change the color - so the one
@@ -166,9 +167,8 @@ declare module "./main" {
 	 * `clearPenHardwareSeen` moves no surface's existence (`penSeen` is left
 	 * alone on purpose, so the toolbar itself never disappears), so
 	 * `refreshPenToolsAll` there was a guaranteed no-op and the light simply
-	 * never moved until an unrelated tap repainted it (alan, hardware
-	 * finding 2026-09-03: "you have to tap a couple times for pen to
-	 * light").
+	 * never moved until an unrelated tap repainted it (hardware finding
+	 * 2026-09-03: the pen light took a couple of taps to come on).
 	 */
 	// Not private: HandwritingSettingTab called this through `this.plugin`
 	// as the mode's second writer (a9bf181) until 1.4.20 took its switch
@@ -176,10 +176,10 @@ declare module "./main" {
 	/**
 	 * The settings side of the fold order: write it, apply it, save it.
 	 *
-	 * THE CONTROL THAT CALLS THIS IS NOT BUILT YET - it waits on the owner
-	 * choosing between arrows and drag handles, and the strip is the most
-	 * visible part of the plugin ("we must be painstaking in our design"), so
-	 * the shape of it is not a builder's call. The writer is here so that
+	 * THE CONTROL THAT CALLS THIS IS NOT BUILT YET - it waits on a choice
+	 * between arrows and drag handles, and the strip is the most visible part
+	 * of the plugin, so its design takes great care and the shape of it is not
+	 * a builder's call. The writer is here so that
 	 * slice adds a row and nothing else, and so the model can be exercised
 	 * before the UI exists.
 	 *
@@ -225,8 +225,8 @@ declare module "./main" {
 	 * one exception: MobileTools.ts's strip sets that flag immediately before
 	 * calling this command as part of a MOUSE put-down (b93edd1), where nothing
 	 * was picked - the mouse only got its pointer back - and the nib name was
-	 * wrong there (alan, hardware finding 2026-09-03: "it says highlighter
-	 * after doing it"). That case gets the words the loud mouse-ink-toggle
+	 * wrong there (hardware finding 2026-09-03: the toast named the
+	 * highlighter after a mouse put-down). That case gets the words the loud mouse-ink-toggle
 	 * command's own OFF branch already uses, matched rather than invented, and
 	 * still exactly one Notice - the flag is consumed (read-and-clear), never
 	 * adding a second toast on top of this one.
@@ -249,7 +249,7 @@ declare module "./main" {
 	 * left alone - they did not ask for it, and claiming the mouse costs them
 	 * text selection.
 	 *
-	 * FOR THIS SESSION ONLY (alan, 2026-09-04: "dont persist a quiet arm").
+	 * FOR THIS SESSION ONLY (2026-09-04: a quiet arm is not persisted).
 	 * This used to write `settings.mouseInk = true` and save, so one press of
 	 * ctrl+shift+E was the reason mouse ink came up armed at every launch from
 	 * then on - part of what users reported as mouse ink "keeps turning on by
@@ -263,7 +263,8 @@ declare module "./main" {
 	 * `enterTipMode` discards it, and the `(mouse ink on)` notice suffix this
 	 * sentence was written for was removed by the toast-wording pass. The
 	 * value is kept rather than dropped because whether the notice should say
-	 * so again is alan's call, and deleting it would settle that quietly.
+	 * so again is an open copy decision, and deleting it would settle that
+	 * quietly.
 	 */
 	function armTipModeInput(this: HandwritingPlugin): boolean {
 		if (mouseInkEnabled() || penSeenThisSession()) return false;
@@ -509,13 +510,7 @@ declare module "./main" {
 			return;
 		}
 		blockNotice(
-			`IPAD USERS ONLY
-
-if you are seeing black ink 'lift' up off the page and ink is disappearing
-
-turn off scribble > iPad settings > Apple pencil > scribble toggle off
-
-- alan :)`,
+			tl("IPAD USERS ONLY\n\nif you are seeing black ink 'lift' up off the page and ink is disappearing\n\nturn off scribble > iPad settings > Apple pencil > scribble toggle off\n\n- alan :)"),
 			0
 		);
 		// Burn the once-per-vault latch only after Notice construction returns.
@@ -542,8 +537,8 @@ turn off scribble > iPad settings > Apple pencil > scribble toggle off
 	 * with a CONDITION the reader checks for themselves rather than with a
 	 * claim about their hardware: anyone it does not apply to stops at the
 	 * first line. The wording, the block layout and the sticky duration are
-	 * Alan's - see the comment at the Notice itself before changing any of
-	 * them.
+	 * approved copy - see the comment at the Notice itself before changing any
+	 * of them.
 	 */
 	function checkEinkHint(this: HandwritingPlugin): void {
 		// Every tick SPENDS the pending batch, whatever else happens to it.
@@ -560,7 +555,7 @@ turn off scribble > iPad settings > Apple pencil > scribble toggle off
 			return;
 		}
 		if (!noteLag(consumeHintLagMs())) return;
-		// STAYS UNTIL DISMISSED (alan, 1.4.13: "sticky toast it is").
+		// STAYS UNTIL DISMISSED (decided in 1.4.13).
 		// This is a ONE-LAUNCH TOAST and the flag below burns it for the life
 		// of the vault, so a timed toast missed once is gone forever - and the
 		// whole point is telling someone who has never heard of Boox mode that
@@ -575,7 +570,7 @@ turn off scribble > iPad settings > Apple pencil > scribble toggle off
 		// largest possible repaint on the one display whose repaint latency
 		// prompted the message, and interrupt a stroke to do it. A toast
 		// never blocks the hand and costs a fraction of that.
-		// ALAN'S WORDING, VERBATIM (1.4.13), and the layout is his too - three
+		// APPROVED WORDING, VERBATIM (1.4.13), and the layout is approved too - three
 		// blocks, the condition first. That order is load-bearing rather than
 		// styling: the gate below is measured SLOWNESS, not e-ink hardware
 		// (there is no device detection anywhere in this path), so a fast-
@@ -589,9 +584,9 @@ turn off scribble > iPad settings > Apple pencil > scribble toggle off
 		// the theme does. Same `createFragment` idiom as `renderSupport`.
 		new Notice(
 			createFragment((f) => {
-				f.createDiv({ text: "IF YOU ARE ON BOOX" });
-				f.createDiv({ text: "try the boox toggle in handwriting settings" });
-				f.createDiv({ text: "-alan :)" });
+				f.createDiv({ text: tl("IF YOU ARE ON BOOX") });
+				f.createDiv({ text: tl("try the boox toggle in handwriting settings") });
+				f.createDiv({ text: tl("-alan :)") });
 			}),
 			0
 		);

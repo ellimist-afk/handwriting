@@ -3,6 +3,7 @@ import { ADOPTED_BY_KEY, outgoingDiverges, recoverExactPage } from "./PageStore"
 import { isLiveSidecarName } from "./InkFolder";
 import { isSyncToolCopyName, syncToolCopyOf } from "./SyncToolCopies";
 import { isPdfInkId } from "../pdf/PdfIdentity";
+import { tl } from "../i18n/tl";
 
 /**
  * WHAT THE USER DOES ABOUT A FORK, once the store has preserved both sides.
@@ -179,6 +180,8 @@ export interface ForkHost {
 	 * held.
 	 */
 	pdfInkHeld?(pageId: string, page: PageData): boolean;
+	/** A pane on this PDF ink is mid-gesture (pen, erase, move, lasso or insert space); a question that throws is taken as busy. */
+	pdfPaneBusy?(pageId: string): boolean;
 	/**
 	 * Rename a file. Used to mark a decided pair so no later scan lists it
 	 * again; a host without it cannot make a decision stick past the session.
@@ -213,6 +216,8 @@ export interface ForkHostSources {
 		preserve(pageId: string): Promise<string | null>;
 		/** The file the page is read and written at; see `ForkHost.servedPath`. */
 		resolvePath?(pageId: string): Promise<string>;
+		/** Saves asked per page id, only counting up (`PageStore.scheduled`); `restore` refuses ink that reached the page after its copy. */
+		readonly scheduled?: ReadonlyMap<string, number>;
 	};
 	/** The note a page id belongs to, or null. */
 	pathForNote?(pageId: string): string | null;
@@ -226,8 +231,12 @@ export interface ForkHostSources {
 	deckHolds?(pageId: string): boolean;
 	/** A PDF's ink is held back from its file, for writing `page`; see `ForkHost.pdfInkHeld`. */
 	pdfInkHeld?(pageId: string, page: PageData): boolean;
+	/** A pane on this PDF ink is mid-gesture; see `ForkHost.pdfPaneBusy`. */
+	pdfPaneBusy?(pageId: string): boolean;
 	/** This install's id; see `ForkHost.deviceId`. */
 	deviceId?: string;
+	/** The caller asks itself after the copy whether ink reached the page; `restore` then makes neither of its asks. */
+	readonly asksAfterCopyItself?: true;
 }
 
 /**
@@ -243,6 +252,7 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 	const duplicateLocked = src.duplicateLocked?.bind(src);
 	const deckHolds = src.deckHolds?.bind(src);
 	const pdfInkHeld = src.pdfInkHeld?.bind(src);
+	const pdfPaneBusy = src.pdfPaneBusy?.bind(src);
 	return {
 		...(pathForNote || pathForPdf
 			? {
@@ -259,9 +269,13 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 		},
 		saveNow: (pageId, data) => src.store.saveNow(pageId, data),
 		restore: async (pageId, data) => {
+			// Saves asked of the page before its copy. Unless the caller asks itself, a store that cannot count them or name the page's file refuses, nothing written.
+			const counts = src.asksAfterCopyItself ? null : (src.store.scheduled ?? null);
+			if (!src.asksAfterCopyItself && (!counts || !resolvePath)) throw new Error("the store cannot say whether ink reached the page after its copy");
+			const asked = counts ? (counts.get(pageId) ?? 0) : null;
 			// The current live page can hold ink drawn after the fork, in no
 			// other file. Copied first, and a failed copy stops the restore.
-			await src.store.preserve(pageId);
+			const kept = await src.store.preserve(pageId);
 			// A PDF read that started while the copy was made (the live-reload poll, or a pane opening it) would land
 			// under the strokes handed to the PDF store next and write them back merged. Asked again before they are
 			// handed over: nothing is replaced or written, and the copy stays.
@@ -272,6 +286,10 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 			if (isPdfInkId(pageId) && resolvePath) {
 				setClaim(data, await liveClaim(src.adapter, await resolvePath(pageId)));
 			}
+			// Ink saved to the page's file after its copy is not written over: nothing is written, and the copy stays.
+			if (counts && resolvePath && (await fileChangedSinceCopy(src.adapter, await resolvePath(pageId), kept))) throw new Error("the page's file changed after its copy");
+			// Ink handed to the store after its copy is not written over; asked again with no wait before the write.
+			if (counts && (counts.get(pageId) ?? 0) !== asked) throw new Error("a save of the page was asked after its copy");
 			if (await src.restoreOpen?.(pageId, data)) return;
 			// A presentation opened while the copy was made can hold the page by now, and its next save would put the
 			// page back over this write. Asked again just before it: the write is not made, and the copy stays.
@@ -282,6 +300,7 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 		...(duplicateLocked ? { duplicateLocked: (pageId: string) => duplicateLocked(pageId) } : {}),
 		...(deckHolds ? { deckHolds: (pageId: string) => deckHolds(pageId) } : {}),
 		...(pdfInkHeld ? { pdfInkHeld: (pageId: string, page: PageData) => pdfInkHeld(pageId, page) } : {}),
+		...(pdfPaneBusy ? { pdfPaneBusy: (pageId: string) => pdfPaneBusy(pageId) } : {}),
 		...(list ? { list: async (folder: string) => (await list(folder)).files } : {}),
 	};
 }
@@ -708,6 +727,16 @@ export async function applyForkDecision(
 	}
 }
 
+/** Is a pane on this PDF ink mid-gesture? A note id has no pane; a question that throws is taken as busy. */
+function pdfPaneBusyOn(host: ForkHost, pageId: string): boolean {
+	if (!isPdfInkId(pageId) || !host.pdfPaneBusy) return false;
+	try {
+		return host.pdfPaneBusy(pageId);
+	} catch {
+		return true;
+	}
+}
+
 /** Keep mine or take the other, once the page is this decision's alone. */
 async function applyChangingDecision(
 	host: ForkHost,
@@ -807,6 +836,10 @@ async function applyChangingDecision(
 	if (write && pdfInkHeldBack(host, rec.pageId, restored)) {
 		return { kind: "refused", wrote: false, stillListed: true, why: "not saved" };
 	}
+	// A pen down on a pane on this PDF ink: refused before anything is copied, with Replace's busy line.
+	if (write && pdfPaneBusyOn(host, rec.pageId)) {
+		return { kind: "refused", wrote: false, stillListed: true, why: "busy" };
+	}
 	if (write) {
 		try {
 			if (host.restore) await host.restore(rec.pageId, restored);
@@ -815,7 +848,8 @@ async function applyChangingDecision(
 			// The copy of the current page could not be made, or the write
 			// threw: nothing is claimed, and the fork stays listed.
 			console.error("[handwriting] could not restore a revision", rec.pageId, err);
-			return { kind: "refused", wrote: false, stillListed: true, why: "not saved" };
+			// A pane that went mid-gesture while the copy was made: the write route refused it, and the copy stays.
+			return { kind: "refused", wrote: false, stillListed: true, why: pdfPaneBusyOn(host, rec.pageId) ? "busy" : "not saved" };
 		}
 		// A save that fails is caught by the store and queued for a retry, so
 		// returning from the write does not mean the page is on disk. Reading
@@ -940,6 +974,13 @@ function pdfInkHeldBack(
 	}
 }
 
+/** Do the live file at `live` and the copy `kept` (null: no file then) hold other bytes? A read that throws throws. */
+async function fileChangedSinceCopy(adapter: ForkHostSources["adapter"], live: string, kept: string | null): Promise<boolean> {
+	const now = (await adapter.stat(live)) === null ? null : await adapter.read(live);
+	const then = kept === null ? null : await adapter.read(kept);
+	return now !== then;
+}
+
 /**
  * The claim a PDF ink file at `path` makes: `{ paths }` with its top-level
  * `pdfPaths` list, or `paths` undefined when the key is absent. Read from the
@@ -1014,9 +1055,9 @@ async function livePageHolds(host: ForkHost, rec: ForkRecord, page: PageData): P
 
 /**
  * EVERY USER-FACING STRING THIS SURFACE SHOWS, IN ONE PLACE. ALL TEN ARE NOW
- * ALAN'S OWN WORDS, APPROVED 2026-09-09.
+ * APPROVED WORDS, 2026-09-09.
  *
- * He wrote them live from a rendered presentation of the screen; nothing here
+ * They were written live from a rendered presentation of the screen; nothing here
  * is not this comment's to change. THE AUTHORITY IS THE RECORDED DECISION,
  * "2026-09-09 10:04 CDT ... ALL TEN FORK-SCREEN STRINGS ARE APPROVED". Read it
  * there before changing any string below.
@@ -1027,17 +1068,16 @@ async function livePageHolds(host: ForkHost, rec: ForkRecord, page: PageData): P
  * `headline` HAS A TRAILING PERIOD AND THE WHOLE ARC MATTERS, because two
  * entries on the record say the opposite of the state below.
  *
- * It shipped with one, and that period was NEVER ALAN'S: he typed the sentence
- * bare and it was punctuated when this constant was formed. When the two forms
- * were put to him one character apart, the perioded one was labelled as his -
- * *"you werent clear which one was mine"* - and he then ruled *"get the periods
- * OUT"* / *"GET EM OUT"* (2026-09-09 17:09 CDT). It came off.
+ * It shipped with one, and that period was NEVER IN THE APPROVED WORDS: the
+ * sentence was typed bare and punctuated when this constant was formed. When
+ * the two forms were put up one character apart, the perioded one was
+ * labelled as the approved one, which was unclear, and the ruling then took
+ * the periods OUT (2026-09-09 17:09 CDT). It came off.
  *
- * THEN HE PUT IT BACK THE SAME DAY, and that is the state below. Verbatim:
- * *"ehhhhhhhhhhhhhhhh we hsould be consistent, put a period back at end"*
+ * THEN IT WENT BACK THE SAME DAY, for consistency, and that is the state below
  * (2026-09-09 17:14 CDT). The reason bounds it: other messages on the same
- * delete-all command always carried trailing periods and had never been shown
- * to him, so he chose consistency in the direction of RESTORING rather than
+ * delete-all command always carried trailing periods and had never been shown,
+ * so the choice was consistency in the direction of RESTORING rather than
  * stripping more. The authority is that 17:14 decision, not this comment.
  *
  * DO NOT STRIP IT AGAIN ON THE STRENGTH OF THE 17:09 ENTRY. It is still on the
@@ -1047,25 +1087,24 @@ async function livePageHolds(host: ForkHost, rec: ForkRecord, page: PageData): P
  *
  * AND ONE RULED SENTENCE GOES THE OTHER WAY, deliberately: the ink-trash
  * restore line stays BARE, because it ends in a file path where a trailing
- * period reads as part of the path (2026-09-09 17:21 CDT, *"leave that last
- * one bare"*). Not every approved string ends in a period, and a sweep that
+ * period reads as part of the path (2026-09-09 17:21 CDT). Not every approved string ends in a period, and a sweep that
  * assumed so would be wrong. `ForkCopyApproved.test.ts` pins the punctuated
  * set and that bare one separately, by name.
  *
- * `commandName` CARRIES NO "Handwriting:" PREFIX ON PURPOSE. He wrote one, and
- * it comes out because Obsidian prefixes the plugin name itself - it would
- * have read "Handwriting: Handwriting: ..." - and no other command in this
- * plugin carries one. He also removed the word "note" himself on learning the
- * screen covers PDFs too: preservation runs on the pdf surface, `scanForForks`
+ * `commandName` CARRIES NO "Handwriting:" PREFIX ON PURPOSE. The approved
+ * words had one, and it comes out because Obsidian prefixes the plugin name
+ * itself - it would have read "Handwriting: Handwriting: ..." - and no other
+ * command in this plugin carries one. The word "note" was also removed on
+ * learning the screen covers PDFs too: preservation runs on the pdf surface, `scanForForks`
  * pairs files by name (it opens a pair only to read which install wrote it),
  * so a PDF fork lists beside a note fork. Slides has no preservation route
  * and produces none.
  *
  * `mine` AND `theirs` ARE CORRECT AND WERE NEVER CHANGED. It was observed that
  * the revision labelled "The other device" is the one currently on screen, and
- * relayed as "the labels read backwards". They do not. Alan settled it in one
- * line - "PALADIN IS THE OTHER DEVICE" - he reads this on Orion, and the other
- * device is the other device. Do not swap them.
+ * relayed as "the labels read backwards". They do not. Settled in one line:
+ * read on the tablet, the revision from the desktop is the other device, and
+ * the other device is the other device. Do not swap them.
  *
  * THE MARKER IS NOW GONE FROM EVERY STRING, AND IT IS ENFORCED RATHER THAN
  * PROMISED. The version of this docstring that shipped before said the marker
@@ -1076,36 +1115,36 @@ async function livePageHolds(host: ForkHost, rec: ForkRecord, page: PageData): P
  */
 export const FORK_COPY_PLACEHOLDER = {
 	/** Command palette entry that opens the list. */
-	commandName: "fix ink de-sync",
+	commandName: tl("fix ink de-sync"),
 	/** Shown when the list is empty. */
-	empty: "no ink de-sync to fix",
+	empty: tl("no ink de-sync to fix"),
 	/**
 	 * One line naming what happened, per fork.
 	 *
-	 * TRAILING PERIOD, RESTORED BY ALAN - see the header. It is the only string
+	 * TRAILING PERIOD, RESTORED BY RULING - see the header. It is the only string
 	 * in this object that has one, and the only one that ever did.
 	 */
-	headline: "This note was edited on two devices and both versions were kept.",
+	headline: tl("This note was edited on two devices and both versions were kept."),
 	/** Label for this device's preserved revision. */
-	mine: "This device",
+	mine: tl("This device"),
 	/** Label for the revision that arrived. */
-	theirs: "The other device",
+	theirs: tl("The other device"),
 	/** Shown against a side whose artifact cannot be read. */
-	unreadable: "cannot be read",
+	unreadable: tl("cannot be read"),
 	/** The three decisions. */
-	keepMine: "Keep this device's ink",
-	takeTheirs: "Take the other",
-	keepBoth: "Keep both",
+	keepMine: tl("Keep this device's ink"),
+	takeTheirs: tl("Take the other"),
+	keepBoth: tl("Keep both"),
 	/** After a refused keep-mine. */
-	refused: "Could not keep this device's ink",
+	refused: tl("Could not keep this device's ink"),
 } as const;
 
 /**
  * Words the fork screen needs where the ten above cannot be true or do not
- * fit. Alan was asked for each on 2026-10-04 and had no words for them, so
- * these are DEFAULTS, not his: each is shown to him on screen and he changes
- * any on sight. `ForkCopyApproved.test.ts` pins them as a second list, apart
- * from his ten.
+ * fit. Words for each were asked for on 2026-10-04 and none were given, so
+ * these are DEFAULTS, not approved words: each is shown on screen and any may
+ * change on sight. `ForkCopyApproved.test.ts` pins them as a second list,
+ * apart from the approved ten.
  *
  * Version A and Version B name the two sides of a pair this device cannot
  * place - no install recorded as its writer (pairs written by 1.4.19 to
@@ -1116,16 +1155,16 @@ export const FORK_COPY_PLACEHOLDER = {
  */
 export const FORK_COPY_DEFAULTS = {
 	/** After a refused take-the-other. */
-	takeTheirsRefused: "Could not take the other device's ink",
+	takeTheirsRefused: tl("Could not take the other device's ink"),
 	/** Side labels for a pair this device cannot place. */
 	versionA: "Version A",
 	versionB: "Version B",
-	/** Its first two buttons; the third is his "Keep both". */
-	keepVersionA: "Keep Version A",
-	keepVersionB: "Keep Version B",
+	/** Its first two buttons; the third is the approved "Keep both". */
+	keepVersionA: tl("Keep Version A"),
+	keepVersionB: tl("Keep Version B"),
 	/** After a refused keep on such a pair. */
-	keepVersionARefused: "Could not keep Version A",
-	keepVersionBRefused: "Could not keep Version B",
+	keepVersionARefused: tl("Could not keep Version A"),
+	keepVersionBRefused: tl("Could not keep Version B"),
 } as const;
 
 /** A pair whose sides cannot be named by device: see `FORK_COPY_DEFAULTS`. */

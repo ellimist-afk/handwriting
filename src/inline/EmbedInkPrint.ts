@@ -7,6 +7,7 @@ import { inkSvgLayers, InkSvgRun } from "../ink/SvgExport";
 import { HIGHLIGHTER_ALPHA, shapeFor } from "../ink/PenStyle";
 import { anchorLayer, anchorSizer, columnWidthFor, diagnose, embedInkBounds, inkZoomOf, isNotColumn, layerOrigins, layers, MIN_HEIGHT_ATTR, placeStrokes, reserveLeft, strokesFor, SVG_NS, sweepDisconnected } from "./EmbedInk";
 import { armMobileExport, buildMobileExport, exportDivOf, mobileExportDiv } from "./EmbedInkMobileExport";
+import { blocksAboveRuns, leadRoomOf, releaseBlankRoom, ROOM_BOX_CLS } from "./EmbedInkMeasure";
 
 /** Windows whose print swap is already wired; popouts each get their own. */
 const printArmed = new WeakSet<Window>();
@@ -307,6 +308,8 @@ export function printVectorFor(root: HTMLElement, path: string, on: boolean, mob
 		existing?.remove();
 		releasePrintStrips(root);
 		releaseEmbedHeights(root);
+		// The fold is given back: a kept run's room, held for it until now, has no ink left to keep.
+		releaseBlankRoom(root);
 		return;
 	}
 	// This export has ink: its text prints in the note's font, set before anything below measures the text.
@@ -384,9 +387,13 @@ export function printVectorFor(root: HTMLElement, path: string, on: boolean, mob
 	}
 	// At the screen call, the layer placed: a PDF embed above drawn ink keeps its screen height in print (`holdEmbedHeights`).
 	holdEmbedHeights(root, svg, strokes, zoom, { y, h });
+	// At the screen call, the last layout step before the zoom: the container's end moves down the pages with the ink.
+	if (!fit && !mobileCut && !onePage) holdInkEnd(root, svg, h);
 	// The print-media call is the one that has paged the layout: the ink is cut into one strip per block then. A phone or
 	// tablet export has no such call: its build cuts here, at the screen call, from the spans just held.
-	const strips = fit || mobileCut ? buildPrintStrips(root, svg, { x, y, w, h }, strokes, zoom, mobileCut) : 0;
+	const strips = fit || mobileCut ? buildPrintStrips(root, svg, { x, y, w, h }, strokes, zoom, mobileCut, held ? 0 : printSpans.get(root)?.lead ?? 0) : 0;
+	// At the print-media call, the strips cut: the container ends at the ink's foot as the print lays it out.
+	if (fit && !mobileCut && !onePage && strips > 0) fitInkEnd(root);
 	canvas?.setCssStyles({ display: "none" });
 	// At the screen call (no fit yet), after the layer is placed from the unzoomed flow: the zoom for the page count.
 	const screened = fit ? null : holdScreenZoom(root, path, placedRight, onePage && foot !== null ? { reachLeft: placedReach, reachTop: Math.max(0, -y), foot } : undefined);
@@ -806,8 +813,8 @@ function printBlocks(root: HTMLElement): HTMLElement[] {
 	return out;
 }
 
-/** Each block's top relative to the first block, px, measured at the screen call (see `holdPrintSpans`). */
-export const printSpans = new WeakMap<HTMLElement, { tops: number[] }>();
+/** Each block's top relative to the first block, px, measured at the screen call (see `holdPrintSpans`); `lead` is the opening room above the first block. */
+export const printSpans = new WeakMap<HTMLElement, { tops: number[]; lead: number }>();
 
 /**
  * Phase 1 of a print: where each block of the note sits when the text flows at the column width, before any page.
@@ -833,8 +840,8 @@ function holdPrintSpans(root: HTMLElement, path: string): number | null {
 		printSpans.delete(root);
 		return 0;
 	}
-	printSpans.set(root, { tops });
-	holdWholeBlocks(root, blocks);
+	printSpans.set(root, { tops, lead: leadRoomOf(root, blocks[0]!) });
+	holdWholeBlocks(root, blocks, tops);
 	return tops.length;
 }
 
@@ -844,21 +851,124 @@ function holdPrintSpans(root: HTMLElement, path: string): number | null {
  * Set at the screen call, not at the print-media call: the print takes its page count from the layout it makes as the
  * media flips, before any later call can change it, so a block pushed to the next page by `break-inside: avoid` set
  * only after that left the pages it needed unprinted (text lost at the foot of the note). Both are inline, held and
- * given back at `releasePrintStrips`; neither changes the screen layout this call runs in.
+ * given back at `releasePrintStrips`; neither changes the screen layout this call runs in. A kept run's room is held in
+ * the block above it (`foldRoom`), at the same height, so the blocks below stay where they are. `tops` are the held tops.
  */
-function holdWholeBlocks(root: HTMLElement, blocks: HTMLElement[]): void {
-	const held: PrintStrips = { blocks: [], strips: [] };
+function holdWholeBlocks(root: HTMLElement, blocks: HTMLElement[], tops: readonly number[]): void {
+	const held: PrintStrips = { blocks: [], strips: [], rooms: [], roomsBack: 0 };
 	for (const block of blocks) {
 		held.blocks.push({ el: block, position: block.style.position, breakInside: block.style.breakInside });
 		block.setCssStyles({ position: "relative", breakInside: "avoid" });
 	}
 	printStrips.set(root, held);
+	// A kept run's room goes into the block above it, so it moves and breaks with that block.
+	const above = new Set(blocksAboveRuns(root));
+	for (let i = 0; i + 1 < blocks.length; i++) {
+		if (!above.has(blocks[i]!)) continue;
+		const fold = foldRoom(blocks[i]!, blocks[i + 1]!, tops[i + 1]!);
+		if (fold) held.rooms.push(fold);
+		else if (fold === null) held.roomsBack++;
+	}
 }
 
-/** What strips took over on one container: each block's own position and break-inside, and the strips added. */
+/** Margins set to 0 for a print, each with its own value and priority. */
+interface HeldMargins {
+	margins: Array<{ el: HTMLElement; prop: "margin-top" | "margin-bottom"; prev: string; priority: string }>;
+	/** Elements that had no style attribute before ours. */
+	bare: HTMLElement[];
+}
+
+/** A kept run's room held in the block above it for a print: the box, each margin set to 0 and its own value, the room's span. */
+interface RoomFold extends HeldMargins {
+	box: SVGSVGElement;
+	/** The room's top, px in the held tops' frame, and its height. */
+	top: number;
+	h: number;
+}
+
+/** The margin a print holds a block's edge at. */
+const PRINT_ZERO_MARGIN = "0px";
+
+/** Set `el`'s margin `prop` to 0 as important, so a theme's important rule cannot beat it; its own value and priority kept in `held`. */
+function zeroMargin(held: HeldMargins, el: HTMLElement, prop: "margin-top" | "margin-bottom"): void {
+	if (!held.bare.includes(el) && el.getAttribute("style") === null) held.bare.push(el);
+	held.margins.push({ el, prop, prev: el.style.getPropertyValue(prop), priority: el.style.getPropertyPriority(prop) });
+	el.style.setProperty(prop, PRINT_ZERO_MARGIN, "important");
+}
+
+/** Give each held margin, its priority and style attribute back as it was. */
+function giveBackMargins(held: HeldMargins): void {
+	for (const m of [...held.margins].reverse()) {
+		if (m.prev) m.el.style.setProperty(m.prop, m.prev, m.priority);
+		else m.el.style.removeProperty(m.prop);
+	}
+	for (const el of held.bare) if (el.getAttribute("style") === "") el.removeAttribute("style");
+}
+
+/** `el` when it is a laid-out element of the text whose margin can reach its parent's edge, else null. */
+function edgeChild(el: Element | null): HTMLElement | null {
+	if (!el || isNotColumn(el) || el.classList.contains(STRIP_CLS) || el.classList.contains(ROOM_BOX_CLS)) return null;
+	const display = el.ownerDocument?.defaultView?.getComputedStyle?.(el)?.display || "block";
+	return display.startsWith("inline") || display === "contents" || display === "none" ? null : (el as HTMLElement);
+}
+
+/**
+ * Hold the room between `a`, the block above a kept run, and `b`, the block below, inside `a`: every margin in the gap set
+ * to 0 (a's and its last children's bottom, b's and its first children's top) and one empty in-flow svg of the gap's height
+ * added as `a`'s last child. `b` must not move; if it does, everything is given back and null returned. Undefined when
+ * there is no gap. `bTop` is b's held top.
+ */
+function foldRoom(a: HTMLElement, b: HTMLElement, bTop: number): RoomFold | null | undefined {
+	// The gap and the move, read from the rects in layout px.
+	const ra = a.getBoundingClientRect(), from = b.getBoundingClientRect().top;
+	const gap = from - (ra.top + ra.height);
+	let scale = ra.height > 0 && Math.abs(a.offsetHeight - ra.height) > 1 ? a.offsetHeight / ra.height : 1;
+	let h = gap * scale;
+	if (!(h > 0.5)) return undefined;
+	const box = a.ownerDocument.createElementNS(SVG_NS, "svg");
+	const fold: RoomFold = { box, margins: [], bare: [], top: bTop - h, h };
+	for (let el: HTMLElement | null = a; el; el = edgeChild(el.lastElementChild)) zeroMargin(fold, el, "margin-bottom");
+	for (let el: HTMLElement | null = b; el; el = edgeChild(el.firstElementChild)) zeroMargin(fold, el, "margin-top");
+	box.setAttribute("class", ROOM_BOX_CLS);
+	box.setAttribute("aria-hidden", "true");
+	const size = (): void => {
+		box.setAttribute("height", `${h}`);
+		box.style.height = `${h}px`;
+	};
+	box.setCssStyles({ display: "block" });
+	size();
+	a.appendChild(box);
+	// The box's own rect over its set height is the zoom the rects are read at: off by over 0.05 px, the box is sized again by it.
+	const read = box.getBoundingClientRect().height;
+	if (read > 0 && Math.abs(gap * (h / read) - h) > 0.05) {
+		scale = h / read;
+		h = gap * scale;
+		fold.top = bTop - h;
+		fold.h = h;
+		size();
+	}
+	if (Math.abs(b.getBoundingClientRect().top - from) * scale < 0.5) return fold;
+	giveBackRoom(fold);
+	return null;
+}
+
+/** Take a room's box off and give each margin and style attribute back as it was. */
+function giveBackRoom(fold: RoomFold): void {
+	fold.box.remove();
+	giveBackMargins(fold);
+}
+
+/** What strips took over on one container: each block's own position and break-inside, the strips added, the rooms held. */
 interface PrintStrips {
 	blocks: Array<{ el: HTMLElement; position: string; breakInside: string }>;
 	strips: Element[];
+	rooms: RoomFold[];
+	/** Rooms not held because holding them would have moved the block below. */
+	roomsBack: number;
+	/** The empty block after the last one that holds the container open to the ink's foot (`holdInkEnd`). */
+	end?: HTMLElement;
+	/** The margins under the last block's foot, set to 0 while the end block stands. */
+	endMargins?: HeldMargins;
 }
 
 const printStrips = new WeakMap<HTMLElement, PrintStrips>();
@@ -885,19 +995,24 @@ const DRAWN_SLACK_PX = 1;
  * twice. Ink that truly crosses a break stays in both strips.
  */
 function buildStrip(root: HTMLElement, strokes: readonly InkStroke[], box: { x: number; y: number; w: number; h: number }, start: number, end: number, zoom: number, drawnOnly = false): SVGSVGElement | null {
+	const strip = root.ownerDocument.createElementNS(SVG_NS, "svg");
+	if (!drawSpan(root, strip, strokes, box, start, end, zoom, drawnOnly)) return null;
+	strip.setAttribute("class", STRIP_CLS);
+	strip.setAttribute("aria-hidden", "true");
+	return strip;
+}
+
+/** Draw into `svg` the strokes that meet the layer's span [start, end), its viewBox that span (see `buildStrip`). False when none meets it. */
+function drawSpan(root: HTMLElement, svg: SVGSVGElement, strokes: readonly InkStroke[], box: { x: number; y: number; w: number; h: number }, start: number, end: number, zoom: number, drawnOnly: boolean): boolean {
 	const meeting = strokes.filter(drawnOnly
 		? (s) => { const r = drawnRowsOf(s); return r.top * zoom - DRAWN_SLACK_PX <= end && r.bottom * zoom + DRAWN_SLACK_PX >= start; }
 		: (s) => s.bbox.y * zoom <= end && (s.bbox.y + s.bbox.height) * zoom >= start);
-	if (meeting.length === 0) return null;
-	const doc = root.ownerDocument;
-	const strip = doc.createElementNS(SVG_NS, "svg");
-	strip.setAttribute("class", STRIP_CLS);
-	strip.setAttribute("aria-hidden", "true");
-	strip.setAttribute("viewBox", `${box.x / zoom} ${start / zoom} ${box.w / zoom} ${(end - start) / zoom}`);
-	strip.setAttribute("width", `${box.w}`);
-	strip.setAttribute("height", `${end - start}`);
-	appendInk(root, strip, meeting);
-	return strip;
+	if (meeting.length === 0) return false;
+	svg.setAttribute("viewBox", `${box.x / zoom} ${start / zoom} ${box.w / zoom} ${(end - start) / zoom}`);
+	svg.setAttribute("width", `${box.w}`);
+	svg.setAttribute("height", `${end - start}`);
+	appendInk(root, svg, meeting);
+	return true;
 }
 
 /**
@@ -928,30 +1043,40 @@ function appendInk(root: HTMLElement, svg: SVGSVGElement, strokes: readonly InkS
  * With no spans held (the print media came first), or a different block count, the layer stays as one box.
  * `box` is the layer's in px; `zoom` is the px per world unit it draws at. `drawnOnly`: see `buildStrip`. Returns the strips made.
  */
-function buildPrintStrips(root: HTMLElement, svg: SVGSVGElement, box: { x: number; y: number; w: number; h: number }, strokes: readonly InkStroke[], zoom: number, drawnOnly = false): number {
+function buildPrintStrips(root: HTMLElement, svg: SVGSVGElement, box: { x: number; y: number; w: number; h: number }, strokes: readonly InkStroke[], zoom: number, drawnOnly = false, lead = 0): number {
 	dropStrips(root);
 	const spans = printSpans.get(root);
 	if (!spans) return 0;
 	const tops = spans.tops;
+	// A block's top in the layer's frame: the layer's 0 is the opening room's top, `lead` above the first block.
+	const top = (i: number): number => tops[i]! + lead;
 	const held = printStrips.get(root);
 	const blocks = printBlocks(root);
 	if (!held || blocks.length === 0 || blocks.length !== tops.length || held.blocks.some((b, i) => b.el !== blocks[i])) return 0;
 	const boxLeft = parseFloat(svg.style.left) || 0;
 	const foot = box.y + box.h;
+	let rooms = 0;
 	blocks.forEach((block, i) => {
-		const start = i === 0 ? box.y : Math.max(tops[i]!, box.y);
-		const end = i === blocks.length - 1 ? foot : Math.min(tops[i + 1]!, foot);
+		// A room held in this block draws its own span; the block's strip stops at the room's top.
+		const room = held.rooms.find((r) => r.box.parentElement === block);
+		if (room && drawSpan(root, room.box, strokes, box, room.top + lead, room.top + lead + room.h, zoom, drawnOnly)) {
+			room.box.setCssStyles({ position: "relative" });
+			room.box.style.left = `${boxLeft - block.offsetLeft}px`;
+			rooms++;
+		}
+		const start = i === 0 ? box.y : Math.max(top(i), box.y);
+		const end = Math.min(i === blocks.length - 1 ? foot : Math.min(top(i + 1), foot), room ? room.top + lead : Infinity);
 		if (end - start <= 0.5) return;
 		const strip = buildStrip(root, strokes, box, start, end, zoom, drawnOnly);
 		if (!strip) return;
 		strip.style.left = `${boxLeft - block.offsetLeft}px`;
-		strip.style.top = `${start - tops[i]!}px`;
+		strip.style.top = `${start - top(i)}px`;
 		block.appendChild(strip);
 		held.strips.push(strip);
 	});
-	if (held.strips.length === 0) return 0;
+	if (held.strips.length + rooms === 0) return 0;
 	svg.classList.add(STRIPPED_CLS);
-	return held.strips.length;
+	return held.strips.length + rooms;
 }
 
 /** Take the strips off and show the layer again, keeping the blocks as held. */
@@ -960,15 +1085,20 @@ function dropStrips(root: HTMLElement): void {
 	if (!held) return;
 	for (const strip of held.strips) strip.remove();
 	held.strips = [];
+	// A room's box stays, holding the room; only its ink goes.
+	for (const room of held.rooms) while (room.box.firstChild) room.box.removeChild(room.box.firstChild);
 	root.querySelector<SVGSVGElement>(":scope > svg.handwriting-embed-ink")?.classList.remove(STRIPPED_CLS);
 }
 
-/** Take the strips off, give the blocks their own position and break-inside back, show the layer. Returns 0. */
+/** Take the strips and the rooms' boxes off, give the blocks their own margins, position and break-inside back, show the layer. Returns 0. */
 export function releasePrintStrips(root: HTMLElement): number {
 	const held = printStrips.get(root);
 	if (!held) return 0;
 	printStrips.delete(root);
 	for (const strip of held.strips) strip.remove();
+	held.end?.remove();
+	if (held.endMargins) giveBackMargins(held.endMargins);
+	for (const room of held.rooms) giveBackRoom(room);
 	for (const b of held.blocks) {
 		if (b.position) b.el.style.position = b.position;
 		else b.el.style.removeProperty("position");
@@ -990,6 +1120,7 @@ function noteExport(root: HTMLElement, path: string, fit: PrintFitInfo | null, h
 	if (!diagnose) return;
 	const media = printMedia(root);
 	const spans = printSpans.get(root);
+	const folds = printStrips.get(root);
 	const num = (v: number | undefined, digits = 3): string => (v === undefined || !Number.isFinite(v) ? "-" : `${Math.round(v * 10 ** digits) / 10 ** digits}`);
 	printNote = [
 		`phase=${media ? "print" : "screen"}`,
@@ -1001,6 +1132,7 @@ function noteExport(root: HTMLElement, path: string, fit: PrintFitInfo | null, h
 		`column=${num(fit?.column, 1)}`,
 		...(fit?.screenZoom !== undefined ? [`screen=${num(fit.screenZoom)}`, `expected=${num(fit.expected, 1)}`] : []),
 		`swaps=${printSwaps}`,
+		...(folds && (folds.rooms.length > 0 || folds.roomsBack > 0) ? [`rooms=${folds.rooms.length}`, `roomsBack=${folds.roomsBack}`] : []),
 	].join(" ");
 	diagnose("print", path, 0);
 }
@@ -1008,7 +1140,7 @@ function noteExport(root: HTMLElement, path: string, fit: PrintFitInfo | null, h
 /**
  * The column a print of `path` lays out at: the column of the view showing the note. The editor's when it is laid out,
  * else the note's own Reading view: Reading view hides the editor, whose column then reads null, and a print with no
- * column keeps the plain layout, the ink at full size and cut at the paper's edge (Alan's 10-23 export). The 10-16 rule
+ * column keeps the plain layout, the ink at full size and cut at the paper's edge (the 10-23 export). The 10-16 rule
  * shrinks the screen column to the paper, and under Reading view the screen column is the Reading view's.
  */
 function printColumnFor(path: string): number | null {
@@ -1078,6 +1210,68 @@ export function growPrintContainer(root: HTMLElement, layer: { style: CSSStyleDe
 	const minHeight = `${parseFloat(layer.style.top) + h}px`;
 	root.setCssStyles({ minHeight });
 	root.setAttribute(MIN_HEIGHT_ATTR, minHeight);
+}
+
+/** Class of the empty block after a print container's last block (`holdInkEnd`); the column walkers skip it. */
+const INK_END_CLS = "handwriting-embed-ink-end";
+/** The HTML namespace: the end block is made through createElementNS, as the file's other print elements are. */
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+/** At the screen call: the margins under the last block's foot set to 0, then an empty block down to the ink's foot less the container's bottom padding and border; held with the strips. */
+function holdInkEnd(root: HTMLElement, layer: SVGSVGElement, h: number): void {
+	const held = printStrips.get(root);
+	const last = held?.blocks[held.blocks.length - 1]?.el;
+	if (!held || !last || !isPrintContainer(root) || !root.offsetParent) return;
+	const margins: HeldMargins = { margins: [], bare: [] };
+	for (let el: HTMLElement | null = last; el; el = edgeChild(el.lastElementChild)) zeroMargin(margins, el, "margin-bottom");
+	const end = root.ownerDocument.createElementNS(HTML_NS, "div");
+	end.setAttribute("class", INK_END_CLS);
+	end.setAttribute("aria-hidden", "true");
+	root.appendChild(end);
+	// Under the end block: the container's bottom padding and border, CSS px.
+	const style = root.ownerDocument?.defaultView?.getComputedStyle?.(root);
+	const under = (parseFloat(style?.paddingBottom ?? "") || 0) + (parseFloat(style?.borderBottomWidth ?? "") || 0);
+	// From the end block's top to the ink layer's foot, rect px to CSS px; a layer with no box is read from its style.
+	const box = root.getBoundingClientRect(), ink = layer.getBoundingClientRect();
+	const scale = box.height > 0 ? root.offsetHeight / box.height : 1;
+	const reach = ink.height > 0 ? (ink.bottom - end.getBoundingClientRect().top) * scale : parseFloat(layer.style.top) + h - end.offsetTop;
+	const room = reach - under;
+	if (!Number.isFinite(room) || !(room > 0.5)) {
+		end.remove();
+		giveBackMargins(margins);
+		return;
+	}
+	end.style.height = `${room}px`;
+	held.end = end;
+	held.endMargins = margins;
+}
+
+/** At the print-media call: the end block sized again, made if none, so the container ends at the lowest strip's foot. */
+function fitInkEnd(root: HTMLElement): void {
+	const held = printStrips.get(root);
+	if (!held || held.strips.length === 0 || !isPrintContainer(root) || !root.offsetParent) return;
+	// Under the end block: the container's bottom padding and border, CSS px.
+	const style = root.ownerDocument?.defaultView?.getComputedStyle?.(root);
+	const under = (parseFloat(style?.paddingBottom ?? "") || 0) + (parseFloat(style?.borderBottomWidth ?? "") || 0);
+	for (let pass = 0; pass < 2; pass++) {
+		const box = root.getBoundingClientRect();
+		const foot = Math.max(...held.strips.map((s) => s.getBoundingClientRect().bottom));
+		// Rect px to CSS px.
+		const scale = box.height > 0 ? root.offsetHeight / box.height : 1;
+		const gap = (foot - box.bottom) * scale;
+		if (!Number.isFinite(gap) || !(gap > 0.01 || gap < -1)) return;
+		let end = held.end;
+		if (!end) {
+			if (gap < 0) return;
+			end = root.ownerDocument.createElementNS(HTML_NS, "div");
+			end.setAttribute("class", INK_END_CLS);
+			end.setAttribute("aria-hidden", "true");
+			root.appendChild(end);
+			held.end = end;
+		}
+		// Sized from the end block's own top to the foot.
+		end.style.height = `${Math.max(0, (foot - end.getBoundingClientRect().top) * scale - under)}px`;
+	}
 }
 
 /** One merged run as an SVG <path>, in the root's own document. */

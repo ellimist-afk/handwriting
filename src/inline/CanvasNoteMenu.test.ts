@@ -20,6 +20,7 @@ import mainSource from "../main.ts?raw";
 import onloadSource from "../PluginOnload.ts?raw";
 import commandsSource from "../commands/RegisterCommands.ts?raw";
 import headerSource from "../view/HeaderActions.ts?raw";
+import { tl } from "../i18n/tl";
 
 // The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 // The onload phases live in PluginOnload.ts, read here too.
@@ -88,6 +89,7 @@ function harness(opts: { choice?: Choice; written?: boolean; throws?: boolean; g
 	// detached promise so a cell can await what the user would eventually be told.
 	let lastDetached: Promise<void> = Promise.resolve();
 	const deps: Record<string, unknown> = {
+		tl,
 		TFile: FakeFile,
 		// The module getter the menu resolves the tick with: the note's own
 		// value when it has one, the setting when it does not - the real

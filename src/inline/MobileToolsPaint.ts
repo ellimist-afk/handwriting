@@ -9,6 +9,7 @@ import { presetChips, starReplaces } from "../ink/InkPresets";
 import { nibInkColor, PEN_INK_TOGGLE } from "./MobileToolsButtons";
 import { installMethods } from "./InstallMethods";
 import { eraserEdge, multToPx, paintValue, type SliderParts, type MobileTools } from "./MobileTools";
+import { tl } from "../i18n/tl";
 
 declare module "./MobileTools" {
 	interface MobileTools {
@@ -105,7 +106,7 @@ declare module "./MobileTools" {
 			// The mouse is just a pen here; pointer type is not state. isLit
 			// (falling back to isActive) rather than isActive alone: a mouse
 			// user who just clicked the lit pen button to hand the mouse back
-			// to text must see the light go out too (alan, 2026-09-02) - see
+			// to text must see the light go out too (2026-09-02) - see
 			// isLit's doc comment on ButtonSpec for why this is a separate
 			// field from the one the click chain below still branches on.
 			el.classList.toggle("is-active", (spec.isLit ?? spec.isActive)?.(this.host) ?? false);
@@ -120,7 +121,7 @@ declare module "./MobileTools" {
 			// A TINTED button answers "which colour" by BEING it. This was the
 			// palette button's trick and it is the two nibs' now - they wear
 			// their own ink at all times, so a glance at the strip says what
-			// the pen will draw with (alan, 2026-09-05).
+			// the pen will draw with (2026-09-05).
 			//
 			// Off `spec.inkTool` rather than a `commandId ===` branch: there
 			// are two of these, and the branch this replaced had been written
@@ -131,7 +132,7 @@ declare module "./MobileTools" {
 				// The tooltip names the colour beside the tool - the tinted
 				// icon says WHICH colour and cannot say its name, and "Pen"
 				// alone told a hover nothing about the ink it is holding
-				// (the palette button's own rule, alan, 2026-08-31, moved
+				// (the palette button's own rule, 2026-08-31, moved
 				// here with the tint). The label is read at hover time, so
 				// keeping the dataset current is all it takes; the sr-only
 				// span is the same name for screen readers, which get the
@@ -203,13 +204,13 @@ declare module "./MobileTools" {
 			const active =
 				penOffBtn ?? this.buttons.find(({ spec }) => (spec.isLit ?? spec.isActive)?.(this.host));
 			const icon = active?.spec.icon ?? "pen";
-			const label = penOffBtn ? "Pen off" : active ? `${active.spec.label} tools` : "Pen tools";
+			const label = penOffBtn ? tl("Pen off") : active ? tl("{label} tools", { label: active.spec.label }) : tl("Pen tools");
 			if (this.pill.dataset.icon !== icon) {
 				this.pill.dataset.icon = icon;
 				// Emptied FIRST: setIcon APPENDS an svg, it does not replace
 				// the button's children, so the pill wore every tool it had
 				// ever been at once - a pen and a highlighter overlapping in
-				// the one circle (alan and samuelbits, with screenshots;
+				// the one circle (shown in screenshots;
 				// there since the pill started following the tool in hand).
 				// This comment used to assert the opposite, which is what
 				// stopped anyone checking. Same sweep, for the same reason,
@@ -298,17 +299,23 @@ declare module "./MobileTools" {
 			this.eraserPopOpen(),
 			this.host.eraserRadiusPx()
 		);
+		// A pop a tap opened over a lasso selection closes when the lasso or the selection ends.
+		if (this.lassoPop !== this.openInkSlider) this.lassoPop = null;
+		if (this.lassoPop !== null && !(this.host.lassoOn() && (this.host.strokeSelected?.() ?? false))) {
+			this.openInkSlider = null;
+			this.lassoPop = null;
+		}
 		const nib = this.host.eraserOn() ? null : this.openInkSlider;
 		hangUnder(
 			this.penSlider,
 			"handwriting:inline-tool-pen",
-			nib === "pen" && this.host.activeTool() === "pen",
+			nib === "pen" && (this.host.activeTool() === "pen" || this.lassoPop === "pen"),
 			multToPx(this.host.inkSizeMult("pen"), DEFAULT_PEN.baseWidth)
 		);
 		hangUnder(
 			this.hlSlider,
 			"handwriting:inline-tool-highlighter",
-			nib === "highlighter" && this.host.activeTool() === "highlighter",
+			nib === "highlighter" && (this.host.activeTool() === "highlighter" || this.lassoPop === "highlighter"),
 			multToPx(this.host.inkSizeMult("highlighter"), HIGHLIGHTER_PEN.baseWidth)
 		);
 	}
@@ -429,6 +436,11 @@ declare module "./MobileTools" {
 					held = false;
 					return;
 				}
+				if (selectionColourTap.call(this, tool, chip.hex)) {
+					this.refresh();
+					return;
+				}
+				if (tool !== this.host.activeTool()) return;
 				this.host.applyPreset(tool, chip.index);
 				// The pop CLOSES here, where a swatch leaves it open: a
 				// swatch is half a choice and the slider beside it is the
@@ -441,8 +453,8 @@ declare module "./MobileTools" {
 			cls: "handwriting-preset-star",
 			attr: {
 				"aria-label": starReplaces(presets)
-					? "Star this pen, replacing the last preset"
-					: "Star this pen",
+					? tl("Star this pen, replacing the last preset")
+					: tl("Star this pen"),
 				type: "button",
 			},
 		});
@@ -478,11 +490,7 @@ declare module "./MobileTools" {
 	 * is what keeps the `is-current` ring true without a listener watching
 	 * the setting from the outside.
 	 *
-	 * `pickColor` is not parameterised by tool and does not need to be. It
-	 * applies to `getInlineTool()` on both surfaces, and `hangUnder` only
-	 * ever shows a nib's pop while `activeTool()` IS that nib - so the tool
-	 * whose swatch was tapped and the tool the host applies to are the same
-	 * one by construction. See `MobileToolsHost.pickColor`.
+	 * `pickColor` applies to `getInlineTool()`, so it runs only when no stroke is selected and the pop's tool is the active one.
 	 */
 	function paintSwatches(this: MobileTools, slider: SliderParts): void {
 		const row = slider.colors;
@@ -506,7 +514,9 @@ declare module "./MobileTools" {
 				// Not through the per-name commands: those live behind an
 				// off-by-default setting, and a palette that only works when
 				// a hidden toggle is on is a dead palette.
-				this.host.pickColor(c.name, c.hex);
+				if (!selectionColourTap.call(this, tool, c.hex) && tool === this.host.activeTool()) {
+					this.host.pickColor(c.name, c.hex);
+				}
 				// The pop STAYS OPEN, where the old colour pop closed itself.
 				// It closed because it was a pop of its own and picking a
 				// colour was the whole of what it was for; this row shares a
@@ -517,6 +527,13 @@ declare module "./MobileTools" {
 				this.refresh();
 			});
 		}
+	}
+
+	/** A colour tap with a stroke selected recolours it, or does nothing mid-gesture; false leaves the tap to base. */
+	function selectionColourTap(this: MobileTools, tool: string, hex: string): boolean {
+		if (!(this.host.strokeSelected?.() ?? false)) return false;
+		if (!(this.host.inkGestureLive?.() ?? false)) this.host.recolourSelected?.(tool, hex);
+		return true;
 	}
 
 export function installMobileToolsPaint(proto: MobileTools): void {

@@ -20,15 +20,15 @@
 //   whole read takes WHOLE_A_MS. With one pane, that pane's read ends first and the check finds no id, so it skips. With
 //   two idle panes on the changed PDF, the check also waits for pane 2's identification. When the new bytes are a
 //   version that already has its own ink file (bytes going back to an earlier copy), pane 2 reads that file's claims
-//   and loads it, more queued reads than the other PDF's whole open, so the other PDF's ink file loads first and the
-//   carry goes into it. With new bytes that have no ink file, pane 2 keeps one queued op ahead of the other PDF and
+//   and loads it. Those cells hash by size (below): pane 2's hash of A's head outlasts the other PDF's read and hash,
+//   so the other PDF's ink file loads first and the carry goes into it. With new bytes that have no ink file, pane 2
 //   ends before the other PDF's ink file has loaded, so nothing is carried there (boundary cells, at three timings).
 // - A pane mid-gesture at the change is left alone and asked again once the file has been still for another settle
 //   (PdfClaims.ts:413-416, :430). That second check carries the same way, so a switch during its identification is
 //   the same fault (desktop, one pane, the slow head read).
-// - The digest's time grows with what it hashes in the pins: the changed PDF's 64 KiB head against the other PDF's
-//   small one, at a slow rate (the other PDF's whole open ends before pane 2's identification) and a fast one (pane 2
-//   ends first). The want holds in both orders.
+// - The digest's time can grow with what it hashes: the changed PDF's 64 KiB head against the other PDF's small one.
+//   The bytes-back cells use three such rates; the pins a slow one (the other PDF's whole open ends before pane 2's
+//   identification) and a fast one (pane 2 ends first). The want holds in both orders.
 // Controls: no switch (the ink reaches the changed PDF's new version, said once), the held pane asked again with no
 // switch, and the pane's file renamed during the check: a pane that still shows the changed PDF is carried as before.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -332,10 +332,17 @@ const timings = [
 	{ op: 20, digest: 1 },
 ];
 
-for (const { op, digest } of timings) {
-	it(`mobile, two panes, bytes back to a version with its own ink file (op ${op} ms, digest ${digest} ms): pane 1 switched to an un-inked PDF gets none of the old ink`, async () => {
+// The next loop's own staging: the digest grows with the head's size, so B's ink file loads before pane 2 ends.
+const ownInkFileTimings = [
+	{ op: 5, digestPerKiB: 1 },
+	{ op: 1, digestPerKiB: 3 },
+	{ op: 20, digestPerKiB: 3 },
+];
+
+for (const { op, digestPerKiB } of ownInkFileTimings) {
+	it(`mobile, two panes, bytes back to a version with its own ink file (op ${op} ms, digest ${digestPerKiB} ms per KiB): pane 1 switched to an un-inked PDF gets none of the old ink`, async () => {
 		OP_MS = op;
-		DIGEST_MS = digest;
+		DIGEST_MS_PER_KIB = digestPerKiB;
 		const s = session("mobile");
 		const p1 = await s.open("A.pdf");
 		const p2 = await s.open("A.pdf");

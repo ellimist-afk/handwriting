@@ -82,7 +82,7 @@ function fakePlugin(raw: unknown): Harness {
 	// The seams loadSettings fills in passing.
 	plugin.store = { useInkFolder: () => {}, load: () => null, schedule: () => {} };
 	plugin.pdfStore = { attachHost: () => {} };
-	plugin.app = { workspace: { onLayoutReady: () => {} } };
+	plugin.app = { workspace: { onLayoutReady: () => {} }, vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } } };
 	// Own properties, so they shadow the prototype's DOM-reaching versions.
 	plugin.applyPaperTo = (): void => {};
 	plugin.applyBooxMode = (): void => {};

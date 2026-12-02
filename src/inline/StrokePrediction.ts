@@ -2,7 +2,7 @@
  * The stroke prediction switch.
  *
  * Ink is on the canvas ~1.5ms after the pen moves and ~23ms before it reaches
- * the screen (measured, alan's hardware, 2026-08-28). Almost none of that is
+ * the screen (measured on hardware, 2026-08-28). Almost none of that is
  * ours: the event is already ~1.5ms old on arrival, drawing costs 0.06ms, and
  * the rest is the compositor and the panel. No amount of faster code touches
  * it. The only way past a delay you cannot shorten is to draw slightly ahead

@@ -37,6 +37,7 @@ import { isPlainObject, paletteSlots, pressureChoiceFrom, type HandwritingSettin
 import { lockOnSwitch, NO_FILE, takeLegacyPressureLock } from "./LegacyPressureLock";
 import { blockNotice } from "../view/Notices";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -100,7 +101,7 @@ declare module "../main" {
 		// move now would be undone at the next start with the ink left behind.
 		if (this.settingsReadFailed) {
 			new Notice(
-				"Handwriting: the ink folder was not changed. The plugin settings could not be read at startup; restart Obsidian and try again."
+				tl("Handwriting: the ink folder was not changed. The plugin settings could not be read at startup; restart Obsidian and try again.")
 			);
 			return;
 		}
@@ -154,24 +155,23 @@ declare module "../main" {
 		}
 		if (outcome.kind === "unchanged") return;
 		if (outcome.kind === "busy") {
-			new Notice("Handwriting: ink is still saving, so the folder was not changed. Try again.");
+			new Notice(tl("Handwriting: ink is still saving, so the folder was not changed. Try again."));
 			return;
 		}
 		if (outcome.kind === "unsupported") {
-			new Notice("Handwriting: this vault cannot list files, so the ink was not moved.");
+			new Notice(tl("Handwriting: this vault cannot list files, so the ink was not moved."));
 			return;
 		}
 		if (saveFailed) {
 			new Notice(
-				`Handwriting: ink moved to ${next}, but the setting could not be saved. Change any Handwriting setting to save it, or the ink folder goes back to ${previous} at the next start.`
+				tl("Handwriting: ink moved to {next}, but the setting could not be saved. Change any Handwriting setting to save it, or the ink folder goes back to {previous} at the next start.", { next, previous })
 			);
 			return;
 		}
 		const { moved, skipped } = outcome.result;
-		const left = skipped > 0 ? `, ${skipped} left behind (name already taken)` : "";
+		const left = skipped > 0 ? tl(", {skipped} left behind (name already taken)", { skipped }) : "";
 		new Notice(
-			`Handwriting: ink folder is now "${next}". Moved ${moved} file(s)${left}.` +
-				(inkFolderSyncs(next) ? ` ${SYNC_ALL_TYPES_HINT}` : " This folder is hidden and will not sync.")
+			tl("Handwriting: ink folder is now \"{next}\". Moved {moved} file(s){left}.{value}", { next, moved, left, value: inkFolderSyncs(next) ? ` ${SYNC_ALL_TYPES_HINT}` : tl(" This folder is hidden and will not sync.") })
 		);
 	}
 
@@ -199,7 +199,7 @@ declare module "../main" {
 		this.settingsReadFailed = raw === undefined;
 		if (this.settingsReadFailed) {
 			new Notice(
-				"Handwriting could not read its settings file, so it is using default settings for now and is not writing the file. Changes made now are saved once the file can be read again. Restart the app to try again.",
+				tl("Handwriting could not read its settings file, so it is using default settings for now and is not writing the file. Changes made now are saved once the file can be read again. Restart the app to try again."),
 				15000
 			);
 		}
@@ -247,7 +247,10 @@ declare module "../main" {
 		// missing one has, so the folder is looked up the same way (a read).
 		// An empty file has lost the choice too. What is looked up is kept as a
 		// change of this device's and saved, as on a first install.
-		if (this.freshInstall || this.settingsReadFailed || blank) {
+		// A file that parses but names no folder has lost the choice the same way.
+		const folderName: unknown = isPlainObject(raw) ? (raw as Record<string, unknown>).inkFolder : undefined;
+		const namesFolder = typeof folderName === "string" && folderName.trim() !== "";
+		if (this.freshInstall || this.settingsReadFailed || blank || !namesFolder) {
 			this.settings.inkFolder = await adoptInkFolder(this.app.vault.adapter);
 		}
 		// With the file unreadable, what was just looked up is not a change the
@@ -303,14 +306,14 @@ declare module "../main" {
 			try {
 				const result = await migrateInkFolder(this.app.vault.adapter, DEFAULT_INK_FOLDER, SYNCED_INK_FOLDER, { preserveCollisions: true });
 				if (result.preserved) {
-					new Notice("Handwriting: conflicting ink was kept in recovery files in the sync folder.");
+					new Notice(tl("Handwriting: conflicting ink was kept in recovery files in the sync folder."));
 				}
 				if (result.unsupported || result.skipped > 0) {
-					new Notice("Handwriting: some existing ink could not be moved to the sync folder. The original files were kept.");
+					new Notice(tl("Handwriting: some existing ink could not be moved to the sync folder. The original files were kept."));
 				}
 			} catch (err) {
 				console.error("[handwriting] existing ink could not be moved to the sync folder", err);
-				new Notice("Handwriting: existing ink could not be moved to the sync folder. The original files were kept. Reload Handwriting to retry.");
+				new Notice(tl("Handwriting: existing ink could not be moved to the sync folder. The original files were kept. Reload Handwriting to retry."));
 			} finally {
 				this.store.useInkFolder(this.settings.inkFolder);
 				this.store.releaseWrites();
@@ -338,7 +341,7 @@ declare module "../main" {
 		});
 		// No writer for mouse ink beside these four, and its absence is the
 		// rule rather than an omission: a quiet arm is for this session only
-		// (alan, 2026-09-04) and the one place that DOES write it - the
+		// (2026-09-04) and the one place that DOES write it - the
 		// mouse-ink toggle command; the settings switch went in 1.4.20 -
 		// writes `settings.mouseInk` itself. See MouseInk.ts.
 		setPersistInkColor((tool, hex) => {
@@ -912,9 +915,19 @@ function partDoneFollowsFrom(raw: unknown): Record<string, PartDoneFollow> {
 		if (typeof e.rounds !== "number" || !Number.isFinite(e.rounds) || e.rounds < 0) continue;
 		if (typeof e.keptLive !== "boolean") continue;
 		if (e.wrote !== undefined && typeof e.wrote !== "string") continue;
-		out[path] = { held: e.held, id: e.id, rounds: e.rounds, keptLive: e.keptLive, ...(typeof e.wrote === "string" ? { wrote: e.wrote } : {}) };
+		const kind = e.kind === "move" || e.kind === "copy" ? ({ kind: e.kind } as const) : {};
+		const copied = copiedFrom(e.copied);
+		out[path] = { held: e.held, id: e.id, rounds: e.rounds, keptLive: e.keptLive, ...(typeof e.wrote === "string" ? { wrote: e.wrote } : {}), ...kind, ...(copied ? { copied } : {}) };
 	}
 	return out;
+}
+
+/** A part-done copy's copied stamps, each a page id to a string; anything else reads as none. */
+function copiedFrom(raw: unknown): Record<string, string> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const entries = Object.entries(raw as Record<string, unknown>);
+	if (entries.length === 0 || !entries.every(([id, stamp]) => isSafePageId(id) && typeof stamp === "string")) return undefined;
+	return Object.fromEntries(entries) as Record<string, string>;
 }
 
 export function installPluginSettings(proto: HandwritingPlugin): void {

@@ -171,8 +171,8 @@ export function emptyBand(): Band {
  * on that number hangs below the content, and an absolutely positioned child
  * hanging below the content ADDS scroll range - phantom room that the first
  * flick after a zoom falls into, before the next reposition takes it away
- * again (alan, hardware: "first finger scroll after zoom has greater velocity
- * than it should ... works properly after first scroll").
+ * again (on hardware: the first finger scroll after a zoom had greater velocity
+ * than it should, and scrolling worked properly after that first one).
  */
 function reachable(reported: number, viewportEdge: number): number {
 	return Math.min(Math.max(reported, viewportEdge), reported + 1);

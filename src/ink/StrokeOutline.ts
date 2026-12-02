@@ -70,7 +70,7 @@ function ribbonUnderItsPressure(stroke: InkStroke): RibbonPt[] {
 	};
 	const widthPolicy = strokeWidthPolicy(baseStyle, stroke.widthMode, flat ? undefined : stroke.pressureProfile);
 	const style = widthPolicy.style;
-	// Exports are always shaped (§5n, Alan, 2026-09-02): inkShapingEnabled()
+	// Exports are always shaped (§5n, 2026-09-02): inkShapingEnabled()
 	// used to gate this too, so a Boox user - whose boox mode turns shaping
 	// off to save e-ink redraw cost on screen - was exporting rough geometry
 	// into every PDF and SVG for a reason that has nothing to do with paper.

@@ -7,7 +7,7 @@
  * and until now nothing read it back - the horizon was a constant tuned on
  * one Surface (see DEFAULT_CAPS), and every other machine got that machine's
  * answer. A Surface Pro 8 reporting a delay on the same build with the same
- * setting is what this is for (dumbdreamed, 2026-09-01).
+ * setting is what this is for (2026-09-01).
  *
  * Session-wide and shared by all three wet surfaces (inline, page, pdf): they
  * are the same machine, and the estimate wants samples faster than any one of

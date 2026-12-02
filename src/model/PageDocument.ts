@@ -10,6 +10,7 @@ import {
 } from "./MarkdownPage";
 import { ImageData, PageData, TextBoxData, emptyPage, newPageId } from "./PageData";
 import { joinImages, joinPage } from "./PageJoin";
+import { tl } from "../i18n/tl";
 
 /**
  * The owner of a page's canonical content: the text of every container, the
@@ -738,15 +739,15 @@ export function inkRefusal(state: {
 	spatialDamaged: boolean;
 }): string | null {
 	if (!state.loaded) {
-		return "Handwriting: this page's saved ink is still loading. Try again in a moment.";
+		return tl("Handwriting: this page's saved ink is still loading. Try again in a moment.");
 	}
 	// Order matters: a page can be both, and "a newer version wrote this" is
 	// the more useful thing to hear - it names something the user can act on.
 	if (state.spatialFutureVersion !== undefined) {
-		return "Handwriting: this page is read-only because a newer version of Handwriting wrote it. New ink could not be saved.";
+		return tl("Handwriting: this page is read-only because a newer version of Handwriting wrote it. New ink could not be saved.");
 	}
 	if (state.spatialDamaged) {
-		return "Handwriting: this page's saved ink cannot be read, so new ink cannot be saved either. The existing file has not been touched.";
+		return tl("Handwriting: this page's saved ink cannot be read, so new ink cannot be saved either. The existing file has not been touched.");
 	}
 	return null;
 }

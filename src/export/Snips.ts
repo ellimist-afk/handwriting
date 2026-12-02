@@ -13,6 +13,7 @@ import { createFreshFile } from "./CreateFreshFile";
 import { PdfInkController } from "../pdf/PdfInkController";
 import { installMethods } from "../inline/InstallMethods";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -64,7 +65,7 @@ declare module "../main" {
 	async function snipNote(this: HandwritingPlugin, file: TFile, overlay: InkOverlayPlugin): Promise<void> {
 		const snip = await overlay.snipSelection();
 		if (!snip.ok) {
-			new Notice(`Handwriting: ${snip.reason}`);
+			new Notice(tl("Handwriting: {reason}", { reason: snip.reason }));
 			return;
 		}
 		const base = stripMarkdownExtension(file.path);
@@ -102,15 +103,15 @@ ${this.snipBacklink(file)}`;
 			const name = out.split("/").pop() ?? out;
 			new Notice(
 				copied
-					? `Handwriting: snipped to ${name}; the embed is on your clipboard`
-					: `Handwriting: snipped to ${name}; the clipboard refused the embed`
+					? tl("Handwriting: snipped to {name}; the embed is on your clipboard", { name })
+					: tl("Handwriting: snipped to {name}; the clipboard refused the embed", { name })
 			);
 		} catch (e) {
 			console.error("[handwriting] snip the selection", e);
 			new Notice(
 				copied
-					? "Handwriting: the snip could not be written; the embed on your clipboard has nowhere to point"
-					: "Handwriting: the snip could not be written"
+					? tl("Handwriting: the snip could not be written; the embed on your clipboard has nowhere to point")
+					: tl("Handwriting: the snip could not be written")
 			);
 		}
 	}
@@ -140,7 +141,7 @@ ${this.snipBacklink(file)}`;
 	async function snipPdf(this: HandwritingPlugin, file: TFile, controller: PdfInkController): Promise<void> {
 		const snip = await controller.snipSelection();
 		if (!snip.ok) {
-			new Notice(`Handwriting: ${snip.reason}`);
+			new Notice(tl("Handwriting: {reason}", { reason: snip.reason }));
 			return;
 		}
 		const base = file.path.replace(/\.pdf$/i, "");
@@ -169,15 +170,15 @@ ${this.snipBacklink(file, `#page=${snip.pageNumber}`, `${file.basename} p.${snip
 			const name = out.split("/").pop() ?? out;
 			new Notice(
 				copied
-					? `Handwriting: snipped to ${name}; the embed is on your clipboard`
-					: `Handwriting: snipped to ${name}; the clipboard refused the embed`
+					? tl("Handwriting: snipped to {name}; the embed is on your clipboard", { name })
+					: tl("Handwriting: snipped to {name}; the clipboard refused the embed", { name })
 			);
 		} catch (e) {
 			console.error("[handwriting] snip the selection", e);
 			new Notice(
 				copied
-					? "Handwriting: the snip could not be written; the embed on your clipboard has nowhere to point"
-					: "Handwriting: the snip could not be written"
+					? tl("Handwriting: the snip could not be written; the embed on your clipboard has nowhere to point")
+					: tl("Handwriting: the snip could not be written")
 			);
 		}
 	}
@@ -214,12 +215,12 @@ ${this.snipBacklink(file, `#page=${snip.pageNumber}`, `${file.basename} p.${snip
 		if (!result.ok) {
 			// These two say why in a full clause; every other reason keeps its dash.
 			const why = result.reason === ENCRYPTED_REASON || result.reason === XFA_REASON ? "because" : "-";
-			new Notice(`Handwriting: this PDF cannot be flattened ${why} ${result.reason}`);
+			new Notice(tl("Handwriting: this PDF cannot be flattened {why} {reason}", { why, reason: result.reason }));
 			return;
 		}
 		// Counted, not overwritten - the snip's bargain, now this one's too:
 		// two flattens are two attempts, and the second must not eat the
-		// first (alan, 2026-08-30). The plain name goes first; the count only
+		// first (2026-08-30). The plain name goes first; the count only
 		// appears once it must.
 		const base = flattenedPdfPath(file.path).replace(/\.pdf$/, "");
 		const { path: out } = await createFreshFile(
@@ -232,9 +233,9 @@ ${this.snipBacklink(file, `#page=${snip.pageNumber}`, `${file.basename} p.${snip
 			left === 0
 				? ""
 				: left === 1
-					? ". 1 stroke on a page this PDF no longer has was left out."
-					: `. ${left} strokes on pages this PDF no longer has were left out.`;
-		new Notice(`Handwriting: exported ${out}${leftOut}`);
+					? tl(". 1 stroke on a page this PDF no longer has was left out.")
+					: tl(". {left} strokes on pages this PDF no longer has were left out.", { left });
+		new Notice(tl("Handwriting: exported {out}{leftOut}", { out, leftOut }));
 	}
 
 export function installSnips(proto: HandwritingPlugin): void {

@@ -106,8 +106,8 @@ setTipModeListener(() => {
 	for (const p of instances) p.refreshStrip();
 	refreshStripSurfaces();
 	// §5o: switching the tip to anything but lasso dissolves the selection
-	// on every surface, immediately - Alan's device finding 2026-09-02 ("the
-	// lasso selector remains" after a tool switch; before, only the NEXT
+	// on every surface, immediately - a device finding 2026-09-02 (the
+	// lasso selector remained after a tool switch; before, only the NEXT
 	// non-lasso pen contact cleared it).
 	if (tipMode() !== "lasso") {
 		for (const p of instances) p.dissolveSelection();
@@ -248,8 +248,8 @@ export const hideCursorSurfaces = new Set<() => void>();
  * that is still writing.
  *
  * The pen-off state was note-only when this fan-out did not exist, so a pdf
- * had nothing live to end. It is not note-only any more ("why would you take
- * keyboard mode away from pdf"), and a pdf whose stroke was left running would
+ * had nothing live to end. It is not note-only any more (the pdf keeps
+ * keyboard mode too), and a pdf whose stroke was left running would
  * hold `activePenId` with the window-capture click suppressor armed behind it
  * - the failure `abandonActiveStroke` was written for, reached a different
  * way.

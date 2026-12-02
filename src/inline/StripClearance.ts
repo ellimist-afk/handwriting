@@ -1,8 +1,8 @@
 /**
  * Keeping the floating strip off the pane's own "More options" button.
  *
- * THE DEFECT, on hardware (alan, 2026-09-05, on an Orion): "the current
- * chevron covers up the 3 settings dots on a pdf page". Obsidian puts a
+ * THE DEFECT, on hardware (2026-09-05, on a Surface Pro): the current
+ * chevron covered the 3 settings dots on a pdf page. Obsidian puts a
  * `.view-actions` row - the three-dots menu and whatever else the view
  * registers - at the top right of every pane's header, and the strip's
  * default corner is top-right.

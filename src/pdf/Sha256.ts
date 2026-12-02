@@ -6,7 +6,7 @@
  * mode was the worst kind: `pdfInkId` threw, `runDetached` logged it where
  * nobody looks, and every pen contact on every PDF said "still identifying"
  * forever - which read as erase, colours and ink all being broken at once
- * (alan's mother, ipad, 2026-08-30, release eve).
+ * (an iPad, 2026-08-30, release eve).
  *
  * The SAME algorithm as the subtle path on purpose, not a cheaper hash: the
  * id derived on an iPad must equal the id derived on the desktop, or the two

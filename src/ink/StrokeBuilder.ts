@@ -16,7 +16,7 @@ import type { StrokeWidthMode, PressureProfile } from "./StrokeWidth";
  * Real captures hold no pen that travels far in contact and then returns to
  * pressure; only a run with no recovery is removed.
  *
- * Pressure cannot tell release travel from a deliberate light glide: Alan's
+ * Pressure cannot tell release travel from a deliberate light glide: a real
  * in-contact glide (trace d1c16bdb) went down to 0.0039, below the release
  * values the filter was written against. Duration can. A light run is release
  * travel only while its light samples span at most RELEASE_MAX_MS; a longer
@@ -36,9 +36,9 @@ const RELEASE_MIN_TRAVEL = 3;
  * its edge-inclusive measure.
  *
  * 50, on these measurements:
- * - Alan's kept glide spans 188 ms;
+ * - the kept real glide spans 188 ms;
  * - the fixture's release runs span 0-22 ms (synthetic, no captured release);
- * - 1285 real samples on Orion hold no light run at a stroke end (a real lift
+ * - 1285 real samples on the Surface Pro hold no light run at a stroke end (a real lift
  *   is one sample under 12 ms);
  * - a real lift-and-hop on the Surface holds no light sample at all.
  */

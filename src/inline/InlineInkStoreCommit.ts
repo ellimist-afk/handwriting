@@ -2,7 +2,8 @@
  * The inline ink store's commit path: the commit of a gesture, the add and remove of strokes, the live insert and take, and the move of strokes.
  * They are methods of InlineInkStore, installed on its prototype when InlineInkStore.ts loads.
  */
-import { InkStroke, type InkPoint } from "../ink/Stroke";
+import { InkStroke, type InkPoint, type InkTool } from "../ink/Stroke";
+import { recolourEdits as editsFor, type RecolourEdits } from "../ink/InkRecolour";
 import type { PageData } from "../model/PageData";
 import { scaleStroke, translateStroke } from "../objects/Selection";
 import { bumpInkListRevision, bumpInkRevision, bumpStrokeRev } from "../ink/StrokeRev";
@@ -28,6 +29,8 @@ declare module "./InlineInkStore" {
 		take(path: string, ids: readonly string[]): Array<{ stroke: InkStroke; index: number }>;
 		moveStrokes(path: string, ids: readonly string[], dx: number, dy: number): void;
 		rewriteStrokes(path: string, edits: ReadonlyArray<{ readonly id: string; readonly shape: StrokeShape }>): void;
+		recolourEdits(path: string, ids: readonly string[], tool: InkTool, color: string): RecolourEdits;
+		recolourStrokes(path: string, ids: readonly string[], colors: readonly string[]): void;
 	}
 }
 
@@ -724,6 +727,30 @@ function noteCuts(rec: NoteRecord, groups: ReadonlyArray<{ readonly pieces: read
 		if (changed > 0) rec.mutationGeneration++;
 	}
 
+	/** The listed strokes of `tool` a recolour to `color` changes on the note (InkRecolour.recolourEdits). */
+	function recolourEdits(this: InlineInkStore, path: string, ids: readonly string[], tool: InkTool, color: string): RecolourEdits {
+		const rec = this.record(path);
+		return editsFor(rec.strokes, ids, tool, color, (id) => rec.basePage?.unknownByObject?.[id]?.tool !== undefined);
+	}
+
+	/** Give exactly the listed strokes their colour in place, as rewriteStrokes does their shape. Missing ids are skipped. */
+	function recolourStrokes(this: InlineInkStore, path: string, ids: readonly string[], colors: readonly string[]): void {
+		if (ids.length === 0) return;
+		const rec = this.record(path);
+		const byId = new Map(ids.map((id, i) => [id, colors[i]!] as const));
+		let changed = 0;
+		for (const s of rec.strokes) {
+			const color = byId.get(s.id);
+			if (color === undefined || s.color === color) continue;
+			changing(rec, s);
+			s.color = color;
+			bumpStrokeRev(s);
+			rec.localStrokeIds.add(s.id);
+			changed++;
+		}
+		if (changed > 0) rec.mutationGeneration++;
+	}
+
 export function installInlineInkStoreCommit(proto: InlineInkStore): void {
 	installMethods(proto, {
 		commit,
@@ -740,5 +767,7 @@ export function installInlineInkStoreCommit(proto: InlineInkStore): void {
 		take,
 		moveStrokes,
 		rewriteStrokes,
+		recolourEdits,
+		recolourStrokes,
 	});
 }

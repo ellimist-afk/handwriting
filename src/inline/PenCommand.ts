@@ -1,9 +1,9 @@
 /**
- * ONE PEN COMMAND (1.4.12). Alan, 2026-09-05: "there are two of these
- * Handwriting: Pen and Handwriting: toggle pen input on/off - i think that's
- * stupid there should only be one", then "Pen on / off like Mouse on / off".
+ * ONE PEN COMMAND (1.4.12). 2026-09-05: there were two of these,
+ * Handwriting: Pen and Handwriting: toggle pen input on/off, and there
+ * should only be one, then: Pen on / off like Mouse on / off.
  *
- * THE MODEL HE ACCEPTED, in his own framing. On a machine with a pen AND a
+ * THE ACCEPTED MODEL, in its own framing. On a machine with a pen AND a
  * mouse, "Pen on / off" says whether the pen inks or taps and selects like a
  * finger, and "Mouse on / off" says whether the mouse draws with the lit tool
  * or selects text; neither touches the other there. On a machine that has
@@ -15,7 +15,7 @@
  * turning the mouse on there, and putting it down IS turning it off, and
  * `mouseInkEnabled` is not written either way.
  *
- * His walkthrough, which is the round trip the tests pin: mouse-only machine,
+ * The walkthrough, which is the round trip the tests pin: mouse-only machine,
  * fresh state, run it - the toolbar appears with the pen lit and a drag inks;
  * run it again - the pen goes dark, a drag selects text, the toolbar stays;
  * run it a third time and the pen is back, lit AND drawing. That third press

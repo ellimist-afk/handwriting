@@ -32,6 +32,7 @@ import { bindRecoveryNotices } from "./ink/DeleteAllInk";
 import { installMethods } from "./inline/InstallMethods";
 import { PdfSeenPaths, seenPdf } from "./pdf/PdfSeenPaths";
 import type { HandwritingPlugin } from "./main";
+import { tl } from "./i18n/tl";
 
 declare module "./main" {
 	interface HandwritingPlugin {
@@ -134,13 +135,11 @@ declare module "./main" {
 		// gave the reader nothing they could act on or even look up.
 		this.store.onWriteError = (pageId, problem, preservedAs) => {
 			// The count is the store's own, spelled out.
-			const tries = ["one", "two", "three", "four", "five", "six"][WRITE_ATTEMPTS - 1] ?? String(WRITE_ATTEMPTS);
+			const tries = [tl("one"), tl("two"), tl("three"), tl("four"), tl("five"), tl("six")][WRITE_ATTEMPTS - 1] ?? String(WRITE_ATTEMPTS);
 			new Notice(
-				`Handwriting could not save the ink on "${this.noteNameFor(pageId)}" after ${tries} tries. The ink stays on screen; your next change starts another try. Check disk space and permissions.` +
-					(preservedAs
-						? ` A version of this note's ink from another device is safe at ${preservedAs}.`
-						: "") +
-					` (${problem})`,
+				tl("Handwriting could not save the ink on \"{noteNameFor}\" after {tries} tries. The ink stays on screen; your next change starts another try. Check disk space and permissions.{value} ({problem})", { noteNameFor: this.noteNameFor(pageId), tries, value: preservedAs
+						? tl(" A version of this note's ink from another device is safe at {preservedAs}.", { preservedAs })
+						: "", problem }),
 				15000
 			);
 		};
@@ -148,7 +147,7 @@ declare module "./main" {
 		// holds it back until the final rename), so both halves are true.
 		this.store.onConflict = (pageId, keptAs) => {
 			new Notice(
-				`Handwriting: the ink file for "${this.noteNameFor(pageId)}" was changed outside this session, by sync or another device. That version is kept as ${keptAs}. This session's ink is now saved.`,
+				tl("Handwriting: the ink file for \"{noteNameFor}\" was changed outside this session, by sync or another device. That version is kept as {keptAs}. This session's ink is now saved.", { noteNameFor: this.noteNameFor(pageId), keptAs }),
 				15000
 			);
 		};
@@ -214,13 +213,13 @@ declare module "./main" {
 		this.notePaper.start(this);
 		this.registerHeaderActions();
 		// The note's own Infinite Canvas, in the three-dot menu beside "Paper
-		// background" (Alan, 09:3xZ: the paper picker is in the three-dot
-		// menu, top right of the editor) - the same menu, the same
+		// background" (the paper picker is in the three-dot menu, top right
+		// of the editor) - the same menu, the same
 		// markdown-only guard, registered here rather than in NotePaper.ts
 		// because that file belongs to the paper override.
 		//
-		// ONE LINE, A TICK, AND NO THIRD STATE (Alan, 09:4xZ: "i dont like
-		// there being three lines... that's too many"). The override has three
+		// ONE LINE, A TICK, AND NO THIRD STATE (three menu lines were too
+		// many). The override has three
 		// values, but the menu is the TOGGLE the brief asked for and the third
 		// value - "use the setting" - is the command's, not the menu's.
 		//
@@ -238,7 +237,7 @@ declare module "./main" {
 			};
 			const on = canvasForNote(file.path, this.settings.extendCanvasWhileScrolling);
 			menu.addItem(item => item
-				.setTitle("Infinite canvas")
+				.setTitle(tl("Infinite canvas"))
 				.setIcon("expand")
 				.setChecked(on)
 				.onClick(() => this.applyCanvasChoice(file.path, !on)));
@@ -534,7 +533,7 @@ declare module "./main" {
 					}
 				},
 				// §5o: a tool switch away from lasso dissolves every open PDF's
-				// selection too - Alan's device finding 2026-09-02.
+				// selection too - a device finding, 2026-09-02.
 				() => {
 					for (const c of this.pdfInk.values()) c.dissolveSelection();
 				},

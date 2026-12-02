@@ -260,6 +260,9 @@ function declaredId(r: Rig, id: string): string | null {
 	return t === undefined ? null : ((JSON.parse(t) as { pageId?: string }).pageId ?? null);
 }
 
+/** The old id's two files as the vault started, by id. */
+const oldFiles = (r: Rig): Map<string, string | undefined> => new Map([PB, slidesSidecarId(PB)].map((id) => [id, r.fake.files.get(file(id))]));
+
 const partDone = (r: Rig): Record<string, { held: string; id: string }> =>
 	(r.plugin.settings.partDoneFollows ?? {}) as Record<string, { held: string; id: string }>;
 
@@ -281,8 +284,9 @@ describe("a note merged into another, the target not open", () => {
 	for (const order of ORDERS) {
 		it(`${order}: the target's own ink is listed against the page it ends on, and the source's ink stays that page`, async () => {
 			const r = rig();
+			const was = oldFiles(r);
 			const end = await mergedAndSettled(r, order);
-			expect.soft(r.fake.files.has(file(PB)), "the target's ink file stayed under an id no note names").toBe(false);
+			expect.soft(r.fake.files.get(file(PB)), "the target's ink file is not under its old id, byte-same").toBe(was.get(PB));
 			expect.soft(await listedAgainst(r, end), "the target's own ink is in no listed copy").toContainEqual(["t1"]);
 			expect.soft(idsIn(r, file(end), end), "the page the target ends on is not the source's ink").toEqual(["s1"]);
 			await inlineInk.ensureLoaded(TARGET);
@@ -294,10 +298,11 @@ describe("a note merged into another, the target not open", () => {
 
 		it(`${order}: the target's Slides ink is set beside the Slides page it ends on, and listed there`, async () => {
 			const r = rig();
+			const was = oldFiles(r);
 			const end = await mergedAndSettled(r, order);
 			const slidesEnd = slidesSidecarId(end);
-			expect.soft(r.fake.files.has(file(slidesSidecarId(PB))), "the target's Slides file stayed under an id no note names").toBe(
-				false
+			expect.soft(r.fake.files.get(file(slidesSidecarId(PB))), "the target's Slides file is not under its old id, byte-same").toBe(
+				was.get(slidesSidecarId(PB))
 			);
 			expect.soft(copiesBeside(r, slidesEnd), "no copy of the target's Slides ink sits beside the Slides page").toEqual([["ts1"]]);
 			expect.soft(idsIn(r, file(slidesEnd), slidesEnd), "the Slides page it ends on is not the source's").toEqual(["ss1"]);
@@ -307,20 +312,24 @@ describe("a note merged into another, the target not open", () => {
 });
 
 describe("a move of the target's file that fails", () => {
-	it("keeps the old id and a part-done entry, and the next round moves the file", async () => {
+	// The copy's own last step: its text renamed from the copy's tmp into place beside the page the target ends on.
+	const copyLastStep = `.handwriting/${PA}+from-${PB}.json.tmp`;
+
+	it("keeps the old id and a part-done entry, and the next round copies the file", async () => {
 		const r = rig();
+		const was = oldFiles(r);
 		r.fake.failRenameTimes = 1;
-		r.fake.failRenameWhen = (from) => from === file(PB);
+		r.fake.failRenameWhen = (from) => from === copyLastStep;
 		await mergeIn(r, "source-trashed-first");
 		await vi.advanceTimersByTimeAsync(5100);
-		expect.soft(r.fake.failRenameTimes, "no move of the target's file was tried").toBe(0);
+		expect.soft(r.fake.failRenameTimes, "no copy of the target's file was tried").toBe(0);
 		expect.soft(r.plugin.pageIds.owner(PB), "the old id was let go with its file not moved").toBe(TARGET);
 		expect.soft(r.fake.files.has(file(PB)), "the file was lost").toBe(true);
 		expect.soft(partDone(r)[TARGET], "no part-done entry was kept for the next round or launch").toMatchObject({ held: PB, id: PA });
 
 		await pastEveryTimer();
 		await r.store.flush();
-		expect.soft(r.fake.files.has(file(PB)), "the next round did not move the file").toBe(false);
+		expect.soft(r.fake.files.get(file(PB)), "the target's ink file is not under its old id, byte-same").toBe(was.get(PB));
 		expect.soft(copiesBeside(r, PA), "the target's ink is not beside the page it ends on").toEqual([["t1"]]);
 		expect.soft(r.plugin.pageIds.owner(PB), "the old id was kept after the move").toBeUndefined();
 		expect.soft(partDone(r)[TARGET], "the part-done entry outlived the move").toBeUndefined();
@@ -328,8 +337,9 @@ describe("a move of the target's file that fails", () => {
 
 	it("every round fails: the next launch finishes the move from the kept entry", async () => {
 		const r = rig();
+		const was = oldFiles(r);
 		r.fake.failRenameTimes = 99;
-		r.fake.failRenameWhen = (from) => from === file(PB);
+		r.fake.failRenameWhen = (from) => from === copyLastStep;
 		await mergeIn(r, "source-trashed-first");
 		await pastEveryTimer();
 		await pastEveryTimer();
@@ -346,7 +356,7 @@ describe("a move of the target's file that fails", () => {
 		const next = session(r, kept);
 		await pastEveryTimer();
 		await next.store.flush();
-		expect.soft(next.fake.files.has(file(PB)), "the launch did not move the file").toBe(false);
+		expect.soft(next.fake.files.get(file(PB)), "the target's ink file is not under its old id, byte-same").toBe(was.get(PB));
 		expect.soft(copiesBeside(next, PA), "the target's ink is not beside the page it ends on").toEqual([["t1"]]);
 		expect.soft(partDone(next)[TARGET], "the entry outlived the launch's move").toBeUndefined();
 		expect.soft(next.plugin.pageIds.owner(PB), "the old id is still owned after the launch").toBeUndefined();
@@ -398,6 +408,7 @@ describe("what stays as it is", () => {
 
 	it("the grace runs out before the duplicate's repair: nothing moves then, and the repair's id takes the move", async () => {
 		const r = rig();
+		const was = oldFiles(r);
 		const real = r.store.clone.bind(r.store);
 		let open!: () => void;
 		const gate = new Promise<void>((resolve) => (open = resolve));
@@ -420,7 +431,7 @@ describe("what stays as it is", () => {
 		await r.store.flush();
 		const end = endId(r);
 		expect(end, "precondition: the repair gave the target a fresh id").not.toBe(PA);
-		expect.soft(r.fake.files.has(file(PB)), "the file stayed under an id no note names").toBe(false);
+		expect.soft(r.fake.files.get(file(PB)), "the target's ink file is not under its old id, byte-same").toBe(was.get(PB));
 		expect.soft(copiesBeside(r, end), "the target's ink is not beside the page it ends on").toEqual([["t1"]]);
 		expect.soft(r.plugin.pageIds.owner(PB), "the old id was kept after the move").toBeUndefined();
 	});
@@ -431,15 +442,16 @@ describe("the source has an id and no inline file of its own", () => {
 		for (const order of ORDERS) {
 			it(`${source} source, ${order}: the target's file becomes the page it ends on, and the note shows its own ink`, async () => {
 				const r = rig(source);
+				const was = oldFiles(r);
 				const end = await mergedAndSettled(r, order);
-				expect.soft(r.fake.files.has(file(PB)), "the target's ink file stayed under an id no note names").toBe(false);
+				expect.soft(r.fake.files.get(file(PB)), "the target's ink file is not under its old id, byte-same").toBe(was.get(PB));
 				expect.soft(idsIn(r, file(end), end), "the page the target ends on is not the target's ink").toEqual(["t1"]);
 				expect.soft(declaredId(r, end), "the moved page does not declare the id it is under").toBe(end);
 				await inlineInk.ensureLoaded(TARGET);
 				expect.soft(inlineInk.strokes(TARGET).map((s) => s.id), "the merged note does not show its own ink").toEqual(["t1"]);
 				const slidesEnd = slidesSidecarId(end);
-				expect.soft(r.fake.files.has(file(slidesSidecarId(PB))), "the target's Slides file stayed under an id no note names").toBe(
-					false
+				expect.soft(r.fake.files.get(file(slidesSidecarId(PB))), "the target's Slides file is not under its old id, byte-same").toBe(
+					was.get(slidesSidecarId(PB))
 				);
 				if (source === "slides-only") {
 					expect.soft(idsIn(r, file(slidesEnd), slidesEnd), "the source's Slides ink is not the live Slides page").toEqual(["ss1"]);

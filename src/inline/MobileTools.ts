@@ -49,9 +49,9 @@ export type { StripButtonFace } from "./MobileToolsButtons";
 
 
 /**
- * Pixel<->multiplier conversion for the nib sliders (Alan, 2026-09: "aligning
- * the stroke width and eraser slider to either both be pixel or both be
- * multiplier" - PIXELS, matching "Eraser size"). The STORED setting is
+ * Pixel<->multiplier conversion for the nib sliders (2026-09: the stroke
+ * width and eraser sliders share one unit, both pixels or both
+ * multipliers - PIXELS, matching "Eraser size"). The STORED setting is
  * unchanged: setInkSizeMult/getInkSizeMult (InkOverlay.ts) and
  * this.settings.inkSizes (main.ts) still hold a multiplier, clamped there
  * exactly as before by clampInkSize (InkSize.ts) - only what this control
@@ -68,8 +68,8 @@ export const multToPx = (mult: number, base: number): number => Math.round(mult 
  * THE VALUE READOUT, AND WHY IT CAN EXIST AGAIN. One went with the rotated
  * slider in 1.4.12 because it was what made the pop judder:
  *
- * "Weird distortion on the pen slider as i slide it up and down, like the
- * slider is just vibrating" (alan, on hardware, 2026-09-02) - and it was the
+ * The pen slider showed a weird distortion while it slid up and down, as if
+ * the slider were vibrating (on hardware, 2026-09-02) - and it was the
  * POP that moved, not the thumb. The pop was a centred column with no width
  * of its own, so its width was its widest child, which was the readout; and
  * `hangUnder` re-centres the pop from its own measured `offsetWidth` on every
@@ -79,8 +79,8 @@ export const multToPx = (mult: number, base: number): number => Math.round(mult 
  * run of digit-width glyphs so that could not happen, and `.handwriting-
  * slider-val` pinned a monospace family so a serif theme could not undo it.
  *
- * The number is BACK on the owner's ruling (2026-09-06, asked whether the
- * value should return: "as well"), because a slider with no readout leaves a
+ * The number is BACK by ruling (2026-09-06: the value returns along with
+ * the rest), because a slider with no readout leaves a
  * user on glass with only the thumb's position to go on - "if the number is
  * there then it is easier to set on ones liking", "it will be difficult to
  * remember one like" (a second user, the same day).
@@ -122,7 +122,7 @@ export interface SliderParts {
  * Paint the slider's value into its readout, IN PIXELS AND SAYING SO.
  *
  * This is the format the shipped 1.4.11 pop used - `${v.toFixed(decimals)}px`
- * at MobileTools.ts:252 on that tag - restored on the owner's ruling. The
+ * at MobileTools.ts:252 on that tag - restored by ruling. The
  * unit is accurate rather than decorative: the nibs' bounds are built with
  * `multToPx` and the callback converts back with `pxToMult`, and the
  * eraser's slider is identity pixels, so every number here is a real width.
@@ -130,10 +130,10 @@ export interface SliderParts {
  * THE DECIMALS COME FROM THE CONTROL'S OWN STEP, which is the half that
  * matters. `input.value` can carry precision the slider cannot be set to -
  * a stored multiplier converts to 2.86 on a 2.2 base - and printing it raw
- * is how a bare "2.86" reached the owner's screen. Rounding to the step
+ * is how a bare "2.86" reached the screen. Rounding to the step
  * makes the number one a reader can return to deliberately, which is the
- * whole reason it is on screen: "it's just to make sure they can get the
- * same exact width" (alan), for the user who asked for it (samuel).
+ * whole reason it is on screen: so a writer can get back to the
+ * same exact width, which is what the readout was asked for.
  *
  * Still ONE textContent write and no layout read. This runs on every input
  * event of a drag and a style flush here would be under the finger; a
@@ -374,6 +374,8 @@ export class MobileTools {
 	hlSlider!: SliderParts;
 	/** Which nib's size slider is open; tap the active tool again to toggle. */
 	openInkSlider: "pen" | "highlighter" | null = null;
+	/** The nib whose pop a tap opened over a lasso selection; null for every other pop. */
+	lassoPop: "pen" | "highlighter" | null = null;
 	sliderHoverTimer: number | null = null;
 	/**
 	 * THE HOLD TIMERS, held here rather than in the closures that arm them.
@@ -419,9 +421,9 @@ export class MobileTools {
 	 * `hangUnder` will not write a value into this one. Writing into a
 	 * control the user is holding is wrong whatever the value is: the thumb
 	 * is answering to two masters, and on any engine where an assignment
-	 * disturbs a drag in flight the two take turns setting it - "weird
-	 * distortion on the pen slider as i slide it up and down, like the
-	 * slider is just vibrating" (alan, on hardware, 2026-09-02).
+	 * disturbs a drag in flight the two take turns setting it - the pen
+	 * slider showed a weird distortion while it slid up and down, as if
+	 * the slider were vibrating (on hardware, 2026-09-02).
 	 *
 	 * Held by input IDENTITY rather than a flag per slider, so the release
 	 * is one document listener for all three and a fourth slider inherits
@@ -450,21 +452,21 @@ export class MobileTools {
 	 * same `dropSlider` helper as the pen/highlighter pops) is a third
 	 * object Slice P never knew about: `hangUnder`'s call for it (refreshNow,
 	 * :768) shows it for as long as `eraserOn()` is true, full stop, so
-	 * Escape found nothing to consume while erasing (alan, 2026-09-02).
+	 * Escape found nothing to consume while erasing (2026-09-02).
 	 * `closeInkSliders` sets this now, the same as every other pop it closes
 	 * - pen contact, an outside tap and Escape all put the eraser pop away
-	 * exactly like the size and colour pops (alan, 2026-09-02: "you eraser
-	 * pop should close when pen touches down... we did it for other tools
-	 * but never did it for eraser" - the "leave it alone for pen-down and
-	 * outside taps" reasoning this comment used to give was the omission he
-	 * meant, not a decision). It clears itself the next time the eraser is
+	 * exactly like the size and colour pops (2026-09-02: the eraser
+	 * pop should close when the pen touches down, as the other tools' pops
+	 * already did - the "leave it alone for pen-down and
+	 * outside taps" reasoning this comment used to give was the omission
+	 * itself, not a decision). It clears itself the next time the eraser is
 	 * switched ON - the false-to-true edge `refreshNow` watches below -
 	 * covering the strip button, the palette command and a hotkey alike,
 	 * since none of those paths run through this object's own click handler.
 	 * That edge was the only way back to the pop once contact closed it
-	 * until §5p (alan, 2026-09-02: "pressing the eraser while it is already
-	 * active should reopen its size pop, not switch the tool off" - a mouse
-	 * excepted, "mouse sould disable"): the click handler's eraser branch
+	 * until §5p (2026-09-02: pressing the eraser while it is already
+	 * active reopens its size pop rather than switching the tool off - a mouse
+	 * excepted, where the press still disables it): the click handler's eraser branch
 	 * now CLEARS this bit directly too, so the way back is one tap. It only
 	 * clears - it never sets - because a press made while the pop is already
 	 * showing is not asking for the pop, and is left to switch the tool off
@@ -597,7 +599,7 @@ export class MobileTools {
 	 * that way (InkOverlay), and so does the pdf selection. The size and
 	 * colour pops were the exception - once open, only a tap somewhere else
 	 * would put them away, which is fine on glass and wrong on a keyboard
-	 * (alan, hardware, 2026-09-02: "esc should close the slider").
+	 * (on hardware, 2026-09-02: Esc should close the slider).
 	 *
 	 * Consumed ONLY when a pop was actually open. Escape has other jobs in
 	 * this editor, and a toolbar that swallows it whenever the strip exists

@@ -117,8 +117,8 @@
    to 24px too wide, `flex-wrap: wrap` took the overflow, and the next
    demotion made it fit again. Dragging one pane from 520px to 116px, two
    pixels a frame, walked the strip through fits, wraps, fits, wraps - back
-   from two rows to one at 460, 426, 392 and 358 - which is "it also still
-   flickers when narrowing the window with window slider" (alan, 2026-09-06).
+   from two rows to one at 460, 426, 392 and 358 - the flicker seen while
+   narrowing the window.
    The strip's own padding hid another 8px; see `layoutOverflow`.
 
    Same nine pixels on screen and the same hairline in the middle of them; the
@@ -209,7 +209,7 @@ div.handwriting-snap-chip.handwriting-snap-chip {
 /* While a pan drag holds the page. The reticle is deliberately NOT painted
    through a pan - it flung itself away from the nib and flickered, because a
    pan is the one gesture that scrolls the overlay out from under the frozen
-   rect its samples are mapped through (alan, 2026-09-05, hardware; the whole
+   rect its samples are mapped through (seen on hardware; the whole
    mechanism is at penReticleShown, src/inline/PenCursor.ts). Something has to
    be under the hand in its place, or the rule above leaves the surface with no
    pointer at all: the grabbing hand, which needs no coordinate to be right
@@ -485,7 +485,7 @@ body [data-handwriting-paper][data-handwriting-paper="lines"] .markdown-source-v
 	background-position: 0 0;
 }
 
-/* GRID PAPER PAINTS ONE AXIS PER BOX (Alan on Orion at 51.8 percent: rules missing in long stretches, the
+/* GRID PAPER PAINTS ONE AXIS PER BOX (at 51.8 percent: rules missing in long stretches, the
    rest smeared or alternating strong and faint). Measured: the FIRST of two repeating gradients on
    one box degrades with that box's area - clean at 2021 x 1729, 37.8 percent spread at 3749 x 1729, five rules
    lost at 4613 x 1729 - and a scroller under the Infinite Canvas is both tall and wide. One gradient per box is
@@ -648,10 +648,10 @@ body [data-handwriting-paper][data-handwriting-paper="dots"] .markdown-source-vi
      the left side line, the right side line: a column the paper's rule wide at each edge, dashed down from the top;
      the page ends: one tile a dash and a gap wide and a page tall, its dash in the tile's bottom left corner, so the
      page ends run between the side lines only, dashed from the left, clear at the note's top edge.
-   THE LINE STYLE, in one place: the ink (the border token at half strength), the dash and the gap, the same on every
+   THE LINE STYLE, in one place: the ink (the faint text token), the dash and the gap, the same on every
    line; the rule thickness is the paper's own, kept at least a device px. */
 .handwriting-page-guides {
-	--handwriting-page-guide-ink: color-mix(in srgb, var(--background-modifier-border) 50%, transparent);
+	--handwriting-page-guide-ink: var(--text-faint);
 	--handwriting-page-guide-dash: 4px;
 	--handwriting-page-guide-gap: 4px;
 	--handwriting-page-guide-side: repeating-linear-gradient(
@@ -816,8 +816,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 
    The 8px is measured from the SAFE area, not the screen edge. On a notched
    iphone the raw top edge is behind the dynamic island and a top-corner
-   toolbar landed under it (alan, iphone, 2026-09-02: "it's behind the
-   notch"); the bottom edge is the home indicator's swipe strip. env() is
+   toolbar landed under it; the bottom edge is the home indicator's swipe strip. env() is
    unconditional rather than platform-gated on purpose - it resolves to 0px
    on every device that reports no inset, so this is a literal no-op on
    desktop, on android tablets and on the non-notched ipads this was
@@ -981,8 +980,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 
 /* The pill is 34px to the strip's 40 (32px buttons + 4px padding): at the
    strip's own 8px offsets its circle sat 3px off the corner button it
-   replaces, and collapsing visibly jumped (alan, 2026-08-31: "the circle
-   itself is off center from the toolbar"). These offsets put the circle's
+   replaces, and collapsing visibly jumped. These offsets put the circle's
    centre exactly where the corner button's was - 11px against desktop's
    32px buttons, 15px against mobile's 40px, and the android top clears the
    notification shade by the same concentric margin.
@@ -1047,8 +1045,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	   shrink-wraps for its auto margins. The pill does not need it -
 	   it is a fixed circle and centres on those margins alone - and
 	   inheriting it shrank the circle to the width of the chevron
-	   inside it: a 34px-tall ellipse under the 50% radius (alan,
-	   2026-09-05, on bottom middle: "the icon is all squished").
+	   inside it: a 34px-tall ellipse under the 50% radius (seen
+	   on bottom middle).
 	   Only the top/bottom centre-column anchors could show it; the side
 	   columns set no width. */
 	width: 34px;
@@ -1060,8 +1058,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	   shrink-wraps for its auto margins. The pill does not need it -
 	   it is a fixed circle and centres on those margins alone - and
 	   inheriting it shrank the circle to the width of the chevron
-	   inside it: a 34px-tall ellipse under the 50% radius (alan,
-	   2026-09-05, on bottom middle: "the icon is all squished").
+	   inside it: a 34px-tall ellipse under the 50% radius (seen
+	   on bottom middle).
 	   Only the top/bottom centre-column anchors could show it; the side
 	   columns set no width. */
 	width: 34px;
@@ -1091,7 +1089,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	/* Own compositor layer, isolated paints: the strip floats OVER the
 	   low-latency wet canvas, and without isolation its repaints and the
 	   canvas's invalidate each other - measured as stroke lag whenever the
-	   toolbar was unfolded (orion, 1.0.4 era). */
+	   toolbar was unfolded (1.0.4 era). */
 	will-change: transform, opacity;
 	/* NO paint containment here: the drop-downs (sliders, swatches) hang
 	   BELOW the strip's box, and contain:paint clips children to the box -
@@ -1101,7 +1099,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	   pen-down. The delay keeps an eraser scrub from strobing the strip.
 	   Opacity only: a visibility transition cannot run on the compositor,
 	   so it ticked on the main thread and repainted the whole window at
-	   every pen-down and pen-up (Orion full-screen profile, 1.4.22). The
+	   every pen-down and pen-up (full-screen profile, 1.4.22). The
 	   160ms in which the strip is still invisible after a lift is kept
 	   unhittable by is-stepping-back (MobileTools setInking). */
 	transition: opacity 60ms linear 160ms;
@@ -1169,8 +1167,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 }
 
 /* `--text-muted`, not `--text-faint`. The faintest token a theme has is what
-   a theme dims things it wants you to skip past, and on alan's screen a
-   1.6px dot in it came out invisible - his screenshot of the strip's leading
+   a theme dims things it wants you to skip past, and on a real screen a
+   1.6px dot in it came out invisible - a screenshot of the strip's leading
    edge shows the fold chevron and no handle at all. The grip is the one
    control you have to FIND before you can use it. Same finding as the
    recording dot's an hour earlier, and the same rule holds: still a TOKEN, so
@@ -1273,9 +1271,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * resting strip wears the theme's button face, in the theme's text colour,
  * with the theme's input shadow. Found by the host stylesheet sweep of
  * 2026-09-07 - the same sweep as the chip's height and the knob's hover
- * colour - and shown to the owner, who ruled to KEEP it: "i think the
- * obsidian rule should work, people will like that they can customize the
- * toolbar slightly." A theme that restyles buttons restyles this strip,
+ * colour - and KEPT on purpose: the host's rule stands, so a theme can
+ * customise the toolbar slightly. A theme that restyles buttons restyles this strip,
  * and that is wanted. The next sweep must not read this row as a defect.
  *
  * Only the RESTING state is the host's. `.is-active` (0,2,0), the `:hover`
@@ -1311,8 +1308,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 
 /* Nothing in MobileTools.ts sets `el.hidden` today - Delete selection,
    Lasso: copy selection and Lasso: paste dim instead (`is-disabled`/
-   `aria-disabled`), the owner's ruling after trying the hide on vault
-   test 2 and asking for the buttons back (2026-09-05). Kept anyway for
+   `aria-disabled`), the ruling after the hide was tried on a test vault
+   and the buttons were brought back (2026-09-05). Kept anyway for
    whichever button next needs `el.hidden`: `display: flex` two rules up
    is an AUTHOR rule, and an author rule wins over the user-agent default
    `[hidden] { display: none }` regardless of selector specificity or
@@ -1358,13 +1355,11 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  *
  * Obsidian draws every lucide glyph as a stroke and its medium default is
  * --icon-m-stroke-width: 1.75px, which is what an 18px strip glyph gets.
- * The owner could not read the pen at that weight ("idk it just hard to see
- * the outline... maybe make the outline thicker"), and guessed the rest
- * would need it too ("i guess the same problem would happen on light
- * background, so maybe thicker everything"). We tried exactly that - 2px on
- * every strip glyph - and HIS EYES DISPROVED HIS OWN GUESS: the pen came
- * right and the compact glyphs went wrong, "pen gyph is finally thick enough
- * but now eraser and lasso look ridiculous".
+ * The pen's outline was hard to read at that weight, and the guess was that
+ * the rest would need it too, on light backgrounds as well. We tried exactly
+ * that - 2px on every strip glyph - and LOOKING DISPROVED THE GUESS: the pen
+ * came right and the compact glyphs went wrong; the eraser and lasso looked
+ * far too heavy.
  *
  * So the strip inherits the host's weight for everything, as it did before,
  * and the pen alone is corrected. That is not inconsistency, it is optical:
@@ -1405,15 +1400,12 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * on end in a 28x104 slot and a live number under it, and those two alone
  * were taller than every other row in the pop put together. Flat, the pop
  * loses about a third of its height and gains a thumb's worth of width, and
- * the point of the whole control is that it stays out of the way: "it's
- * supposed to be small and out of the way, the UI, that's why people like
- * it" (alan, 2026-09-05).
+ * the point of the whole control is that it stays small and out of the way.
  *
  * A DECLARED WIDTH, not shrink-to-fit. The pop had no width of its own, so
  * its width was whatever its widest child measured - which made the pop slide
  * sideways under a dragging finger whenever the number under the slider
- * gained or lost a character (alan, hardware, 2026-09-02: "like the slider is
- * just vibrating"), and made it jump 28px wider the moment a fourth pen was
+ * gained or lost a character (seen on hardware), and made it jump 28px wider the moment a fourth pen was
  * starred. The number is gone, but a declared width is what makes both
  * structurally impossible rather than merely unlikely: `hangUnder` re-centres
  * the pop from its measured `offsetWidth` on every refresh, and that
@@ -1478,8 +1470,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 }
 
 /* In a bottom corner the strip sits at the screen edge, so anything hung
-   UNDER it opens into the edge - sliders dropped downward off the glass
-   (alan, 2026-08-31). Bottom corners hang their pops and the tooltip
+   UNDER it opens into the edge - sliders dropped downward off the glass.
+   Bottom corners hang their pops and the tooltip
    ABOVE the strip instead. */
 .handwriting-mobile-tools.handwriting-corner-bottom-right .handwriting-slider-pop,
 .handwriting-mobile-tools.handwriting-corner-bottom-left .handwriting-slider-pop,
@@ -1542,8 +1534,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	 * before it hands the gesture to the input. On a tap target that costs
 	 * nothing - there is no drag to disambiguate - but on a slider it is a
 	 * visible stall between putting the pen down somewhere new and the thumb
-	 * arriving (alan, hardware, 2026-09-01: "when i touch in a new area with
-	 * pen, it takes a second to respond correctly").
+	 * arriving (seen on hardware).
 	 *
 	 * A range input never wants to scroll: every drag on it is a value
 	 * change, so there is nothing to arbitrate and nothing is given up.
@@ -1566,8 +1557,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
    is only exact while the box renders at exactly 4 device pixels. On a
    fractional device pixel ratio the painted track snaps to a whole number of
    device pixels and the hand-computed offset no longer halves it, so the knob
-   sits off the line by the rounding error - which is what alan sees on orion
-   ("look at the dot, it's off center") and what a dev machine at ratio 1
+   sits off the line by the rounding error - which is what a fractional-ratio
+   screen shows and what a dev machine at ratio 1
    never shows. Two equal boxes centre at any ratio, zoom or engine, with no
    number to get wrong. */
 .handwriting-slider-pop .handwriting-eraser-slider::-webkit-slider-runnable-track {
@@ -1628,8 +1619,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	 * more specific, so every property it declares wins and every property
 	 * it does not is still the host's: with no `position` here the host's
 	 * shift landed on top of the equal-height boxes above, on every machine,
-	 * at every scale, in every theme, a radius above the line (alan and a
-	 * second user, 2026-09-06). `static` makes `top` inert whatever its
+	 * at every scale, in every theme, a radius above the line (seen by two
+	 * users). `static` makes `top` inert whatever its
 	 * value, which is the point: no counter-offset, because a number here
 	 * would be right only until the host's number moved - the same mistake
 	 * `margin-top: -7px` was. The firefox pair below never had the host's
@@ -1647,8 +1638,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * `:not(:disabled)`, the state, and the pseudo-element. The rule above is
  * (0,2,1), so under the mouse the host's white won and the accent disc
  * flashed white on every desktop. Found by the host stylesheet sweep of
- * 2026-09-07; the owner, unprompted: "leave the slider knob alone no white
- * button when clicked that's a little flashy."
+ * 2026-09-07: the knob is left alone, with no white flash when clicked.
  *
  * Beaten by SPECIFICITY, not by source order and not by `!important`. The
  * selector carries the host's own `:not(:disabled)`, so it applies in
@@ -1665,8 +1655,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * that token changes nothing here. Colour only: the host's `:active`
  * growth and opacity (`--slider-thumb-width-active` and friends, which only
  * macOS sets away from the base size) are deliberately left to the host -
- * "mac-only yeah fuckit sure apple users expect flashy ui" (the owner,
- * 2026-09-07) - and `position: static` above already makes its `top` inert,
+ * mac-only, and expected there - and `position: static` above already makes its `top` inert,
  * so the thumb does not move. The firefox thumb needs no twin: the host's
  * hover rule is webkit-only. Pinned by test/render/KnobHoverColour.test.ts,
  * which was watched red at rgb(255, 255, 255) before this rule existed.
@@ -1693,10 +1682,10 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	gap: 4px;
 	padding: 2px 2px 0;
 	/* Breathing room before the slider. The pop is a flex column with a 6px
-	   gap, which was fine when these chips were 20px tall; at the 30px the
-	   owner asked for they crowd the track - "they are a little close to the
-	   slider button". Spent HERE rather than on the pop s gap so the readout
-	   and the swatch rows below keep the spacing he already approved. */
+	   gap, which was fine when these chips were 20px tall; at the 30px asked
+	   for they crowd the slider's track. Spent HERE rather than on the pop s
+	   gap so the readout and the swatch rows below keep the spacing already
+	   approved. */
 	margin-bottom: 4px;
 }
 
@@ -1706,11 +1695,11 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	/*
 	 * 30px TALL, FROM ITS OWN PADDING: a 14px line (10px on 1.4) inside 7px
 	 * above and below and a 1px border. The line and the padding were 2px,
-	 * a 20px chip, and the owner judged that too small the moment he saw it
-	 * ("i think the eraser pop chips should be bigger", 2026-09-07). 30 is
-	 * the height these chips had in the app before `height: auto` below took
-	 * them off the host's rule - the size he had been looking at and had not
-	 * objected to - so it is his number restored, not a new one. Padding
+	 * a 20px chip, which read as too small the moment it was seen
+	 * (2026-09-07). 30 is the height these chips had in the app before
+	 * `height: auto` below took them off the host's rule - the size already
+	 * in use with no objection - so it is the old number restored, not a new
+	 * one. Padding
 	 * rather than `min-height` so the text is centred in the chip by the
 	 * chip's own box, with or without the host's flex centring on top.
 	 */
@@ -1775,8 +1764,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * one ringed.
  *
  * They used to be a pop of their own, hung under an "Ink color" strip
- * button. That button is gone - "13 buttons is too much, especially on
- * phone" (alan, 2026-09-05) - and its cycle moved in here, so a nib's pop is
+ * button. That button is gone - thirteen strip buttons were too many for a
+ * phone - and its cycle moved in here, so a nib's pop is
  * now the one place that answers both questions a nib has: how big, and what
  * colour. `.handwriting-color-pop` and its `:not(.is-showing)` pair went
  * with the button; the row below rides its parent pop's own `is-showing`,
@@ -1797,7 +1786,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	   empty swatch button's content-based minimum is near zero, so a pop
 	   narrower than the row's preferred width squeezed the 22px swatches
 	   down to whatever width was left while their height held - ovals, not
-	   circles (batendalyn, Boox Tab XC, 2026-09-02). A fixed 22px track
+	   circles (Boox Tab XC). A fixed 22px track
 	   cannot be squeezed by anything short of an explicit resize. */
 	grid-template-columns: repeat(4, 22px);
 	/* SPREAD to the pop's content box, not centred in it. The tracks stay a
@@ -1857,7 +1846,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	   by default, not 0, so anything that narrows that box takes it out of
 	   these cells' width while `height: 22px` holds. That is what an oval
 	   is. `.handwriting-pop-colors` learned this first, on a Boox Tab XC
-	   (batendalyn, 2026-09-02), and was fixed with a grid track nothing
+	   (2026-09-02), and was fixed with a grid track nothing
 	   could squeeze; this row never got the matching fix, because a flex
 	   row's items need `flex-shrink: 0` for the identical reason a grid
 	   row needed a fixed track. */
@@ -1925,8 +1914,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
    border pixels forced these 22px controls to 42px wide while `height: 22px`
    held. 42 x 22, in BOTH rows - and the colour grid's fixed 22px tracks
    cannot help, because a track cannot shrink a padding floor. That is the
-   shape the report described: "the ink color selection circles come out as
-   ovals" (jakolson, Boox Note5C, 2026-09-07), reproduced
+   fault reported from a Boox Note5C on 2026-09-07 (round colour swatches
+   drawn as ovals), reproduced
    against the installed app across 216 cases, 108 of them failing on tablet
    classes alone with nothing narrowed.
 
@@ -1957,8 +1946,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 /*
  * The slider's current value, on its own row under the track.
  *
- * It is BACK (the owner, 2026-09-06: "as well"; a second user: "if the number
- * is there then it is easier to set on ones liking") - and it is not the
+ * It is BACK (2026-09-06; asked for again, since a value is easier to
+ * set when its number shows) - and it is not the
  * readout that went in 1.4.12. That one had no box of its own inside a pop
  * that had no width of its own, so every change in the digits' width was a
  * change in the pop's width, and the pop moved under the finger. The pop
@@ -2001,9 +1990,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * "Phones: the row is wider than the screen wants; wrap instead of clip"),
  * which kept every button reachable and let the pane decide which ones went
  * below the fold. This replaces that accident with a decision: named buttons
- * fold, in a fixed order, behind a control that says there is more (alan,
- * 2026-09-05, on the second row: "if it's really what other phones do i'm
- * more comfortable with it").
+ * fold, in a fixed order, behind a control that says there is more.
  *
  * BOTH ELEMENTS ALWAYS EXIST and neither is painted unless the row actually
  * overflowed - `is-more-needed`, set by `layoutOverflow` from a real
@@ -2030,8 +2017,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	 * fewer buttons than the row above it - which means there is always
 	 * leftover space, and the only question is where it goes. Packed to one
 	 * end, all of it collects on the other and the strip reads as a rectangle
-	 * with a bite out of one corner: "blocks are uneven" (alan, 2026-09-05,
-	 * with a screenshot). Split evenly, the two rows share a centreline and
+	 * with a bite out of one corner, and the blocks look uneven. Split evenly, the two rows share a centreline and
 	 * the fold reads as one block.
 	 *
 	 * Alignment only. Which buttons fold, and in what order, is `overflowPlan`
@@ -2062,9 +2048,8 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
  * each line greedily, so the lines come out different lengths, the last one
  * holds whatever was left over, and the GROUP DIVIDERS - a hairline that
  * means "these three belong together" in ONE row - end up standing at the
- * end of lines they divide nothing on. Alan, with a screenshot (2026-09-06):
- * "hide the dividers whenver the strip is wrapped and thenmake the wrap an
- * even grid".
+ * end of lines they divide nothing on. So a wrapped strip hides its dividers
+ * and lays out as an even grid.
  *
  * `is-wrapped` is set by `layoutOverflow` from `plan.fits` - the plan's own
  * report that it could not make the row fit - and never from the strip's
@@ -2084,7 +2069,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 	justify-content: center;
 }
 
-/* The whole of the owner's first sentence. Hidden rather than made
+/* A wrapped strip hides its dividers. Hidden rather than made
    transparent: a divider that still occupies a cell is a hole in the grid,
    and this state's cells are counted, not measured. */
 .handwriting-mobile-tools.is-wrapped .handwriting-mobile-tools-divider {
@@ -2383,7 +2368,7 @@ body [data-handwriting-paper]:not([data-handwriting-paper="dots"]):not([data-han
 }
 
 /*
- * The note's scrollbar keeps its 100% width at every note zoom (Alan, 2026-10-02).
+ * The note's scrollbar keeps its 100% width at every note zoom.
  * The host scales the scroller with the note, under the transform form above 1 and
  * the zoom form at or below it, and Obsidian's styled bar
  * (`body.styled-scrollbars ::-webkit-scrollbar`, width var(--scrollbar-width), every
@@ -2450,8 +2435,7 @@ body.styled-scrollbars:not(.is-mobile) .cm-editor.handwriting-note-viewport.hand
  * `touch-action: none` plus a universal-selector rule forcing it on every
  * descendant, armed on every presentation and conditional on nothing - so
  * pinch, swipe and section scrolling were gone for every user, including one
- * who has never owned a stylus. Alan, 2026-09-08: "oh hell nah that's not ok"
- * and "it must work seamlessly".
+ * who has never owned a stylus.
  *
  * The surface decides AT CONTACT instead. `pointerdown` fires before the same
  * contact's `touchstart` and carries `pointerType`, so a non-passive
@@ -2482,8 +2466,8 @@ body.styled-scrollbars:not(.is-mobile) .cm-editor.handwriting-note-viewport.hand
  * single-finger panning the same way the editor's backlinks pane did: Blink
  * ORs pan-x/pan-y back into any descendant with its own overflow: auto or
  * scroll, no matter what the ancestor's touch-action says. That is the
- * resting-finger drift (hardware, Surface, 2026-09-03: "when I touch with
- * the side of my finger to stabilize, it slides to the right") - a real
+ * resting-finger drift (hardware, Surface, 2026-09-03: the side of a finger
+ * resting to steady the hand slid the page to the right) - a real
  * single-finger pan surviving at a nested container the guard never reached.
  *
  * The value here is deliberately `pinch-zoom`, not `none`. PdfInkController
@@ -2613,8 +2597,8 @@ body.handwriting-active-page .status-bar {
 
 	   `--interactive-accent`, NOT `--text-accent`. Both are the theme's
 	   accent, but `--text-accent` is the LINK colour and plenty of themes
-	   neutralise it - on alan's own theme it resolved grey for the whole
-	   pulse (2026-09-06: "grey all the way through"), which is the one
+	   neutralise it - on a real theme it resolved grey for the whole
+	   pulse, which is the one
 	   thing a recording indicator may not be. `--interactive-accent` is the
 	   colour the app paints its own switches and buttons with, so a theme
 	   that keeps any accent at all keeps this one. Still the THEME's colour:
@@ -2715,7 +2699,7 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
 /*
  * "THE COMMANDS IT ADDS" (settings > Handwriting > Commands).
  *
- * "this is hilariously dense" (alan, 2026-09-06): the row printed all
+ * The row was too dense: it printed all
  * forty-three gated command names as one comma run. The list stays - it is the
  * only place a user can see what there is to bind - and reads as one short line
  * per kind, a label and its names, built by `renderGatedCommands`.
@@ -2767,7 +2751,7 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
 /*
  * THE MORE BUTTON's order (settings > Handwriting > Toolbar).
  *
- * Alan, on the third mock: "it's too wide" - so the card and the preview box
+ * The third mock was too wide, so the card and the preview box
  * are capped at 600px and left-aligned under the setting name, and the list is
  * as wide as its own widest row (see `.handwriting-fold-list`). Nothing here
  * spans the settings column. Every colour is a theme variable, so both themes
@@ -2857,7 +2841,7 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
 	transition: none;
 }
 
-/* "the first row of icons is not colored in" - they are now: full text colour,
+/* The first row of icons was not coloured in - it is now: full text colour,
    and the two nibs carry their real ink inline, which wins over this. */
 .handwriting-fold-fixed-btn {
 	color: var(--text-normal);
@@ -2869,13 +2853,13 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
 /*
  * AS WIDE AS ITS WIDEST ROW, AND NO WIDER.
  *
- * "why is there so much space still on the right" (alan, 2026-09-06). The list
+ * Too much space was left on the right. The list
  * was a 400px block and the rows filled it, so a row saying "Pan" drew a border
  * three hundred pixels past the word - five rows deep, under a pill of six
  * icons that is exactly as wide as its own content, which is what made the
- * emptiness impossible to miss. It is the ruling he already gave this control
- * one level out ("it is the whole thing look to the right", which capped the
- * card at 600px), applied to the rows inside it.
+ * emptiness impossible to miss. It is the ruling already given this control
+ * one level out (the one that capped the card at 600px), applied to the rows
+ * inside it.
  *
  * `fit-content` rather than a smaller fixed width: the labels are the strip's
  * own button names, they differ by device - "Keyboard mode (pen input off)" is
@@ -3019,9 +3003,8 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
 /*
  * THE LINE, and it is drawn at EVERY width.
  *
- * "what happened to the purple line, it syas everything fits on this screen at
- * the botttm, i read that to mean all 6 of those tools are going to appear on
- * the fold" - a line that vanished whenever nothing moved took the only mark of
+ * Without the line, the note at the bottom that everything fits read as all
+ * six tools going to the fold - a line that vanished whenever nothing moved took the only mark of
  * where the split is off the list. So it is always there: in the gap under the
  * last row that stays, and BELOW the last row entirely when they all stay.
  *
@@ -3333,11 +3316,11 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
  margin-right: auto !important;
 }
 /*
- * Alan, Orion, 2026-09-20: A THEME THAT CENTRES ITS OWN LINES GETS THE SAME FREEZE AS THE SIZER. Minimal
+ * A THEME THAT CENTRES ITS OWN LINES GETS THE SAME FREEZE AS THE SIZER. Minimal
  * centres each line with `margin-inline-start: var(--content-margin-start) !important` (max(50% - line/2, ...)),
  * resolved against a `.cm-content` the owned host widens by 1/k, so the column re-centred further right after every
- * zoom-out - the column's home read 392, 998, 1554, 1697 host px across three pinches on Alan's device while the
- * settle itself landed at pan 0 each time. Alan: the plugin centres nowhere. The line's inset is held
+ * zoom-out - the column's home read 392, 998, 1554, 1697 host px across three pinches on one device while the
+ * settle itself landed at pan 0 each time. The plugin centres nowhere. The line's inset is held
  * to the value measured at 100% - the same clamp the sizer margin takes above - and the theme's own auto term
  * (`--handwriting-column-auto-left`, written for this case too) still wins at k > 1, where it is the smaller.
  * Specificity: Minimal's selector plus the two owned classes, so the tie the reset below lost is won here.
@@ -3359,15 +3342,15 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
   * `max-width: var(--max-width)` (88%), and the percentage resolves against the counter-sized host, so on screen it
   * stays the same size while the zoom grows the line: above the zoom where 88% of the content is narrower than the
   * line, the line stopped growing, its width-bound pictures with it, while the line height and the ink kept scaling.
-  * Ink below the pictures then sat lower than its line by the pictures' height times the difference (Alan, Orion,
-  * 2026-10-24: 590 px at 189%). The minimum is the line's content width measured at 100% (written with the
+  * Ink below the pictures then sat lower than its line by the pictures' height times the difference (590 px at
+  * 189%). The minimum is the line's content width measured at 100% (written with the
   * column); CSS applies min-width after max-width, so the line keeps its 100% width at every zoom, and at 100%
   * nothing changes.
   */
  min-width: var(--handwriting-note-line-width) !important;
 }
 /*
- * Alan, Orion, 2026-09-21, Minimal, 20.7%: "the untitled title moves to the right as i pinch outward". Obsidian
+ * Minimal, 20.7%: the inline title moved right on every pinch outward. Obsidian
  * hangs the inline title, the properties block and the backlinks off the SIZER, beside the contentContainer, so the
  * freeze above - written on the content's children - never reached them. Minimal centres all three with
  * `margin-inline: var(--content-margin) !important` (theme.css:1860-1867) inside a sizer the owned host widens by 1/k,
@@ -3489,4 +3472,115 @@ body.handwriting-boox .handwriting-mobile-tool.is-pressed:not(.is-disabled) {
 .hw-attach-target {
 	background-color: var(--text-selection);
 	border-radius: var(--radius-s);
+}
+
+/* ---- the Recover ink list ---- */
+
+/* The line under the title, and the line above the rows. Theme variables only. */
+.handwriting-recover-ink-tagline,
+.handwriting-recover-ink-notice {
+	margin: 0 0 12px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+/* A day's heading: Today or the date, with the weekday and date after it in grey. */
+.handwriting-recover-ink-day {
+	padding: 10px 0 6px;
+	border-top: 1px solid var(--background-modifier-border);
+	border-bottom: 1px solid var(--background-modifier-border);
+	background-color: var(--background-secondary);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.handwriting-recover-ink-date {
+	margin-left: 8px;
+	color: var(--text-faint);
+	font-weight: var(--font-normal);
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+.handwriting-recover-ink-row {
+	padding: 14px 0;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.handwriting-recover-ink-row:last-child {
+	border-bottom: 0;
+}
+
+/* The name on the left, the time on the right. */
+.handwriting-recover-ink-top {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.handwriting-recover-ink-name {
+	font-weight: var(--font-semibold);
+}
+
+.handwriting-recover-ink-time {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	white-space: nowrap;
+}
+
+.handwriting-recover-ink-line {
+	margin: 2px 0 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.handwriting-recover-ink-stop {
+	margin: 10px 0 0;
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+}
+
+/* Each button with its line beside it. */
+.handwriting-recover-ink-acts {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 6px 12px;
+	align-items: center;
+	margin-top: 10px;
+}
+
+.handwriting-recover-ink-acts > button {
+	min-width: 84px;
+}
+
+.handwriting-recover-ink-does {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.handwriting-recover-ink-foot {
+	margin-top: 10px;
+}
+
+/* Show file reads as a link under the buttons. */
+.handwriting-recover-ink-show {
+	height: auto;
+	padding: 0;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.handwriting-recover-ink-show:hover {
+	background: none;
+	color: var(--text-normal);
 }

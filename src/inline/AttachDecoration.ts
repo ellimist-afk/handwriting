@@ -9,6 +9,7 @@ import { drawPin, drawTagPill, PIN_HEAD_PX, PIN_LIFT_PX } from "../ink/TailRende
 export { PIN_HEAD_PX, PIN_LIFT_PX };
 import type { Point2 } from "../ink/Smoothing";
 import { HANDLE_TOUCH_PX, type HandleInput } from "./LassoTransform";
+import { tl } from "../i18n/tl";
 
 /**
  * Attached ink on screen: the strip's Attach and Detach states, the outline round a selected group, the "Attached" label
@@ -20,17 +21,17 @@ import { HANDLE_TOUCH_PX, type HandleInput } from "./LassoTransform";
  */
 
 /**
- * EVERY USER-FACING STRING ATTACHED INK SHOWS, IN ONE PLACE. Drafts: Alan edits each one before it ships. No other
+ * EVERY USER-FACING STRING ATTACHED INK SHOWS, IN ONE PLACE. Drafts: each one is edited before it ships. No other
  * file writes these words; the strip's button labels and the toast read them from here.
  */
 export const ATTACH_STRINGS = {
 	/** The Attach button's hover words. The same button detaches. */
-	button: "Attach",
+	button: tl("Attach"),
 	/** The label on the one selected group, a word group or a paragraph group alike: the mark on its text shows which text. */
-	attached: "Attached",
-	/** The tag on a group that needs reattachment, beside its pin. Alan's placeholder; his later words replace it here. */
-	needs: "Drag the pin to the text",
-	noText: "No text under the ink",
+	attached: tl("Attached"),
+	/** The tag on a group that needs reattachment, beside its pin. A placeholder; final words replace it here. */
+	needs: tl("Drag the pin to the text"),
+	noText: tl("No text under the ink"),
 } as const;
 
 /** What Attach and Detach may do, as attachmentSelection answers it, from the follow's kept stroke-to-group map. */

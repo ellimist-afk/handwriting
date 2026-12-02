@@ -169,7 +169,7 @@ function fakePlugin(raw: unknown): FakePlugin {
 	plugin.settingsWriteAgain = false;
 	plugin.store = { useInkFolder: () => {}, load: () => null, schedule: () => {} };
 	plugin.pdfStore = { attachHost: () => {} };
-	plugin.app = { workspace: { onLayoutReady: () => {} } };
+	plugin.app = { workspace: { onLayoutReady: () => {} }, vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } } };
 	plugin.applyPaperTo = () => {};
 	plugin.applyPaper = () => {};
 	plugin.applyBooxMode = () => {};

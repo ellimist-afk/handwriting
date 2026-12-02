@@ -15,6 +15,7 @@ import { isOpaqueAttachment, liveAttachments, type AttachmentRecord } from "./In
 import { changesHanded, changesHandedTo, forgetHanded, handedGroups, unsavedChanges } from "./InlineInkStoreCommit";
 import { SLIDES_SIDECAR_SUFFIX } from "../slides/SlidesSections";
 import { ADOPTION_QUIET_MS, ADOPTION_RUN_GAP_MS, ADOPTION_STILL_FAILING, type ExternalAdoptionHeldReason, type ExternalAdoptionResult, INK_FILE_MISSING, inkFingerprint, type NoteRecord, InlineInkStore } from "./InlineInkStore";
+import { tl } from "../i18n/tl";
 
 declare module "./InlineInkStore" {
 	interface InlineInkStore {
@@ -29,6 +30,7 @@ declare module "./InlineInkStore" {
 		persist(path: string, rec: NoteRecord): void;
 		trackPersist(work: Promise<void>, label: string): void;
 		claim(path: string, rec: NoteRecord): Promise<void>;
+		claimNoteId(path: string): Promise<string | null>;
 		retryRefusedClaim(path: string): void;
 		snapshot(rec: NoteRecord): PageData | null;
 		schedule(rec: NoteRecord): void;
@@ -45,6 +47,8 @@ declare module "./InlineInkStore" {
 		isDuplicateLocked(path: string): boolean;
 		duplicateLockedOn(pageId: string): boolean;
 		handleDeclaimed(path: string): void;
+		heldOwnClaim(path: string): string | null;
+		rewriteOwnClaim(path: string, lookAgain: () => void): void;
 		carryOwnInk(path: string, rec: NoteRecord): void;
 		reassignPage(copyPath: string, newId: string, ownerPath: string): "rescheduled-owner" | "old-queue-orphaned";
 		scheduleLoaded(path: string, rec: NoteRecord): void;
@@ -81,9 +85,9 @@ function adoptionFound(this: InlineInkStore, path: string): void {
 }
 
 const TRANSIENT_NOTICE =
-	"Handwriting: this note's ink file could not be read yet. New ink on it is not saved until it loads.";
+	tl("Handwriting: this note's ink file could not be read yet. New ink on it is not saved until it loads.");
 
-const RESOLVED_NOTICE = "Handwriting: duplicate resolved. Ink on this note saves again.";
+const RESOLVED_NOTICE = tl("Handwriting: duplicate resolved. Ink on this note saves again.");
 
 function adoptionHeld(reason: ExternalAdoptionHeldReason): ExternalAdoptionResult {
 	return { outcome: "held", changed: false, reason };
@@ -643,8 +647,8 @@ async function clearWhenRead(store: InlineInkStore, path: string, rec: NoteRecor
 			// second later.
 			//
 			// QUIET WHILE IT IS STILL TRYING, then speak once if it does not
-			// recover (alan, 1.4.13: "then dont do a toast", "we dont
-			// wanna terrify them for no reason", then "yes the middle option").
+			// recover (1.4.13: no toast at first, so nobody is alarmed for
+			// no reason; of the options weighed, the middle one was chosen).
 			//
 			// A single failure is usually a sync client mid-transfer, and it
 			// is gone a second later. Telling the user then is alarming for
@@ -751,8 +755,8 @@ async function clearWhenRead(store: InlineInkStore, path: string, rec: NoteRecor
 		if (incomingRef !== undefined && incomingRef > 0) rec.fontRefPx = incomingRef;
 		rec.adoptionNoticed = false;
 		rec.adoptionFailingSince = null;
-		// NO NOTICE ON SUCCESS (alan, 1.4.13: "kill the second message
-		// definitely"). This is the ORDINARY path - it runs every time two
+		// NO NOTICE ON SUCCESS (1.4.13: the second message is removed
+		// outright). This is the ORDINARY path - it runs every time two
 		// devices touch the same note, which in a synced vault is routine - and
 		// it told the user so, naming two `.handwriting/` filenames they cannot
 		// browse to from Obsidian. Announcing that everything worked, with
@@ -889,14 +893,14 @@ async function clearWhenRead(store: InlineInkStore, path: string, rec: NoteRecor
 		if (rec.legacyLocked) {
 			this.noteOnce(
 				rec,
-				"Handwriting: this note has a canvas page from an older layout. Ink drawn on it in the editor is not saved."
+				tl("Handwriting: this note has a canvas page from an older layout. Ink drawn on it in the editor is not saved.")
 			);
 			return;
 		}
 		if (rec.futureLocked) {
 			this.noteOnce(
 				rec,
-				"Handwriting: this page was written by a newer version of Handwriting. Ink drawn on it is not saved."
+				tl("Handwriting: this page was written by a newer version of Handwriting. Ink drawn on it is not saved.")
 			);
 			return;
 		}
@@ -962,6 +966,17 @@ function tellClaimWatcher(tell: (watch: PageIdClaimWatcher) => void): void {
 	try { tell(claimWatcher); } catch (err) { console.error("[handwriting] page id claim watcher failed", err); }
 }
 
+/** A page id this session made for a note and wrote into it, and the times it was written back since. */
+interface OwnClaim { id: string; tries: number; writing: boolean }
+const ownClaims = new WeakMap<NoteRecord, OwnClaim>();
+/** How many times one note's id is written back in a session. */
+const OWN_CLAIM_TRIES = 3;
+
+/** Says once that the note's page id could not be written. */
+function sayIdNotWritten(store: InlineInkStore, rec: NoteRecord): void {
+	store.noteOnce(rec, tl("Handwriting: could not write the page id into this note, so its ink is not being saved."));
+}
+
 	async function claim(this: InlineInkStore, path: string, rec: NoteRecord): Promise<void> {
 		if (!this.host) return;
 		const proposed = newPageId();
@@ -973,18 +988,29 @@ function tellClaimWatcher(tell: (watch: PageIdClaimWatcher) => void): void {
 				rec.futureLocked = true;
 				this.noteOnce(
 					rec,
-					"Handwriting: this note declares a newer Handwriting format. Ink drawn on it is not saved."
+					tl("Handwriting: this note declares a newer Handwriting format. Ink drawn on it is not saved.")
 				);
 				return;
 			}
 			rec.pageId = result.pageId;
 			written = result.pageId === proposed;
+			if (written) ownClaims.set(rec, { id: proposed, tries: 0, writing: false });
 			if (result.pageId !== proposed) {
 				// The file already had an id we did not see at load (another
 				// pane, another device, a cold metadata cache). Its sidecar may
 				// hold ink; merge it BEFORE our first write can overwrite it.
 				const before = shownBeforeRead(this, path, rec);
-				await this.adoptSidecar(rec, result.pageId);
+				try {
+					await this.adoptSidecar(rec, result.pageId);
+				} catch (readErr) {
+					// A read that threw holds the note, as a rejected load does, and says so unless a duplicate lock already did.
+					this.holdUnreadQuietly(rec);
+					if (!rec.duplicateLocked) this.noticeTransient(rec);
+					console.error("[handwriting] inline claim failed", readErr);
+					return;
+				}
+				// A read that answered "not read yet" holds the stroke that started this claim: said now, unless duplicate-locked.
+				if (!rec.duplicateLocked && rec.damagedLocked && rec.damageSilent) this.noticeTransient(rec);
 				// The panes on the note were never told this file: its strokes, its groups, its font size. A note deleted, or its
 				// path taken by another note, while the file was read is told nothing.
 				const now = pathNow(this, path, rec);
@@ -997,15 +1023,72 @@ function tellClaimWatcher(tell: (watch: PageIdClaimWatcher) => void): void {
 				rec.claimRefused = true;
 				this.noteOnce(
 					rec,
-					"Handwriting: Obsidian cannot read this note's frontmatter, so its ink is not being saved. Fix the frontmatter to save it."
+					tl("Handwriting: Obsidian cannot read this note's frontmatter, so its ink is not being saved. Fix the frontmatter to save it.")
 				);
 				return;
 			}
 			console.error("[handwriting] inline claim failed", err);
-			this.noteOnce(rec, "Handwriting: could not write the page id into this note, so its ink is not being saved.");
+			sayIdNotWritten(this, rec);
 		} finally {
 			tellClaimWatcher((watch) => watch.after(path, proposed, written));
 		}
+	}
+
+	/** The page id this session wrote into the note and still holds ink under, or null. */
+	function heldOwnClaim(this: InlineInkStore, path: string): string | null {
+		const rec = this.byPath.get(path), own = rec && ownClaims.get(rec);
+		if (!rec || !own || rec.pageId !== own.id || rec.duplicateLocked || rec.strokes.length === 0) return null;
+		return own.id;
+	}
+
+	/** The note no longer shows the id this session wrote into it: write the same id back, a set number of times, then say so once. A try that left the id out of the note calls `lookAgain`. */
+	function rewriteOwnClaim(this: InlineInkStore, path: string, lookAgain: () => void): void {
+		const rec = this.byPath.get(path), own = rec && ownClaims.get(rec);
+		if (!this.host || !rec || !own || own.writing || this.heldOwnClaim(path) === null) return;
+		if (own.tries >= OWN_CLAIM_TRIES) {
+			sayIdNotWritten(this, rec);
+			return;
+		}
+		own.tries++;
+		own.writing = true;
+		let written = false;
+		let spent = true;
+		tellClaimWatcher((watch) => watch.before(path, own.id));
+		const write = this.host.claimId(path, own.id).then(
+			(result) => {
+				const ours = result.pageId === own.id && result.futureVersion === undefined;
+				// The note's file held the id all along: not a try.
+				if (ours && result.written === false) spent = false;
+				else written = ours;
+			},
+			(err) => {
+				// A block that cannot be read now may still hold the id: not a try.
+				if (err instanceof UnreadableFrontmatterError) spent = false;
+				else console.error("[handwriting] writing the page id back failed", err);
+			}
+		).finally(() => {
+			own.writing = false;
+			if (!spent) own.tries--;
+			tellClaimWatcher((watch) => watch.after(path, own.id, written));
+			// A try that left the id out of the note is looked at again.
+			if (spent && !written) lookAgain();
+		});
+		this.trackPersist(write, `save inline ink after claiming ${path}`);
+	}
+
+	/** Claims a page id for a loaded open note that has none yet, returning the id or null. */
+	async function claimNoteId(this: InlineInkStore, path: string): Promise<string | null> {
+		const rec = this.byPath.get(path);
+		if (!this.host || !rec || rec.pageId !== null || rec.load !== "yes" || rec.loadInFlight !== null) return null;
+		if (rec.claimInFlight !== null || rec.claimRefused) return null;
+		if (rec.damagedLocked || rec.legacyLocked || rec.futureLocked || rec.duplicateLocked || rec.strokes.length > 0) return null;
+		const run = this.claim(path, rec).finally(() => {
+			if (rec.claimInFlight === run) rec.claimInFlight = null;
+		});
+		rec.claimInFlight = run;
+		await run;
+		if (this.byPath.get(path) !== rec) return null;
+		return rec.pageId;
 	}
 
 	/** Obsidian can read the note's frontmatter again: claim now and save what was held. */
@@ -1193,7 +1276,7 @@ function tellClaimWatcher(tell: (watch: PageIdClaimWatcher) => void): void {
 		rec.duplicateLocked = true;
 		this.noteOnce(
 			rec,
-			`Handwriting: this note and "${otherPath}" carry the same handwriting-page-id, so they point at the same ink file. Ink on both is read-only until that is resolved. Delete the handwriting-page-id line from the copy (its next stroke gets a fresh id), or delete one of the notes.`
+			tl("Handwriting: this note and \"{otherPath}\" carry the same handwriting-page-id, so they point at the same ink file. Ink on both is read-only until that is resolved. Delete the handwriting-page-id line from the copy (its next stroke gets a fresh id), or delete one of the notes.", { otherPath })
 		);
 	}
 
@@ -1400,6 +1483,7 @@ export function installInlineInkStorePersist(proto: InlineInkStore): void {
 		persist,
 		trackPersist,
 		claim,
+		claimNoteId,
 		retryRefusedClaim,
 		snapshot,
 		schedule,
@@ -1416,6 +1500,8 @@ export function installInlineInkStorePersist(proto: InlineInkStore): void {
 		isDuplicateLocked,
 		duplicateLockedOn,
 		handleDeclaimed,
+		heldOwnClaim,
+		rewriteOwnClaim,
 		carryOwnInk,
 		reassignPage,
 		scheduleLoaded,

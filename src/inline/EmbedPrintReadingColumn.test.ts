@@ -102,7 +102,12 @@ function stroke(id: string, x0: number, x1: number): InkStroke {
 	} as InkStroke;
 }
 
-type Style = Record<string, string | undefined> & { removeProperty(p: string): void };
+type Style = Record<string, string | undefined> & {
+	removeProperty(p: string): void;
+	getPropertyValue(p: string): string;
+	getPropertyPriority(p: string): string;
+	setProperty(p: string, v: string, priority?: string): void;
+};
 
 class FEl {
 	readonly attrs = new Map<string, string>();
@@ -110,6 +115,16 @@ class FEl {
 	readonly style: Style = Object.assign({} as Record<string, string | undefined>, {
 		removeProperty(this: Record<string, string | undefined>, p: string): void {
 			delete this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())];
+		},
+		getPropertyValue(this: Record<string, string | undefined>, p: string): string {
+			return this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] ?? "";
+		},
+		// No priority kept: these cells read values only.
+		getPropertyPriority(): string {
+			return "";
+		},
+		setProperty(this: Record<string, string | undefined>, p: string, v: string): void {
+			this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] = v;
 		},
 	});
 	parentElement: FEl | null = null;

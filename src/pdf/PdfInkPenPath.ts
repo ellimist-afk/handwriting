@@ -26,6 +26,7 @@ import { pageAt, PageBox, toPagePoint } from "./PageMap";
 import { scrollerSizeOf } from "./PageBand";
 import { installMethods } from "../inline/InstallMethods";
 import { freshPdfTraceState, isTypingTarget, pdfPenWidth, pointerScale, type ReticleOutcome, type WetPair, type PdfInkController } from "./PdfInkController";
+import { tl } from "../i18n/tl";
 
 declare module "./PdfInkController" {
 	interface PdfInkController {
@@ -44,6 +45,8 @@ declare module "./PdfInkController" {
 	}
 }
 
+/** How far (screen px) a pen may wander and still be holding for a shape snap, as on a note. */
+export const SNAP_HOLD_PX = 4;
 
 	// ---- pen ----------------------------------------------------------------
 
@@ -112,7 +115,7 @@ declare module "./PdfInkController" {
 			if (!this.warnedNoViewer) {
 				this.warnedNoViewer = true;
 				this.notify(
-					"Handwriting: this PDF pane is not ready for ink - click the page once, or reopen the file."
+					tl("Handwriting: this PDF pane is not ready for ink - click the page once, or reopen the file.")
 				);
 			}
 			return;
@@ -131,7 +134,7 @@ declare module "./PdfInkController" {
 		if (!this.documentId()) {
 			if (!this.warnedNoId) {
 				this.warnedNoId = true;
-				this.notify("Handwriting: still identifying this PDF, ink starts in a moment");
+				this.notify(tl("Handwriting: still identifying this PDF, ink starts in a moment"));
 			}
 			return;
 		}
@@ -159,7 +162,7 @@ declare module "./PdfInkController" {
 		if (this.rotated.has(box.pageNumber) || (turn !== null && turn !== 0 && intent !== "pan")) {
 			if (!this.warnedRotated.has(box.pageNumber)) {
 				this.warnedRotated.add(box.pageNumber);
-				this.notify("Handwriting: ink on a rotated PDF page is not supported");
+				this.notify(tl("Handwriting: ink on a rotated PDF page is not supported"));
 			}
 			return;
 		}
@@ -168,7 +171,7 @@ declare module "./PdfInkController" {
 		if (intent !== "ink" && intent !== "pan" && (!this.inkReady() || this.openingCarries())) {
 			if (!this.warnedInkNotReady) {
 				this.warnedInkNotReady = true;
-				this.notify("Handwriting: this PDF's ink is not ready - try again in a moment");
+				this.notify(tl("Handwriting: this PDF's ink is not ready - try again in a moment"));
 			}
 			return;
 		}
@@ -191,8 +194,11 @@ declare module "./PdfInkController" {
 		// sample has not acted on anything, and taking the keyboard away from
 		// wherever it was would be a theft that bought nothing.
 		const priorFocus = scroller.ownerDocument?.activeElement;
-		// The find bar may live outside the scroll container but inside this pane.
-		if (!(isTypingTarget(priorFocus ?? null) && this.root.contains?.(priorFocus ?? null))) {
+		// Only the viewer's find bar keeps the keys through a stroke; every other typing target hands them to the pen.
+		const typing = isTypingTarget(priorFocus ?? null);
+		if (!(typing && this.root.contains?.(priorFocus ?? null) && priorFocus?.closest?.(".pdf-findbar"))) {
+			// A typing target inside the scroller lets go of focus first.
+			if (typing && scroller.contains?.(priorFocus ?? null)) (priorFocus as HTMLElement).blur?.();
 			stripPenFocus(scroller);
 			if (this.focusBinding?.scroller === scroller && priorFocus !== scroller && scroller.ownerDocument?.activeElement === scroller) {
 				this.focusBinding.priorFocus = priorFocus as HTMLElement | null;
@@ -210,6 +216,10 @@ declare module "./PdfInkController" {
 		const strokePageEl = this.pageElement(scroller, box.pageNumber);
 		if (strokePageEl) this.attachPair(strokePageEl, box);
 		this.mouseStroke = ev?.pointerType === "mouse";
+		this.snapPen = ev?.pointerType === "pen";
+		this.snapMoveT = sample.timestamp;
+		this.snapMoveX = sample.x;
+		this.snapMoveY = sample.y;
 		// Under a pen the dot comes off at contact: the hand is at the nib
 		// and a dot under it reads as a smudge. Under a mouse the dot IS the
 		// nib, so it stays on and follows the ink instead.
@@ -243,7 +253,7 @@ declare module "./PdfInkController" {
 			return;
 		}
 		// A BARE tip landing inside an active selection drags it - onenote's
-		// grammar (alan, 2026-08-27), which the note surface has had since the
+		// grammar (2026-08-27), which the note surface has had since the
 		// ruling and this surface never got. Here the only ways into a drag
 		// were the side button and the toolbar's lasso mode, so a tip that
 		// landed on ink the user had just selected drew a stroke straight
@@ -272,7 +282,7 @@ declare module "./PdfInkController" {
 		// Pan and space, before anything inks. Both buttons are on this
 		// surface's strip and both modes silently DREW here - a control that
 		// looks alive and does the wrong thing is worse than one that is
-		// missing (alan, 2026-08-30). Pan drags the viewer's own scroller;
+		// missing (2026-08-30). Pan drags the viewer's own scroller;
 		// space is refused with the reason, because a pdf page cannot grow.
 		if (intent === "pan") {
 			this.clearSelection();
@@ -311,7 +321,7 @@ declare module "./PdfInkController" {
 			if (this.spaceIds.length === 0) {
 				// A gesture that moves nothing is indistinguishable from a
 				// broken one; the note surface paid hardware time to learn it.
-				this.notify("Handwriting: no ink below the line");
+				this.notify(tl("Handwriting: no ink below the line"));
 				return;
 			}
 			// Drawn under the pen, which is where it cuts: a row the line
@@ -353,8 +363,8 @@ declare module "./PdfInkController" {
 			// "size follows the mode, the way it does on a note". It did, on
 			// HOVER. Nothing called it once the pen was DOWN, so the 1000ms
 			// watchdog fired mid-erase and took the ring away: the eraser
-			// worked and you could not see what it was about to take (alan,
-			// hardware, 2026-09-03, checklist item 5 on a PDF).
+			// worked and you could not see what it was about to take
+			// (hardware, 2026-09-03, checklist item 5 on a PDF).
 			//
 			// No pointerType: the hardware and pen-seen claims belong to the
 			// hover and the pen-down that already happened, not to every
@@ -382,7 +392,7 @@ declare module "./PdfInkController" {
 			// cancelled against the renderer's, so a stroke was `baseWidth`
 			// css px at the instant it was drawn and nothing else. Drawn zoomed
 			// to 3x it stored a third of a nib, so it was a hairline while you
-			// wrote it and still a hairline zoomed back out (alan, hardware,
+			// wrote it and still a hairline zoomed back out (hardware,
 			// 2026-09-04). A FIXED reference keeps the width constant in page
 			// points, which is what "stored in page units" was always meant to
 			// say: ink weighs the same on the page whatever zoom it was laid
@@ -618,6 +628,12 @@ declare module "./PdfInkController" {
 		// pen draw, which is a real, honest outcome and not a skip.
 		let lastDrawOutcome: ReticleOutcome | null = null;
 		for (const s of samples) {
+			// The hold a shape snap asks for, in sample px: screen px at every zoom.
+			if (Math.hypot(s.x - this.snapMoveX, s.y - this.snapMoveY) > SNAP_HOLD_PX) {
+				this.snapMoveT = s.timestamp;
+				this.snapMoveX = s.x;
+				this.snapMoveY = s.y;
+			}
 			const content = this.toContent(s, scroller);
 			// Converted against the STROKE'S page, whatever page the sample is
 			// over now. A descender that runs past the page edge belongs to the
@@ -741,7 +757,7 @@ declare module "./PdfInkController" {
 		// px directly: TailRenderer.draw has no camera (drawHead converts
 		// for itself; draw does not), so handing it page units painted the
 		// tail at 1/scale toward the page corner - the tiny stray dot
-		// up-left of every pen contact (alan, 2026-08-31).
+		// up-left of every pen contact (2026-08-31).
 		this.predLastTail = result.points.map((s) => ({ ...s, x: s.x / scale, y: s.y / scale }));
 		if (result.suppressed || result.points.length === 0) {
 			this.metrics.recordTailSuppressed();
@@ -765,8 +781,8 @@ declare module "./PdfInkController" {
 	 * it is right now, so during a zoom the two disagree. Converting input
 	 * with one and drawing with the other put the ink where the pointer USED
 	 * to be - an offset that grew with how far the zoom had moved and then
-	 * healed itself once the viewer settled and the two agreed again (alan,
-	 * on hardware, 2026-08-30).
+	 * healed itself once the viewer settled and the two agreed again (on
+	 * hardware, 2026-08-30).
 	 *
 	 * The fallback is the viewer's own number, for a page whose size in
 	 * points has not been measured yet. That page has never been painted, so
@@ -797,7 +813,7 @@ declare module "./PdfInkController" {
 	 * Ungated on `head()`, deliberately: the smoother has nothing to report
 	 * at pen-down, and with smoothing off (boox) it never will. The segment
 	 * is the contact point to itself, and the width is `contactHalfWidth` -
-	 * the shaped width floored at the nib (alan, 2026-09-02), so a light tap
+	 * the shaped width floored at the nib (2026-09-02), so a light tap
 	 * draws the nib rather than the 12% sliver the shaper resets to.
 	 */
 	function drawContact(this: PdfInkController, pair: WetPair, cam: CameraState, point: InkPoint): void {

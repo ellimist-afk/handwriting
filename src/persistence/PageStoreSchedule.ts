@@ -3,17 +3,19 @@
  * They are methods of PageStore, installed on its prototype when PageStore.ts loads.
  */
 import { ensureFolder } from "./InkFolder";
-import { PageData, parsePage, serializePage } from "../model/PageData";
+import { emptyPage, PageData, parsePage, serializePage } from "../model/PageData";
 import { isOpaqueAttachment } from "../inline/InkAttachments";
 import { runDetached } from "../util/Detached";
 import { installMethods } from "../inline/InstallMethods";
 import { contentStamp, folderOf, MAX_DIRTY_MS, type PageWriter, type PageStore } from "./PageStore";
+import { ownWriteStampOf } from "./PageStoreWrite";
 
 /**
  * Where keepAsideUnder put the old id's file. `stamp`, on a move that made it the new id's live file: the content stamp
  * (contentStamp) of the exact text that move wrote there, for a later round of the same move to pass back as `own`.
+ * `copied`, on a copy: the old file's text it copied. `joined`: the note open under the new id took the old page's strokes.
  */
-export type KeptAside = { kind: "moved"; to: string; stamp?: string } | { kind: "absent" } | { kind: "held" };
+export type KeptAside = { kind: "moved"; to: string; stamp?: string; copied?: string; joined?: true } | { kind: "absent" } | { kind: "held" };
 
 declare module "./PageStore" {
 	interface PageStore {
@@ -33,10 +35,18 @@ declare module "./PageStore" {
 		flush(): Promise<void>;
 		beginFlush(pageId: string | null): () => void;
 		flushingPage(pageId: string): boolean;
-		keepAsideUnder(oldId: string, newId: string, own?: string, named?: () => boolean): Promise<KeptAside>;
-		keepAsideUnderNow(oldId: string, newId: string, own?: string): Promise<KeptAside>;
+		keepAsideUnder(oldId: string, newId: string, own?: string, named?: () => boolean, copy?: boolean): Promise<KeptAside>;
+		keepAsideUnderNow(oldId: string, newId: string, own?: string, copy?: boolean): Promise<KeptAside>;
+		readOldPage(oldId: string): Promise<OldPage>;
+		/** Old ids whose remembered move (movedIds) is a copy, with the id each went to. */
+		copyMoves?: Map<string, string>;
+		/** Per old id this session copied to the new id's live file: the id it went to, and the stamps of the old file's text then and of the copy written. */
+		copiedFrom?: Map<string, { to: string; stamp: string; written: string }>;
 	}
 }
+
+/** The old id's page as readOldPage found it: still queued, no file, or its text; `onlyStrokes`: it holds only strokes. */
+export type OldPage = { kind: "held" } | { kind: "absent" } | { kind: "read"; text: string; onlyStrokes: boolean };
 
 const DEBOUNCE_MS = 700;
 
@@ -499,6 +509,94 @@ const DEBOUNCE_MS = 700;
 		return true;
 	}
 
+	/** A page file's text as its top-level object, or null when it does not parse as one. */
+	function pageObject(text: string): Record<string, unknown> | null {
+		try {
+			const parsed: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	/** The tmp name only a move or copy from `oldId` writes beside `final`. */
+	function tmpFrom(final: string, oldId: string): string {
+		return `${final.replace(/\.json$/, "")}+from-${oldId}.json.tmp`;
+	}
+
+	/** Renames `tmp` to the new id's live path `to`, last, moving what sits there aside first or removing it when it is `mine`. */
+	async function replaceLive(store: PageStore, to: string, tmp: string, written: string, newId: string, mine: string | undefined, byCopy: boolean): Promise<void> {
+		const adapter = store.app.vault.adapter;
+		if (await adapter.exists(to)) {
+			const lst = await adapter.stat(to).catch(() => null);
+			const live = await store.freeConflictPath(to, lst?.mtime ?? 0);
+			await adapter.rename(to, live);
+			const cur = mine === undefined ? null : await adapter.read(live).catch(() => null);
+			if (cur !== null && contentStamp(cur) === mine && (byCopy || holdsEverything(cur, written, newId))) await adapter.remove(live);
+		}
+		// Anything at the live path now landed after that move: it is kept the same way. A file landing after this check
+		// makes the rename below fail (the vault adapter refuses an existing destination), and the copies made so far keep
+		// every byte.
+		if (await adapter.exists(to)) {
+			const lst = await adapter.stat(to).catch(() => null);
+			await adapter.rename(to, await store.freeConflictPath(to, lst?.mtime ?? 0));
+		}
+		try {
+			await adapter.rename(tmp, to);
+		} catch (err) {
+			await adapter.remove(tmp).catch(() => undefined);
+			throw err;
+		}
+	}
+
+	/** Writes the old id's bytes `text` as a listed copy beside `final`, unless already there; returns where the bytes are. */
+	async function copiedBeside(store: PageStore, final: string, mtime: number, text: string, oldId: string, newId: string): Promise<string> {
+		const adapter = store.app.vault.adapter;
+		const raw = pageObject(text);
+		if (raw !== null && (await adapter.read(final).catch(() => null)) === JSON.stringify({ ...raw, pageId: newId })) return final;
+		const base = `${final.replace(/\.json$/, "")}.conflict-${mtime}`;
+		for (let n = 1; ; n++) {
+			const name = n === 1 ? `${base}.json` : `${base}-${n}.json`;
+			if (!(await adapter.exists(name))) break;
+			if ((await adapter.read(name).catch(() => null)) === text) return name;
+		}
+		await ensureFolder(adapter, folderOf(final));
+		const to = await store.freeConflictPath(final, mtime);
+		const tmp = tmpFrom(final, oldId);
+		await adapter.write(tmp, text);
+		try {
+			await adapter.rename(tmp, to);
+		} catch (err) {
+			await adapter.remove(tmp).catch(() => undefined);
+			throw err;
+		}
+		return to;
+	}
+
+	/** The old id's page as it is on disk, its queued save written first; nothing is moved, rewritten or removed. */
+	async function readOldPage(this: PageStore, oldId: string): Promise<OldPage> {
+		const end = this.beginFlush(oldId);
+		const moving = (this.moving ??= new Map());
+		moving.set(oldId, (moving.get(oldId) ?? 0) + 1);
+		try {
+			this.clearTimers(oldId);
+			await this.writePending(oldId);
+			if (this.pending.has(oldId)) return { kind: "held" };
+			return await this.chain(oldId, async (): Promise<OldPage> => {
+				const old = await this.findSidecar(oldId);
+				if (!old.found) return { kind: "absent" };
+				const text = await this.app.vault.adapter.read(old.path);
+				const strokesOnly = serializePage({ ...emptyPage(oldId), strokes: parsePage(text, oldId).data.strokes });
+				return { kind: "read", text, onlyStrokes: holdsEverything(text, strokesOnly, oldId) };
+			});
+		} finally {
+			const left = (moving.get(oldId) ?? 1) - 1;
+			if (left > 0) moving.set(oldId, left);
+			else moving.delete(oldId);
+			end();
+		}
+	}
+
 	/**
 	 * A note open here now names `newId`, an id the other device gave it, and
 	 * the ink this device drew sits in `oldId`'s file. Nothing names that file
@@ -527,19 +625,22 @@ const DEBOUNCE_MS = 700;
 	 * page. Changed since, by another device or a sync
 	 * tool, it is kept and the old file set beside it. No stamp to compare
 	 * keeps it too.
+	 * `copy`: the old file is read where it is and copied, and stays under its name.
 	 */
 	async function keepAsideUnder(this: PageStore,
 		oldId: string,
 		newId: string,
 		own?: string,
-		named?: () => boolean
+		named?: () => boolean,
+		copy?: boolean
 	): Promise<KeptAside> {
 		const end = this.beginFlush(oldId);
 		// `??=`: a unit rig built with Object.create never runs the field initialisers.
 		const moving = (this.moving ??= new Map());
 		moving.set(oldId, (moving.get(oldId) ?? 0) + 1);
 		try {
-			const kept = await this.keepAsideUnderNow(oldId, newId, own);
+			const copying = copy ?? (this.copyMoves?.get(oldId) === newId && this.movedIds?.get(oldId)?.to === newId);
+			const kept = await this.keepAsideUnderNow(oldId, newId, own, copying);
 			// Remembered for a save that lands under the old id later (writePending): the round's own stamp, or, when this
 			// round set the file beside the live one as a copy, the stamp an earlier round of the same move left there. `named`
 			// is kept with it: writePending follows the move only while no note names the old id.
@@ -548,6 +649,8 @@ const DEBOUNCE_MS = 700;
 				const before = movedIds.get(oldId);
 				const stamp = kept.stamp ?? (before?.to === newId ? before.stamp : undefined);
 				movedIds.set(oldId, { to: newId, named, ...(stamp !== undefined ? { stamp } : {}) });
+				if (copying) (this.copyMoves ??= new Map()).set(oldId, newId);
+				else this.copyMoves?.delete(oldId);
 			}
 			return kept;
 		} finally {
@@ -561,7 +664,8 @@ const DEBOUNCE_MS = 700;
 	async function keepAsideUnderNow(this: PageStore,
 		oldId: string,
 		newId: string,
-		own?: string
+		own?: string,
+		copy = false
 	): Promise<KeptAside> {
 		this.clearTimers(oldId);
 		await this.writePending(oldId);
@@ -570,11 +674,44 @@ const DEBOUNCE_MS = 700;
 		return this.chain(oldId, async () => {
 			const old = await this.findSidecar(oldId);
 			if (!old.found) return { kind: "absent" as const };
+			// Whether the new id is pinned, read before resolveFor reads the pin.
+			const pinned = this.resolved.has(newId);
 			const target = await this.resolveFor(newId);
-			// The new id's live file is still what an earlier round of this move wrote there.
-			const ours = target.found && own !== undefined && (await liveStamp(adapter, target.path)) === own;
+			// Where the new id's file goes: its own file or pin, else the folder the old file was found in.
+			const home = target.found || pinned ? target.path : this.pathIn(folderOf(old.path), newId);
+			// The new id's live file is still an earlier round's own, or the file this session copied the old id's from.
+			const source = this.copiedFrom?.get(newId);
+			const back = own === undefined && source !== undefined && source.to === oldId ? source : undefined;
+			const mine = own ?? back?.stamp;
+			const ours = target.found && mine !== undefined && (await liveStamp(adapter, target.path)) === mine;
+			// Going back, the old id's bytes replace that file unjudged only while they are this session's copy or its own save.
+			const placed = (text: string): boolean => back !== undefined && [back.written, ownWriteStampOf(this, oldId)].includes(contentStamp(text));
+			// Any other bytes going back leave that file under its name unless they hold everything in it.
+			const keepsTarget = async (text: string, written: string): Promise<boolean> =>
+				ours && back !== undefined && !placed(text) && !holdsEverything((await adapter.read(target.path).catch(() => null)) ?? "", written, newId);
 			let to: string;
 			let stamp: string | undefined;
+			if (copy) {
+				// The old file stays under its name; its copy becomes the new id's live file, or a listed copy beside it.
+				const text = await adapter.read(old.path);
+				const st = await adapter.stat(old.path).catch(() => null);
+				const raw = pageObject(text);
+				const written = raw === null ? null : JSON.stringify({ ...raw, pageId: newId });
+				if ((target.found && !ours) || written === null || (await keepsTarget(text, written))) {
+					to = await copiedBeside(this, target.path, st?.mtime ?? 0, text, oldId, newId);
+				} else {
+					to = target.path;
+					stamp = contentStamp(written);
+					await ensureFolder(adapter, folderOf(to));
+					const tmp = tmpFrom(to, oldId);
+					await adapter.write(tmp, written);
+					await replaceLive(this, to, tmp, written, newId, mine, placed(text));
+					// Only a copy that became the new id's live file is remembered: a copy beside it leaves that file another's.
+					(this.copiedFrom ??= new Map()).set(oldId, { to: newId, stamp: contentStamp(text), written: stamp });
+				}
+				if (back !== undefined && ours) this.copiedFrom?.delete(newId);
+				return { kind: "moved" as const, to, ...(stamp !== undefined ? { stamp } : {}), copied: text };
+			}
 			if (target.found && !ours) {
 				const st = await adapter.stat(old.path).catch(() => null);
 				to = await this.freeConflictPath(target.path, st?.mtime ?? 0);
@@ -587,28 +724,25 @@ const DEBOUNCE_MS = 700;
 				// a listed copy of the new page whatever happens next. Read in
 				// place and removed in place, a sync write landing in between was
 				// deleted.
-				await ensureFolder(adapter, folderOf(target.path));
+				await ensureFolder(adapter, folderOf(home));
 				const st = await adapter.stat(old.path).catch(() => null);
-				const aside = await this.freeConflictPath(target.path, st?.mtime ?? 0);
+				const aside = await this.freeConflictPath(home, st?.mtime ?? 0);
 				await adapter.rename(old.path, aside);
 				// It becomes the new id's page, so it declares the new id: a
 				// reload under the new path reads the id the note names. Only
 				// that one top-level value changes.
 				const text = await adapter.read(aside);
-				let raw: Record<string, unknown> | null = null;
-				try {
-					const parsed: unknown = JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text);
-					if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) raw = parsed as Record<string, unknown>;
-				} catch {
-					raw = null;
-				}
+				const raw = pageObject(text);
 				if (raw === null) {
 					// Bytes that do not parse are never rewritten: they stay as
 					// they are, the copy beside where the new page will live, so
 					// the note can follow its id and nothing is lost.
 					to = aside;
+				} else if (await keepsTarget(text, JSON.stringify({ ...raw, pageId: newId }))) {
+					// The file the id goes back to stays under its name, and these bytes are the listed copy beside it.
+					to = aside;
 				} else {
-					to = target.path;
+					to = home;
 					raw.pageId = newId;
 					const written = JSON.stringify(raw);
 					// The stamp of what this round wrote, never of what a look after the write finds: a file another device lands
@@ -622,40 +756,24 @@ const DEBOUNCE_MS = 700;
 					// id's own tmp was shared with a save of the new id, which
 					// runs on another queue: its bytes were renamed into place
 					// here and the old ink's copy then removed.
-					const tmp = `${to.replace(/\.json$/, "")}+from-${oldId}.json.tmp`;
+					const tmp = tmpFrom(to, oldId);
 					await adapter.write(tmp, written);
-					// The new id's live file now, moved aside and judged by those
-					// bytes: an earlier round's own file (`own`) is removed only
-					// when the text taking its place holds everything in it this
-					// build can name (holdsEverything); that file with anything the
-					// new text lacks, and any other revision, stays as a copy
-					// beside the new page.
-					if (await adapter.exists(to)) {
-						const lst = await adapter.stat(to).catch(() => null);
-						const live = await this.freeConflictPath(to, lst?.mtime ?? 0);
-						await adapter.rename(to, live);
-						const cur = own === undefined ? null : await adapter.read(live).catch(() => null);
-						if (cur !== null && contentStamp(cur) === own && holdsEverything(cur, written, newId)) await adapter.remove(live);
-					}
-					// Anything at the live path now landed after that move: it is
-					// kept the same way. A file landing after this check makes the
-					// rename below fail (the vault adapter refuses an existing
-					// destination), and the copies made so far keep every byte.
-					if (await adapter.exists(to)) {
-						const lst = await adapter.stat(to).catch(() => null);
-						await adapter.rename(to, await this.freeConflictPath(to, lst?.mtime ?? 0));
-					}
-					await adapter.rename(tmp, to);
+					// On the device before the live file or the old ink's copy goes (flushToDisk).
+					const flushed = this.flushToDisk(tmp);
+					if (flushed) await flushed;
+					// The new id's live file now, moved aside and judged by those bytes (replaceLive).
+					await replaceLive(this, to, tmp, written, newId, mine, placed(text));
 					// The copy holds exactly the bytes just written under the new id.
 					await adapter.remove(aside);
 				}
 			}
+			if (back !== undefined && ours) this.copiedFrom?.delete(newId);
 			// A revision of the old id's file that landed after the move took it
 			// would sit where nothing names it: it is set beside the new page too.
 			if (await adapter.exists(old.path)) {
 				const lst = await adapter.stat(old.path).catch(() => null);
-				await ensureFolder(adapter, folderOf(target.path));
-				await adapter.rename(old.path, await this.freeConflictPath(target.path, lst?.mtime ?? 0));
+				await ensureFolder(adapter, folderOf(home));
+				await adapter.rename(old.path, await this.freeConflictPath(home, lst?.mtime ?? 0));
 			}
 			// The old id's file is gone from where this store pinned it.
 			this.resolved.delete(oldId);
@@ -691,5 +809,6 @@ export function installPageStoreSchedule(proto: PageStore): void {
 		flushingPage,
 		keepAsideUnder,
 		keepAsideUnderNow,
+		readOldPage,
 	});
 }

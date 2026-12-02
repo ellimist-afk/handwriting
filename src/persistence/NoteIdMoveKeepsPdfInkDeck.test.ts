@@ -404,6 +404,7 @@ describe("an open presentation on a note that names a PDF's id, its id line edit
 		const { v, pdf } = await noteOnPdfId();
 		const { deck, show } = await v.present(NOTE);
 		expect(deckModel(deck).map((s) => s.id), "precondition: the deck shows the note's Slides ink saved under the PDF's id").toEqual(["drawn-here"]);
+		const pdfSlides = v.adapter.files.get(sidecarPath(slidesSidecarId(P)));
 		await editId(v, NOTE, EDITED);
 		expect(inlineInk.pageIdOf(NOTE), "precondition: the note followed its new id").toBe(EDITED);
 		expect.soft(deckModel(deck).map((s) => s.id), "the deck's own Slides ink left the screen").toEqual(["drawn-here"]);
@@ -412,7 +413,7 @@ describe("an open presentation on a note that names a PDF's id, its id line edit
 		expect(local, "precondition: the stroke is on the deck").toBeDefined();
 		await v.closeAndFlush();
 		expect.soft(onDisk(v.adapter, slidesSidecarId(EDITED))?.sort() ?? [], "the deck's ink is not in the new id's Slides file").toEqual(["drawn-here", local!.id].sort());
-		expect.soft(v.adapter.files.has(sidecarPath(slidesSidecarId(P))), "a Slides file is left under the PDF's id").toBe(false);
+		expect.soft(v.adapter.files.get(sidecarPath(slidesSidecarId(P))), "the note's Slides file under the PDF's id is not under its name as it was").toBe(pdfSlides);
 		expect.soft(v.adapter.files.get(sidecarPath(P)), "the PDF's ink file changed").toBe(pdf);
 	});
 
@@ -424,6 +425,7 @@ describe("an open presentation on a note that names a PDF's id, its id line edit
 		expect(before, "precondition: the stroke is on the deck").toBeDefined();
 		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
 		expect(onDisk(v.adapter, slidesSidecarId(P))?.sort(), "precondition: the stroke is saved under the PDF id's Slides name").toEqual(["drawn-here", before!.id].sort());
+		const pdfSlides = v.adapter.files.get(sidecarPath(slidesSidecarId(P)));
 		await editId(v, NOTE, EDITED);
 		expect(inlineInk.pageIdOf(NOTE), "precondition: the note followed its new id").toBe(EDITED);
 		expect.soft(deckModel(deck).map((s) => s.id).sort(), "the deck's own Slides ink left the screen").toEqual(["drawn-here", before!.id].sort());
@@ -432,7 +434,7 @@ describe("an open presentation on a note that names a PDF's id, its id line edit
 		expect.soft(deckModel(deck).map((s) => s.id), "undo did not take back the stroke drawn before the change").toEqual(["drawn-here"]);
 		await v.closeAndFlush();
 		expect.soft(onDisk(v.adapter, slidesSidecarId(EDITED)) ?? [], "the undo was not saved under the new id").toEqual(["drawn-here"]);
-		expect.soft(v.adapter.files.has(sidecarPath(slidesSidecarId(P))), "a Slides file is left under the PDF's id").toBe(false);
+		expect.soft(v.adapter.files.get(sidecarPath(slidesSidecarId(P))), "the note's Slides file under the PDF's id is not under its name as it was").toBe(pdfSlides);
 		expect.soft(v.adapter.files.get(sidecarPath(P)), "the PDF's ink file changed").toBe(pdf);
 	});
 
@@ -441,6 +443,7 @@ describe("an open presentation on a note that names a PDF's id, its id line edit
 		v.seedSlides(EDITED, "drawn-there");
 		const { deck, show } = await v.present(NOTE);
 		expect(deckModel(deck).map((s) => s.id), "precondition: the deck shows the note's Slides ink saved under the PDF's id").toEqual(["drawn-here"]);
+		const pdfSlides = v.adapter.files.get(sidecarPath(slidesSidecarId(P)));
 		await editId(v, NOTE, EDITED);
 		expect(inlineInk.pageIdOf(NOTE), "precondition: the note followed its new id").toBe(EDITED);
 		show.draw(300, 300);
@@ -450,7 +453,7 @@ describe("an open presentation on a note that names a PDF's id, its id line edit
 		expect.soft(onDisk(v.adapter, slidesSidecarId(EDITED))?.sort() ?? [], "the set-aside ink went live in the new id's Slides file").toEqual(["drawn-there", local!.id].sort());
 		const listed = (await listedBeside(v, slidesSidecarId(EDITED))).filter((s) => s === "drawn-here");
 		expect.soft(listed, "the note's old Slides ink is not in the copy listed beside the new id, once").toEqual(["drawn-here"]);
-		expect.soft(v.adapter.files.has(sidecarPath(slidesSidecarId(P))), "a Slides file is left under the PDF's id").toBe(false);
+		expect.soft(v.adapter.files.get(sidecarPath(slidesSidecarId(P))), "the note's Slides file under the PDF's id is not under its name as it was").toBe(pdfSlides);
 		expect.soft(v.adapter.files.get(sidecarPath(P)), "the PDF's ink file changed").toBe(pdf);
 	});
 });

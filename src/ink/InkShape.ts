@@ -84,11 +84,11 @@ export interface ShapeParams {
  * stroke of 28d6c5e4's first three contacts and d1c16bdb at zoom 1, 2 and 4
  * and every size (RibbonEdgeSlope.test.ts, BlotCapture.test.ts). It DOES bind
  * on other real strokes whose firm start climbs as steeply as the blot's,
- * which in Alan's stored ink at the largest sizes is most strokes, and on a
+ * which in the stored real ink at the largest sizes is most strokes, and on a
  * few steep pressure drops late in a stroke, by about 1 percent of the width.
  * On the wet layer it also bounds the unheld quarter-pressure lift sample's
- * drop until the committed repaint replaces the tail. The number is Alan's to
- * tune on his screen.
+ * drop until the committed repaint replaces the tail. The number is tuned by
+ * eye on a real screen.
  */
 export const RIBBON_EDGE_SLOPE = 0.5;
 
@@ -172,7 +172,7 @@ function taperEase(u: number, tipFloor: number): number {
  *
  * The lift sample. The pen's last report before it leaves the glass comes in
  * at a quarter of the pressure before it (0.248-0.251 on 8 of 10 strokes in
- * Alan's 1.4.20 captures and 10 of 12 stored ones). Drawn as it stands it
+ * the 1.4.20 device captures and 10 of 12 stored ones). Drawn as it stands it
  * drags the last half-width down, and exp7's end taper floors at the last
  * half-width over the widest, so one bad sample shaves the whole end zone:
  * 21-54 px^2 per stroke, an end about half the line's width. A final sample

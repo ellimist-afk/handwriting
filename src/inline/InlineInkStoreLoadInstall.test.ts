@@ -39,6 +39,7 @@ const MOVED = [
 	"adoptSidecar",
 	"captureHistoryIdentity",
 	"pathForHistoryIdentity",
+	"renewHistoryIdentity",
 	"pageIdOf",
 	"pathForPageId",
 	"isDamagedLocked",

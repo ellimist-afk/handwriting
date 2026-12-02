@@ -6,8 +6,8 @@
  * owns two-finger zoom, and taking every touch made the iPad read them as
  * sidebar swipes. The cost arrived later - a hand nudging the glass lands as
  * two contacts, the browser reads them as a pinch, and the document zooms
- * under someone who was reaching for the keyboard (alan, surface,
- * 2026-08-30). The pen-proximity gate never fires there, because there was
+ * under someone who was reaching for the keyboard (Surface, 2026-08-30). The
+ * pen-proximity gate never fires there, because there was
  * no pen anywhere near.
  *
  * So this rejects by SHAPE instead of by proximity. A fingertip reports a

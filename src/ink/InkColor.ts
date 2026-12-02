@@ -90,7 +90,7 @@ export function colorsFor(tool: InkTool): ReadonlyArray<InkColorChoice> {
 	return live[tool];
 }
 
-const HEX_RE = /^#[0-9a-f]{6}$/i;
+export const HEX_RE = /^#[0-9a-f]{6}$/i;
 
 /**
  * Pure, unit-tested: a persisted/foreign value is kept if it is an ordinary

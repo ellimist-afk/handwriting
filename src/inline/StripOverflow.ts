@@ -1,8 +1,8 @@
 /**
  * Which strip buttons fold onto a second row when the first one will not fit.
  *
- * THE PROBLEM, in the owner's words (2026-09-05): "13 buttons is too much,
- * especially on phone". Three of those thirteen have gone elsewhere this
+ * THE PROBLEM (2026-09-05): thirteen buttons are too many, especially
+ * on a phone. Three of those thirteen have gone elsewhere this
  * release - the colour into the nib pops, Pan to devices with no finger,
  * Keyboard to devices that have held a pen - and on a phone that still leaves
  * a row wider than the glass.
@@ -20,10 +20,10 @@
  * When the row fits there is no chevron, one row, and nothing has moved -
  * which is every desktop and every tablet.
  *
- * THE ORDER IS ALAN'S, amended once (2026-09-05, after he read the first
- * one): "delete and keyboard mode should be swapped, and keyboard mode wont
- * even appear if they dont use a pen right?" So Delete STAYS - it is the
- * frequent action, and dimming rather than hiding it was already his ruling
+ * THE ORDER IS RULED, amended once (2026-09-05, after the first one was
+ * read): Delete and Keyboard mode swap places, and Keyboard mode does not
+ * even appear for anyone who does not use a pen. So Delete STAYS - it is the
+ * frequent action, and dimming rather than hiding it was already the ruling
  * this same day - and Keyboard leaves early, being both rarer and, on a
  * mouse-only device, absent to begin with.
  *
@@ -64,7 +64,7 @@ export interface OverflowPlan {
 	 * Ids that belong on the second row, IN THE ORDER THEY READ THERE -
 	 * which is the reverse of the order they were demoted in, so the button
 	 * that only just failed to fit sits first. On a phone that comes out as
-	 * Copy, Paste, Keyboard, Redo, which is the reading the owner was given
+	 * Copy, Paste, Keyboard, Redo, which is the reading that was read back
 	 * and agreed to.
 	 */
 	moved: string[];
@@ -136,7 +136,7 @@ export function overflowPlan(input: OverflowInput): OverflowPlan {
 	}
 	// Reversed: last demoted reads first. The second row then runs from the
 	// button that nearly stayed to the button that left first, which is the
-	// order the owner read back ("Copy, Paste, Keyboard, Redo") for a fold
+	// order that was read back (Copy, Paste, Keyboard, Redo) for a fold
 	// list of redo, keyboard, paste, copy.
 	//
 	// With Pan second in the default list (redo, pan, keyboard, paste, copy,
@@ -155,8 +155,8 @@ export function overflowPlan(input: OverflowInput): OverflowPlan {
  * WHY A GRID AT ALL. Below the width where `overflowPlan` runs out of buttons
  * to fold, the row is wider than the pane and `flex-wrap: wrap` takes the
  * overflow - greedily, line by line, with whatever is left over sitting alone
- * on the last one. Alan, with a screenshot (2026-09-06): "hide the dividers
- * whenver the strip is wrapped and thenmake the wrap an even grid".
+ * on the last one. From a screenshot (2026-09-06): the dividers hide
+ * whenever the strip is wrapped, and the wrap becomes an even grid.
  *
  * WHAT EVEN MEANS HERE. Not "as many per line as fit" - that is the greedy
  * wrap, and it is what leaves one button stranded under eleven. It is the
@@ -165,8 +165,8 @@ export function overflowPlan(input: OverflowInput): OverflowPlan {
  * Eleven cells that fit five to a line take three lines either way; five,
  * five and one is the ragged answer and four, four, three is this one.
  *
- * The strip must not get taller to look tidier - "it's supposed to be small
- * and out of the way" - which is why the line count is taken first and the
+ * The strip must not get taller to look tidier - it is meant to stay small
+ * and out of the way - which is why the line count is taken first and the
  * column count is derived from it rather than the other way round.
  *
  * PURE, and here rather than in `MobileTools`, for the reason `overflowPlan`

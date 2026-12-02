@@ -102,7 +102,7 @@ async function launched(raw: unknown, version: string): Promise<Plugin> {
 	plugin.settingsWriteAgain = false;
 	plugin.store = { useInkFolder: () => {}, load: () => null, schedule: () => {}, dropLiveMoveRetries: () => {} };
 	plugin.pdfStore = { attachHost: () => {} };
-	plugin.app = { workspace: { onLayoutReady: () => {} } };
+	plugin.app = { workspace: { onLayoutReady: () => {} }, vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } } };
 	plugin.applyPaperTo = (): void => {};
 	plugin.applyBooxMode = (): void => {};
 	plugin.manifest = { version };

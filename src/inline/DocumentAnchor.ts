@@ -3,7 +3,7 @@
  *
  * `DocumentTop.ts` answers "where does the document start on screen" by
  * reading `.cm-content`'s rect. That rect is correct and it is also the
- * problem: at Alan's extent it is 17223 visual px above the screen at 15%
+ * problem: at a long note's extent it is 17223 visual px above the screen at 15%
  * zoom, and a browser rect is rounded at the magnitude it lands on - float32,
  * so one ulp at 17223 is 2^-9 = 1.95e-3 displayed CSS px, twice the camera
  * stabilizer's whole 1/1024 cap. The camera origin then wobbles with the
@@ -104,7 +104,7 @@ import { editorInfoField } from "obsidian";
 export const RUNG_SPACING = 2048;
 
 /** Beyond this the ladder doubles its spacing instead of growing.
- * Alan's 114822 layout px note needs 57 rungs; four times it needs 225. */
+ * A 114822 layout px note needs 57 rungs; four times it needs 225. */
 export const MAX_RUNGS = 1024;
 
 /** The wrapper CodeMirror owns and the ladder inside it. */

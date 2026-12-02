@@ -1,6 +1,7 @@
 import { App, Modal, Notice, Platform } from "obsidian";
 import { endRecordingForReport } from "./DiagSwitch";
 import { createFreshFile } from "../export/CreateFreshFile";
+import { tl } from "../i18n/tl";
 
 /**
  * How long an upload may hang before the button is handed back.
@@ -67,11 +68,11 @@ export class DiagnosticTextModal extends Modal {
 		this.contentEl.createEl("p", {
 			text: Platform.isMobileApp
 				? this.upload
-					? "Tap Copy to paste it into a message, Upload to send it straight to the developer, or Save to vault for a note instead."
-					: "Tap Copy, then paste it into a message. Save to vault writes it to a note instead."
+					? tl("Tap Copy to paste it into a message, Upload to send it straight to the developer, or Save to vault for a note instead.")
+					: tl("Tap Copy, then paste it into a message. Save to vault writes it to a note instead.")
 				: this.upload
-					? "Press Copy, or select the text and Ctrl+C. Upload sends it straight to the developer."
-					: "Press Copy, or select the text and press Ctrl+C.",
+					? tl("Press Copy, or select the text and Ctrl+C. Upload sends it straight to the developer.")
+					: tl("Press Copy, or select the text and press Ctrl+C."),
 		});
 		// With an Upload button present the reporter's job is one tap; the
 		// raw data is a wall of JSON that buries the tap. It collapses behind
@@ -87,9 +88,9 @@ export class DiagnosticTextModal extends Modal {
 				const events = parsed.events?.length ?? 0;
 				const samples =
 					parsed.events?.reduce((n, e) => n + (Array.isArray(e.cs) ? e.cs.length : 0), 0) ?? 0;
-				summary.setText(`${events} events captured, ${samples} pen samples`);
+				summary.setText(tl("{events} events captured, {samples} pen samples", { events, samples }));
 			} catch {
-				summary.setText("Recording ready");
+				summary.setText(tl("Recording ready"));
 			}
 		}
 		const field = this.contentEl.createEl("textarea", {
@@ -111,11 +112,11 @@ export class DiagnosticTextModal extends Modal {
 		if (this.upload) {
 			// Primary and FIRST: the whole flow exists for this tap. Copy was
 			// wearing the accent while Upload sat third and plain.
-			const up = controls.createEl("button", { text: "Upload to developer", cls: "mod-cta" });
+			const up = controls.createEl("button", { text: tl("Upload to developer"), cls: "mod-cta" });
 			up.addEventListener("click", () => {
 				if (this.uploadedId) return; // one recording, one upload
 				up.disabled = true;
-				up.setText("Uploading…");
+				up.setText(tl("Uploading…"));
 				// A hung request never settles, and this promise was the only
 				// thing that could re-enable the button - so an upload with no
 				// network on the other end left it disabled at "Uploading…"
@@ -134,68 +135,67 @@ export class DiagnosticTextModal extends Modal {
 				};
 				const failed = (): void => {
 					up.disabled = false;
-					up.setText("Upload to developer");
-					new Notice("Handwriting: upload failed - copy or save to vault instead");
+					up.setText(tl("Upload to developer"));
+					new Notice(tl("Handwriting: upload failed - copy or save to vault instead"));
 				};
 				const timer = window.setTimeout(() => first(failed), UPLOAD_TIMEOUT_MS);
 				this.upload!(this.text)
 					.then((id) => first(() => {
 						this.uploadedId = id;
 						this.delivered();
-						up.setText("Uploaded");
+						up.setText(tl("Uploaded"));
 						// The id used to live ONLY in a ten-second toast: look
 						// away to start writing the report and it was gone,
 						// unrecoverable. It lands in the modal now and stays.
 						const done = this.contentEl.createDiv({ cls: "handwriting-upload-done" });
-						done.createSpan({ text: "id " });
+						done.createSpan({ text: tl("id ") });
 						done.createSpan({ cls: "handwriting-upload-id", text: id });
 						// A BUTTON, not a clickable span: the id is eight
 						// characters a tester has to get into a message from a
 						// tablet, where selecting it by hand is the worst text
 						// gesture there is - and an id that copied on click
 						// without saying so would be a secret nobody finds.
-						const copyId = done.createEl("button", { text: "Copy ID" });
+						const copyId = done.createEl("button", { text: tl("Copy ID") });
 						copyId.addEventListener("click", () => {
 							// NOT `delivered()`: the upload above already
 							// delivered this report and called it. Copying the
 							// id is the tester getting a reference back out,
 							// which delivers nothing.
-							void this.copyToClipboard(id, copyId, "Copy ID", false);
+							void this.copyToClipboard(id, copyId, tl("Copy ID"), false);
 						});
-						summary?.setText("Uploaded");
-						new Notice(`Handwriting: uploaded - id ${id}`, 10000);
+						summary?.setText(tl("Uploaded"));
+						new Notice(tl("Handwriting: uploaded - id {id}", { id }), 10000);
 					}))
 					.catch(() => first(failed));
 			});
 		}
 
-		const copy = controls.createEl("button", { text: "Copy", cls: this.upload ? "" : "mod-cta" });
+		const copy = controls.createEl("button", { text: tl("Copy"), cls: this.upload ? "" : "mod-cta" });
 		copy.addEventListener("click", () => {
 			// Copying the REPORT is delivery - that is the whole point of the
 			// button when there is no upload - so this one marks it.
-			void this.copyToClipboard(this.text, copy, "Copy", true);
+			void this.copyToClipboard(this.text, copy, tl("Copy"), true);
 		});
 
-		const save = controls.createEl("button", { text: "Save to vault" });
+		const save = controls.createEl("button", { text: tl("Save to vault") });
 		save.addEventListener("click", () => {
 			void this.saveToVault();
 		});
 
 		if (this.upload) {
-			const details = controls.createEl("button", { text: "Show data" });
+			const details = controls.createEl("button", { text: tl("Show data") });
 			details.addEventListener("click", () => {
 				const hidden = field.classList.toggle("handwriting-diagnostic-collapsed");
-				details.setText(hidden ? "Show data" : "Hide data");
+				details.setText(hidden ? tl("Show data") : tl("Hide data"));
 			});
 			this.contentEl.createEl("p", {
 				cls: "handwriting-diagnostic-upload-note",
 				text:
-					"Upload sends this recording - pen coordinates, timing and device info, never your note text - " +
-					"to the developer. Copy and Save to vault never touch the network.",
+					tl("Upload sends this recording - pen coordinates, timing and device info, never your note text - to the developer. Copy and Save to vault never touch the network."),
 			});
 		}
 
-		const close = controls.createEl("button", { text: "Close" });
+		const close = controls.createEl("button", { text: tl("Close") });
 		close.addEventListener("click", () => this.close());
 
 		// Selecting on open is a desktop convenience; on iOS it summons the
@@ -233,7 +233,7 @@ export class DiagnosticTextModal extends Modal {
 		markDelivered: boolean
 	): Promise<void> {
 		const done = () => {
-			button.setText("Copied");
+			button.setText(tl("Copied"));
 			window.setTimeout(() => button.setText(label), 1500);
 		};
 		try {
@@ -252,7 +252,7 @@ export class DiagnosticTextModal extends Modal {
 		// No execCommand fallback: it is deprecated, the directory flags
 		// it, and both real platforms take the clipboard API path (verified
 		// on the ipads 2026-08-26). Anything left over has Save to vault.
-		new Notice("Handwriting: could not copy. Use save to vault instead.", 8000);
+		new Notice(tl("Handwriting: could not copy. Use save to vault instead."), 8000);
 	}
 
 	/**
@@ -290,10 +290,10 @@ export class DiagnosticTextModal extends Modal {
 				// fails once and says so, rather than quietly trying eight names.
 				1
 			);
-			new Notice(`Handwriting: saved to ${saved}`, 8000);
+			new Notice(tl("Handwriting: saved to {saved}", { saved }), 8000);
 			this.delivered();
 		} catch (err) {
-			new Notice(`Handwriting: could not save the report: ${String(err)}`, 10000);
+			new Notice(tl("Handwriting: could not save the report: {err}", { err: String(err) }), 10000);
 		}
 	}
 
@@ -318,5 +318,5 @@ export function showDiagnosticText(app: App, heading: string, text: string): voi
 	// what the reader sees is unaffected.
 	const stopped = endRecordingForReport();
 	new DiagnosticTextModal(app, heading, text).open();
-	if (stopped) new Notice("Handwriting: recording stopped");
+	if (stopped) new Notice(tl("Handwriting: recording stopped"));
 }

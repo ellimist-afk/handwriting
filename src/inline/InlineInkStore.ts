@@ -7,6 +7,7 @@ import type { ExternalAdoptionPrep, LoadResult, PreparedExternalAdoption } from 
 import { installInlineInkStoreLoad } from "./InlineInkStoreLoad";
 import { columnRefOf } from "../ink/ColumnRef";
 import { installInlineInkStoreCommit } from "./InlineInkStoreCommit";
+import { tl } from "../i18n/tl";
 
 /**
  * Ink for the inline overlay: session state plus (M1) sidecar persistence,
@@ -45,6 +46,8 @@ export interface InlineInkHost {
 	claimId(path: string, proposedId: string): Promise<{
 		pageId: string;
 		futureVersion?: number;
+		/** Whether the note's text was changed by this call, when the host can tell. */
+		written?: boolean;
 	}>;
 	loadSidecar(pageId: string): Promise<LoadResult | null>;
 	scheduleSidecar(pageId: string, page: PageData): void;
@@ -155,13 +158,13 @@ export type ExternalAdoptionResult =
  * the case that genuinely means "this note has stopped receiving your other
  * device's ink".
  *
- * EIGHT seconds (alan, 1.4.13). It was thirty, then ten, and he cut it
+ * EIGHT seconds (1.4.13). It was thirty, then ten, and it was cut
  * twice. The person who sees this is, by construction, someone whose other
  * device's ink is NOT arriving - when it arrives it simply appears and nobody
  * needed telling. So the window is not protecting them from noise; it is
- * protecting them from a message about something already fixed. His words for
- * the moment it should land: "just at the point where theyre like uhhhhhh
- * itnot working??" - which is seconds, not half a minute. Eight sits past a
+ * protecting them from a message about something already fixed. It should land
+ * at the moment they first start to wonder whether it is
+ * not working - which is seconds, not half a minute. Eight sits past a
  * sync client's mid-write blip and inside the span where the message still
  * connects to what they just did. One constant, retunable in one place.
  */
@@ -176,7 +179,7 @@ export const ADOPTION_QUIET_MS = 8_000;
 export const ADOPTION_RUN_GAP_MS = 15_000;
 
 /**
- * ALAN'S WORDING, VERBATIM (1.4.13), including the lower case and the trailing
+ * APPROVED WORDING, KEPT VERBATIM (1.4.13), including the lower case and the trailing
  * ellipsis, which is doing work: it says the thing is ongoing, which is what
  * stops someone restarting Obsidian or hunting through settings. It retries
  * every second, so "still trying" is true and not a hedge.
@@ -197,18 +200,18 @@ export const ADOPTION_RUN_GAP_MS = 15_000;
  * divs. See `blockNotice` in main.ts.
  */
 export const ADOPTION_STILL_FAILING =
-	"ink not appearing on this device?\n\nyour ink is safe. still trying to load from your other device...";
+	tl("ink not appearing on this device?\n\nyour ink is safe. still trying to load from your other device...");
 
 /**
  * In place of the words above when the note's own ink file is not on disk.
  * It claims no device and no restore: the ink is on screen and the next save
  * writes the file again (`PageStore.resolveFor`, found nowhere). A default:
- * Alan was asked for these words on 2026-10-04 and had none, so they are his
+ * words were asked for on 2026-10-04 and none came, so they are open
  * to change on sight; `ForkCopyApproved.test.ts` pins them with the fork
  * screen's other defaults.
  */
 export const INK_FILE_MISSING =
-	"this note's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again.";
+	tl("this note's ink file is missing.\n\nyour ink is still on screen. your next stroke saves it again.");
 
 /**
  * Whether a note's ink may be deleted, and on what terms. Four states because
@@ -276,9 +279,9 @@ export const PARSER_INVENTED_STROKE_FIELDS: Readonly<
 const EMPTY: readonly InkStroke[] = [];
 const NO_ATTACHMENTS: readonly AttachmentData[] = [];
 
-/** Cheap identity of a note's ink: which strokes, where they sit. */
+/** Cheap identity of a note's ink: which strokes, where they sit, what colour. */
 export function inkFingerprint(strokes: readonly InkStroke[]): string {
-	return strokes.map((s) => `${s.id}:${s.bbox.x},${s.bbox.y}`).join("|");
+	return strokes.map((s) => `${s.id}:${s.bbox.x},${s.bbox.y}:${s.color}`).join("|");
 }
 
 type LoadState = "no" | "loading" | "yes";
@@ -292,7 +295,7 @@ export type InkPresence = "ink" | "none" | "unknown";
 
 export interface NoteRecord {
 	/** Session identity follows this record, including before its durable claim. */
-	readonly historyIdentity: symbol;
+	historyIdentity: symbol;
 	strokes: InkStroke[];
 	/** IDs changed through session operations since the last clean reread began.
 	 * An absent changed ID is a local deletion, not missing cached ink. */
@@ -618,9 +621,9 @@ export class InlineInkStore {
 	 * a human ("no ink on this note", "no ink on the page to erase") then
 	 * states as fact something the store has not looked up.
 	 *
-	 * Alan, hardware, on 1.4.12: "touching eraser end to screen spams toast
-	 * notification - there is no ink on the note to erase, even though there
-	 * is". "Even though there is" is the whole bug: the answer was not wrong
+	 * On hardware, on 1.4.12: touching the eraser end to the screen spammed a toast
+	 * notification that there is no ink on the note to erase, even though there
+	 * was. That last clause is the whole bug: the answer was not wrong
 	 * about the strokes in memory, it was wrong to be given at all.
 	 *
 	 * So the three states are named instead:

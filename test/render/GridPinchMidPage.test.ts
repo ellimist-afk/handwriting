@@ -108,6 +108,8 @@ afterAll(async () => { for (const b of browsers.values()) await b.close(); });
 async function mount(p: Page, outer: number, zoom: number, left = 0) {
 	await p.setContent(`<!doctype html><body class="handwriting-paper-grid" style="margin:0; background:#ffffff; --background-modifier-border:#777777"></body>`);
 	await p.addStyleTag({ content: css + OBSIDIAN_CAMERA_CSS });
+	// The page guides' line is the rule grey here and reads as a rule: the box stays in the page, not painted.
+	await p.addStyleTag({ content: ".handwriting-page-guides { visibility: hidden !important; }" });
 	await p.addStyleTag({ content: `${REAL_OBSIDIAN_CSS}\nbody { --file-line-width: 320px; }` });
 	await p.evaluate(() => {
 		new MutationObserver(recs => { for (const r of recs) r.addedNodes.forEach(n => { if (n instanceof HTMLElement && n.classList.contains("camera-proof")) n.classList.add("mod-cm6", "is-readable-line-width"); }); })

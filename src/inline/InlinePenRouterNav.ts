@@ -332,7 +332,7 @@ const ASSIST_SLOP_PX = 8;
 			const now = performance.now();
 			// THE CANVAS GLIDE IS SHORTER. Travel is v0 * tau, so 200 ms against the default 325
 			// carries a hard flick about 1600 px instead of about 2600 - the room is open there and the
-			// default sails across it. Canvas off keeps the shipped glide. Alan tunes the number on the device.
+			// default sails across it. Canvas off keeps the shipped glide. The number is tuned on the device.
 			const s = flingStep(this.flingVx, this.flingVy, now - this.flingLastT,
 				this.canvasMomentumDisabled ? CANVAS_FLING_TAU_MS : undefined);
 			this.flingLastT = now;
@@ -344,7 +344,7 @@ const ASSIST_SLOP_PX = 8;
 			// own direction, and that residual kept the glide alive - `done` reads the speed of both axes
 			// together, so a flick into the left edge with a hand's worth of drift downward went on gliding
 			// down by fractions of a pixel for the better part of two seconds while the give stood at its
-			// cap waiting for the glide to end (Alan, device, 2026-09-20: "it will hang for a bit too long").
+			// cap waiting for the glide to end (on device, 2026-09-20: it hung for a bit too long).
 			// So the glide is over when the axis carrying its main direction is pinned, not only when both
 			// are; the give springs back at once and the residual is dropped with it, which is what hitting
 			// an edge looks like. A glide whose main axis still has room is untouched.

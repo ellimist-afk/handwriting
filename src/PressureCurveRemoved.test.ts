@@ -52,7 +52,7 @@ function fakePlugin(raw: unknown): { settings: Record<string, unknown>; saved: R
 	plugin.settingsWriteAgain = false;
 	plugin.store = { useInkFolder: () => {}, load: () => null, schedule: () => {} };
 	plugin.pdfStore = { attachHost: () => {} };
-	plugin.app = { workspace: { onLayoutReady: () => {} } };
+	plugin.app = { workspace: { onLayoutReady: () => {} }, vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } } };
 	plugin.applyPaperTo = (): void => {};
 	plugin.applyBooxMode = (): void => {};
 	return plugin as unknown as { settings: Record<string, unknown>; saved: Record<string, unknown> | null };

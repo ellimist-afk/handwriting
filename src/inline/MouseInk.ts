@@ -33,8 +33,8 @@ export function setMouseInk(on: boolean): void {
  * So on a pen-less device, straight from launch, with nothing picked and the
  * mouse-ink setting off, a plain left-drag across a word INKED instead of
  * selecting it: the grant read "lit" from a switch nobody had touched. That
- * contradicted the ruling it was built for ("no lit tool means the mouse
- * selects text") and `docs/manual.md`'s "By default, only the pen draws".
+ * contradicted the ruling it was built for (no lit tool means the mouse
+ * selects text) and `docs/manual.md`'s "By default, only the pen draws".
  *
  * A PICK IS SOMEBODY WRITING THE TOOL STATE, and that is why this flag is
  * set from the two functions that own that state rather than from the six
@@ -52,8 +52,8 @@ export function setMouseInk(on: boolean): void {
  *
  * SESSION STATE, NOT A SETTING AND NOT A KEY. Nothing here is written to
  * data.json or to the device store, deliberately and under the same ruling
- * that took the persistence off the quiet arm below (alan, 2026-09-04: "dont
- * persist a quiet arm"). A launch starts with nothing picked, which is
+ * that took the persistence off the quiet arm below (2026-09-04: a quiet
+ * arm is never persisted). A launch starts with nothing picked, which is
  * exactly the answer the manual promises. "Restored at load" therefore costs
  * nothing extra: whatever a later slice teaches the plugin to restore will
  * restore it THROUGH `setInlineTool`/`setTipMode` - the only two ways the
@@ -98,7 +98,7 @@ export function toolPickedHere(): boolean {
  * slice made the button LIGHT (`nibIsLit`, MobileTools.ts) and the drawing
  * GRANT (`InlinePenRouter.mouseActsAsPen`) read the same expression so that
  * they can never disagree in either direction - lit and not drawing was
- * alan's original symptom, dark and drawing its exact inverse. Both now
+ * the original symptom, dark and drawing its exact inverse. Both now
  * reach "lit" through here.
  */
 export function toolIsLit(penInksHere: boolean): boolean {
@@ -110,8 +110,8 @@ export function toolIsLit(penInksHere: boolean): boolean {
  * reads as pen-less (`deviceHasNeverSeenAPen`, PenToolsMode.ts - read ITS
  * docstring before trusting that name; it is not a durable flag)?
  *
- * Alan's ruling, 2026-09-05, verbatim: "button should become the truth" -
- * widened the same day, his own addendum: a device that has never seen a
+ * Ruling, 2026-09-05: the button becomes the truth -
+ * widened the same day by an addendum: a device that has never seen a
  * pen has nothing else FOR the mouse to be, so whichever tool is lit - pen,
  * highlighter, eraser, lasso, insert-space or pan - is what the mouse now
  * draws with; no lit tool means the mouse selects text, same as ever. On a
@@ -181,11 +181,11 @@ export function mouseActsAsPen(
 /**
  * Arm mouse ink QUIETLY: a mouse clicking a tool button it cannot yet use
  * means "give the mouse this tool" (MobileTools.ts), and the exec beside this
- * has already named what was picked - one click, one toast (alan,
- * 2026-08-31). The toggle command stays the loud path.
+ * has already named what was picked - one click, one toast
+ * (2026-08-31). The toggle command stays the loud path.
  *
- * QUIET IS FOR THIS SESSION; LOUD IS FOR DISK. ALAN, 2026-09-04: "dont
- * persist a quiet arm". This used to call a writer main.ts registered here,
+ * QUIET IS FOR THIS SESSION; LOUD IS FOR DISK. 2026-09-04: a quiet arm is
+ * never persisted. This used to call a writer main.ts registered here,
  * the eraser slider's pattern, so that a tool click would not "lose the
  * setting on restart" - which turned out to be the defect rather than the
  * feature. Users reported mouse ink "keeps turning on by itself": one click
@@ -209,20 +209,20 @@ export function armMouseInkQuietly(): void {
  * The other direction, and the same silence: putting a tool DOWN with a mouse
  * hands the pointer back to text.
  *
- * ALAN, 2026-09-03. Clicking the tool you are holding already dropped mouse
+ * 2026-09-03. Clicking the tool you are holding already dropped mouse
  * ink for the two nibs, but the eraser, lasso, insert-space and pan only
  * toggled back to the last nib - which for a mouse is not putting anything
  * down, since the pointer is still claimed and still cannot select text. The
  * only way back to the cursor from the eraser was to click a button you were
- * not using. His words: "much more consistent for them all to be dropped and
- * revert back to mouse cursor".
+ * not using. It is more consistent for all of them to be dropped and to
+ * revert to the mouse cursor.
  *
  * Quiet for the reason `armMouseInkQuietly` is: the tool command that runs
- * beside this already toasts, and one click owes one toast (alan,
- * 2026-08-31). The toggle command stays the loud path.
+ * beside this already toasts, and one click owes one toast
+ * (2026-08-31). The toggle command stays the loud path.
  *
  * Session-only for the reason `armMouseInkQuietly` is, and under the same
- * ruling (alan, 2026-09-04): this hands THIS session's pointer back to text
+ * ruling (2026-09-04): this hands THIS session's pointer back to text
  * and writes nothing. Someone who turned the mode on BY NAME still has it at
  * the next launch - putting a tool down was never asked to be the off switch
  * for their setting, only for the claim on the pointer in front of them.
@@ -252,8 +252,8 @@ export function disarmMouseInkQuietly(): void {
  * says so - "Handwriting: highlighter". A mouse put-down picked nothing; it
  * got its cursor back, and the correct words for that are already sitting in
  * the loud mouse-ink-toggle command's own off branch, "Handwriting: mouse
- * ink off" - alan's device finding, 2026-09-03 ("toast is incorrect ... it
- * says highlighter after doing it").
+ * ink off" - a device finding, 2026-09-03 (the toast was wrong: it said
+ * highlighter after the put-down).
  *
  * The command has no other way to tell a mouse put-down apart from an
  * ordinary toggle: it never sees a pointer, so `mouseInkEnabled()` alone

@@ -163,7 +163,7 @@ declare module "./InkOverlay" {
 		const targetMoved = !!anchor && Number.isFinite(centroid.x) && Number.isFinite(centroid.y) &&
 			(centroid.x !== (constraint?.clientX ?? anchor.targetX ?? anchor.focalX) || centroid.y !== (constraint?.clientY ?? anchor.targetY ?? anchor.focalY));
 		// THE LIFT LANDS THE FRAME THE USER LAST SAW. A finger reading that arrives after the last preview frame is never
-		// painted; committing it moved the page at the lift - on Alan's Orion run, a 0.1 to 0.2 percent scale step at scroll
+		// painted; committing it moved the page at the lift - on a Surface Pro run, a 0.1 to 0.2 percent scale step at scroll
 		// offsets in the thousands moved it 2.85 to 8.38 px, and the settle eased it back. With a frame painted, the lift
 		// takes that frame's scale and target and drops the unpainted reading. With none painted, the lift is unchanged.
 		const landPainted = phase === "end" && !!anchor && this.pinchPreview && this.pinchPaintedValid && !this.pinchGiveEnding;
@@ -247,7 +247,7 @@ declare module "./InkOverlay" {
 	 * `handleResize`, canvas allocation and rerasterization wait for lift.
 	 *
 	 * Doing all of it per pointermove is what made the gesture jagged and
-	 * laggy on hardware (alan, 2026-08-27): a forced layout read, a full
+	 * laggy on hardware (2026-08-27): a forced layout read, a full
 	 * editor reflow and a complete ink re-raster, several times per frame.
 	 * The cost of deferring is that the ink is a scaled raster mid-gesture -
 	 * very slightly soft until release, which is what every canvas app does
@@ -312,7 +312,7 @@ declare module "./InkOverlay" {
 			// them: the ease moves the page by its offset while the ink's baked raster does not follow
 			// (`inkPanX()` is `panX() - rasterPan.x * cssScale`). With the setting on, the settle keeps the
 			// correction it has always had; making the ink mapping ride the ease there is owed.
-			// On Alan's "i want it all in 1.4.20": THE CAPTURE RUNS UNDER THE CANVAS TOO.
+			// The whole fix shipped in 1.4.20: THE CAPTURE RUNS UNDER THE CANVAS TOO.
 			// An earlier rule took this branch canvas-off only because the ease moves the page while the ink's baked
 			// raster does not follow it. That left the canvas lift with no true-travel measurement, so the whole
 			// correction landed in the commit's own turn.
@@ -675,8 +675,8 @@ declare module "./InkOverlay" {
 	 * `commitCameraScale` re-rasters against the settled column. Measured in the
 	 * render harness before this existed: at W 1398, k0 1 -> k 0.1 the ink sat
 	 * 629.125 px LEFT of the column - W * 0.45 to three decimals - and healed to
-	 * exactly 0 at settle. Alan, Orion, Readable line length ON: "the ink moves
-	 * when zooming out".
+	 * exactly 0 at settle. On a Surface Pro, Readable line length ON: the ink
+	 * moved when zooming out.
 	 *
 	 * BOTH TERMS ARE HOST-LOCAL AND CAPTURED ATOMICALLY. The first cut compared
 	 * `lastSyncContentLeft` against `pinchRasterScale`, two fields written by

@@ -35,6 +35,7 @@ declare module "./InkOverlay" {
 		updateLineAnchors(u: ViewUpdate): void;
 		lineAnchorsDrawn(path: string, doc: Text, src: readonly InkStroke[], measure: boolean, only?: LineRange): void;
 		lineAnchorInkLoaded(path: string): void;
+		anchorNewInk(path: string, strokes: readonly InkStroke[]): void;
 		resolveAttachedText(path: string, doc?: Text): void;
 		armLineAnchorPass(path: string, ms: number): void;
 		lineAnchorsMoved(path: string, read?: boolean): void;
@@ -287,6 +288,13 @@ function selectionAlone(u: ViewUpdate): boolean {
 		if (inlineInk.strokes(path).length > 0 && (anchors.measuredFor(path) > 0 || anchors.markable) && !(this.lineAnchorPassTimer > 0))
 			this.armLineAnchorPass(path, LINE_ANCHOR_QUIET_MS);
 		if (inlineInk.strokes(path).length > 0) readLineBoxesAtFrame(this);
+	}
+
+	/** New ink anchored on the line under it; one waiting on its line's first box read has that line read at the next frame. */
+	function anchorNewInk(this: InkOverlayPlugin, path: string, strokes: readonly InkStroke[]): void {
+		let waits = false;
+		for (const s of strokes) if (this.lineAnchors.anchorNew(path, s)) waits = true;
+		if (waits) readLineBoxesAtFrame(this);
 	}
 
 	/**
@@ -1956,6 +1964,7 @@ export function installLineAnchors(proto: InkOverlayPlugin): void {
 		updateLineAnchors,
 		lineAnchorsDrawn,
 		lineAnchorInkLoaded,
+		anchorNewInk,
 		resolveAttachedText,
 		armLineAnchorPass,
 		lineAnchorsMoved,

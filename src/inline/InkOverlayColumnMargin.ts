@@ -236,14 +236,14 @@ declare module "./InkOverlay" {
 	}
 
 	function columnRestCentred(this: InkOverlayPlugin, _next: number, _effective: number): number | null {
-		// ALAN DIRECT, AND IT RETIRES THIS QUANTITY: "I don't want it to center anywhere."
+		// A DIRECT RULING, AND IT RETIRES THIS QUANTITY: the page is never centred anywhere.
 		// The contract: Readable line length moves the LEFT BOUND to the column's border and does
 		// nothing else; the viewport is otherwise Obsidian's own, and zoomed out the note sits top-left. The
 		// plugin never adds a centring rest under either setting, so there is nothing here to compute.
 		//
 		// WHAT IT USED TO DO, kept because the numbers are the reason it is gone: it centred the page in the
 		// room beside it and returned that as a HOST-LOCAL margin, so the value grew as the zoom fell.
-		// Measured on Alan's device (Orion, fresh Untitled, Readable line length OFF, opened at 100% and
+		// Measured on device (a Surface Pro, fresh Untitled, Readable line length OFF, opened at 100% and
 		// pinched to 10%): --handwriting-column-margin-left written at 4292.70px, the sizer 432.46 px right of
 		// the scroller, "Untitled" mid-top. Measured in the rig on a theme-narrow column, setting off: 6588.50px.
 		// It read `layout.columnInset` to decide there was a column to centre, and that flag is true of any page
@@ -263,7 +263,7 @@ declare module "./InkOverlay" {
 	 * The scroller's own offset is not touched: the router kept it inside its range, and
 	 * this give is visual for as long as the hand holds it.
 	 *
-	 * Alan 2026-09-21, the slide ships in 1.4.20: `travelled` marks a correction that is the page's own MEASURED
+	 * 2026-09-21, the slide ships in 1.4.20: `travelled` marks a correction that is the page's own MEASURED
 	 * travel across the commit (painted before minus landed), not a bound's share. The direction rule above is about a
 	 * bound with nothing to bounce off; measured travel is a move the viewer would otherwise see land in one frame
 	 * whichever way it points (measured: a held-out page let go at scrollLeft 500 closed 154 px leftward-signed in the
@@ -282,8 +282,8 @@ declare module "./InkOverlay" {
 		// folds what the spring still owed into the standing pan (so the page does not jump
 		// under the finger), and the router's pull starts from zero on every gesture. Painted as it
 		// arrived, the page then stood the allowance PAST that fold - and a hand that grabbed early in
-		// each spring and pulled again walked the page out by nearly the allowance per grab (Alan,
-		// device, 2026-09-20: "repeatedly left scroll, lift, left scroll" goes way out of bounds).
+		// each spring and pulled again walked the page out by nearly the allowance per grab (on
+		// device, 2026-09-20: repeated left scroll, lift, left scroll went way out of bounds).
 		// So the pull is applied to the page's standing overshoot past its bound - the same bound the
 		// lift's resume measures against - and the total is held to the allowance: a page already
 		// standing out is pulled no further than the allowance itself, a pull back inward is

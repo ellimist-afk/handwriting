@@ -14,14 +14,15 @@ import {
 	teardownEmbedInk,
 } from "./EmbedInk";
 import * as embedInk from "./EmbedInk";
-import { initEmbedInkPrintCanvas, initEmbedInkPrintPaper, paperHeightFor, paperWidthFor } from "./EmbedInkPrint";
+import { initEmbedInkPrintCanvas, initEmbedInkPrintPaper, paperHeightFor, paperWidthFor, printVectorFor } from "./EmbedInkPrint";
 import { holdLineAnchors, InkStroke, releaseLineAnchors } from "../ink/Stroke";
-import { lineKey } from "./LineAnchor";
-import { recordLines } from "./EmbedInkMeasure";
+import { aboveOf, lineKey, newAboveRun } from "./LineAnchor";
+import { recordLines, releaseBlankRoom } from "./EmbedInkMeasure";
 import type { AttachmentData } from "./InkAttachments";
 import pluginOnloadSource from "../PluginOnload.ts?raw";
 import registrySource from "./InkOverlayRegistry.ts?raw";
 import { ribbonOf } from "../ink/StrokeOutline";
+import { inkSvgLayers } from "../ink/SvgExport";
 
 /**
  * A native export prints the note in a container as wide as the paper, so the text wraps at the paper's width and
@@ -46,7 +47,12 @@ function stroke(id: string, x0: number, x1: number): InkStroke {
 	} as InkStroke;
 }
 
-type Style = Record<string, string | undefined> & { removeProperty(p: string): void };
+type Style = Record<string, string | undefined> & {
+	removeProperty(p: string): void;
+	getPropertyValue(p: string): string;
+	getPropertyPriority(p: string): string;
+	setProperty(p: string, v: string, priority?: string): void;
+};
 
 class FEl {
 	readonly attrs = new Map<string, string>();
@@ -54,6 +60,16 @@ class FEl {
 	readonly style: Style = Object.assign({} as Record<string, string | undefined>, {
 		removeProperty(this: Record<string, string | undefined>, p: string): void {
 			delete this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())];
+		},
+		getPropertyValue(this: Record<string, string | undefined>, p: string): string {
+			return this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] ?? "";
+		},
+		// No priority kept here: these cells read values only (the kept-run cells' CssEl keeps it).
+		getPropertyPriority(): string {
+			return "";
+		},
+		setProperty(this: Record<string, string | undefined>, p: string, v: string): void {
+			this[p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] = v;
 		},
 	});
 	parentElement: FEl | null = null;
@@ -121,8 +137,10 @@ class FEl {
 	setCssStyles(s: Record<string, string>): void {
 		Object.assign(this.style, s);
 	}
+	// A room box reads as tall as it is set; anything else 300.
 	getBoundingClientRect() {
-		return { left: 0, top: 0, width: 300, height: 300 };
+		const room = this.classList.contains("handwriting-embed-ink-room");
+		return { left: 0, top: 0, width: 300, height: room ? parseFloat(this.attrs.get("height") ?? "") || 0 : 300 };
 	}
 	getContext() {
 		return new Proxy({} as Record<string, unknown>, {
@@ -1533,4 +1551,543 @@ describe("anchored ink and the text's size reach every placement", () => {
 		teardownEmbedInk();
 		expect(embedInk.inkZoomOf(root, "a.md")).toBe(1);
 	});
+});
+
+/**
+ * K9 F7: a kept run's room prints as a box inside the block above it. At the print hold every margin in the gap between
+ * the block above and the block below is set to 0 and one in-flow svg of the room's height is added as the block above's
+ * last child, so a page break cannot cut the room or drop it; the print-media call draws the room's strokes into it. All
+ * of it is given back when the print ends. These cells drive the real attach and print calls against a modelled column.
+ */
+describe("a kept run's room prints as a box inside the block above it", () => {
+	const ROOM = "handwriting-embed-ink-room";
+	const LINE = 24;
+	/** Lines 0, 4 and 6 hold text: lines 1 to 3 are a run of blank lines, line 5 one blank line. */
+	const NOTE = ["alpha", "", "", "", "beta", "", "gamma"];
+	const STARTS = [0, 4, 6];
+	/** The run's room, px from the first block's top: from that block's foot, three body lines tall. */
+	const ROOM_TOP = LINE, ROOM_H = 3 * LINE;
+
+	type Css = Style;
+	const camel = (p: string): string => p.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+
+	/**
+	 * An element whose style answers in camelCase and in kebab-case alike, and whose style attribute is as a browser keeps
+	 * it: absent until a property is set, "" once the last one is removed. A property keeps the priority setProperty gave
+	 * it; a plain set, as setCssStyles makes, leaves it none, as a browser's does.
+	 */
+	class CssEl extends FEl {
+		private styleText: string | null = null;
+		private readonly props: Record<string, string> = {};
+		private readonly prio: Record<string, string> = {};
+		override readonly style: Css = new Proxy(this.props, {
+			get: (t, k) => {
+				if (k === "getPropertyValue") return (p: string) => t[camel(p)] ?? "";
+				if (k === "getPropertyPriority") return (p: string) => this.prio[camel(p)] ?? "";
+				if (k === "setProperty") return (p: string, v: string, priority = "") => this.put(camel(p), v, priority);
+				if (k === "removeProperty") return (p: string) => this.put(camel(p), "");
+				return typeof k === "string" ? t[k] : undefined;
+			},
+			set: (_t, k, v: unknown) => {
+				if (typeof k === "string") this.put(k, v === undefined || v === null ? "" : String(v));
+				return true;
+			},
+		}) as unknown as Css;
+		private put(k: string, v: string, priority = ""): void {
+			if (v === "") delete this.props[k];
+			else this.props[k] = v;
+			if (v !== "" && priority) this.prio[k] = priority;
+			else delete this.prio[k];
+			const keys = Object.keys(this.props);
+			this.styleText = keys.length > 0 ? keys.map((p) => `${p}: ${this.props[p]}${this.prio[p] ? ` !${this.prio[p]}` : ""};`).join(" ") : this.styleText === null ? null : "";
+		}
+		override getAttribute(k: string): string | null {
+			return k === "style" ? this.styleText : super.getAttribute(k);
+		}
+		override removeAttribute(k: string): void {
+			if (k !== "style") return super.removeAttribute(k);
+			for (const p of Object.keys(this.props)) delete this.props[p];
+			for (const p of Object.keys(this.prio)) delete this.prio[p];
+			this.styleText = null;
+		}
+		get tagName(): string {
+			return this.tag.toUpperCase();
+		}
+		get firstElementChild(): FEl | null {
+			return this.children[0] ?? null;
+		}
+		get lastElementChild(): FEl | null {
+			return this.children[this.children.length - 1] ?? null;
+		}
+	}
+
+	/**
+	 * A print container of blocks, each a div holding one paragraph of one 24 px line, stacked as a browser stacks them: the
+	 * margins between two blocks collapse (each block's own and its paragraph's 16 px, which passes through a block with no
+	 * padding), and a block is its line tall plus, once an in-flow room box follows its paragraph, the paragraph's bottom
+	 * margin and the box. `countBox` false: the model leaves a room box out of its block's height (a plant: the fold would
+	 * move the block below). `white`: px the first block grows by once the print media is on, as a block broken across a
+	 * page grows when its first fragment fills the page down to its foot (K9 rows (iv) and (v)). `frac`: the first block's top
+	 * and height grow by these fractions of a px, and offsetTop and offsetHeight answer rounded to whole px, as a browser's do;
+	 * the rects stay exact (K9 row (v): a block 108 lines tall reads 1943 for 1943.437).
+	 */
+	function column(note: readonly string[], starts: readonly number[], countBox = true, white = 0, frac?: { top: number; height: number }, zoomed = false, ancestor = 1): { root: FEl; blocks: CssEl[]; ps: CssEl[]; tops: () => number[] } {
+		const root = new FEl("div", doc);
+		root.attrs.set("class", "markdown-preview-view markdown-rendered");
+		root.offsetParent = {};
+		root.offsetWidth = 816;
+		const blocks: CssEl[] = [], ps: CssEl[] = [];
+		const own = (el: CssEl, p: string): number => parseFloat(el.style.getPropertyValue(p)) || 0;
+		const para = (p: CssEl, side: "top" | "bottom"): number => {
+			const v = p.style.getPropertyValue(`margin-${side}`);
+			return v === "" ? 16 : parseFloat(v) || 0;
+		};
+		const boxes = (b: CssEl): FEl[] => b.children.filter((c) => c.classList.contains(ROOM));
+		const boxH = (b: CssEl): number => (countBox ? boxes(b).reduce((s, c) => s + (parseFloat(c.getAttribute("height") ?? "") || 0), 0) : 0);
+		const height = (k: number): number => LINE + (boxes(blocks[k]!).length > 0 ? para(ps[k]!, "bottom") + boxH(blocks[k]!) : 0) + (k === 0 && doc.printMedia ? white : 0) + (k === 0 && frac ? frac.height : 0);
+		const outBottom = (k: number): number => (boxes(blocks[k]!).length > 0 ? own(blocks[k]!, "margin-bottom") : Math.max(own(blocks[k]!, "margin-bottom"), para(ps[k]!, "bottom")));
+		const inTop = (k: number): number => Math.max(own(blocks[k]!, "margin-top"), para(ps[k]!, "top"));
+		const tops = (): number[] => {
+			const out: number[] = [];
+			for (let k = 0; k < blocks.length; k++) out.push(k === 0 ? FIRST_TOP + inTop(0) - 16 + (frac?.top ?? 0) : out[k - 1]! + height(k - 1) + Math.max(outBottom(k - 1), inTop(k)));
+			return out;
+		};
+		starts.forEach((start, k) => {
+			const block = root.appendChild(new CssEl("div", doc)) as CssEl;
+			block.offsetParent = root;
+			block.offsetLeft = 32;
+			Object.defineProperty(block, "offsetTop", { get: () => (frac ? Math.round(tops()[k]!) : tops()[k]!) });
+			Object.defineProperty(block, "offsetHeight", { get: () => (frac ? Math.round(height(k)) : height(k)) });
+			const zoomAt = (): number => ((zoomed && Number(root.style.zoom)) || 1) * ancestor;
+			block.getBoundingClientRect = () => {
+				const z = zoomAt();
+				const top = tops()[k]! * z, tall = height(k) * z;
+				return { left: 0, top, width: 700 * z, height: tall, bottom: top + tall } as ReturnType<FEl["getBoundingClientRect"]>;
+			};
+			// A room box put in the block reads at the zoom the block's own rect reads at.
+			const add = block.appendChild.bind(block);
+			block.appendChild = (c: FEl): FEl => {
+				if (c.classList.contains(ROOM)) c.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: (parseFloat(c.getAttribute("height") ?? "") || 0) * zoomAt() });
+				return add(c);
+			};
+			const p = block.appendChild(new CssEl("p", doc)) as CssEl;
+			blocks.push(block);
+			ps.push(p);
+			recordLines(root as unknown as HTMLElement, block as unknown as HTMLElement, {
+				section: () => ({ text: note.join("\n"), lineStart: start, lineEnd: start }),
+				cached: () => null,
+			});
+		});
+		return { root, blocks, ps, tops };
+	}
+
+	/** A stroke anchored on 0-based line i of `lines`, drawn from 4 px under that line's top, 8 px down, as the editor takes it. */
+	function onLine(lines: readonly string[], i: number): InkStroke {
+		const top = i * LINE, y = top + 4;
+		const above = aboveOf(newAboveRun(), i + 1, (k) => lineKey(lines[k - 1]!));
+		return { ...tall(`k${i}`, y, y + 8), lineAnchor: { line: i + 1, top, y, key: lineKey(lines[i]!), width: 700, fontPx: 16, above } } as InkStroke;
+	}
+
+	/** Ink on the first block's own line (no anchor), and a stroke on the run's second blank line. */
+	const runInk = (): InkStroke[] => [tall("text", 4, 12), onLine(NOTE, 2)];
+
+	/** Attached in a reading view of `note` (screen media), its ink placed and the run's room laid. */
+	function attached(strokes: InkStroke[], note: readonly string[] = NOTE, starts: readonly number[] = STARTS, countBox = true, white = 0, frac?: { top: number; height: number }, zoomed = false, ancestor = 1) {
+		ink = strokes;
+		initEmbedInkRefresh(() => ink);
+		const c = column(note, starts, countBox, white, frac, zoomed, ancestor);
+		doc.printMedia = false;
+		attachEmbedInk(c.root as unknown as HTMLElement, "a.md", ink);
+		return c;
+	}
+
+	/** Chromium's screen call alone: `beforeprint` in screen media. */
+	const screenCall = (): void => {
+		doc.printMedia = false;
+		doc.fire("beforeprint");
+	};
+	const boxesIn = (root: FEl): FEl[] => root.children.flatMap((b) => b.children.filter((c) => c.classList.contains(ROOM)));
+	const viewBoxOf = (el: FEl): number[] => (el.getAttribute("viewBox") ?? "").split(" ").map(Number);
+	const pathsIn = (el: FEl): number => el.children.filter((c) => c.tag === "path").length;
+	const layerBottom = (root: FEl): number => {
+		const v = viewBoxOf(root.querySelector(":scope > svg.handwriting-embed-ink")!);
+		return v[1]! + v[3]!;
+	};
+	const near = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((x, k) => Math.abs(x - b[k]!) < 0.5);
+
+	beforeEach(() => {
+		// Every element's computed style: a 24 px line, and no margin of the theme's own.
+		doc.computed = Object.assign({ ...doc.computed, lineHeight: `${LINE}px` }, { getPropertyValue: (p: string) => (p.startsWith("margin") ? "0px" : "") }) as unknown as Record<string, string>;
+	});
+
+	it("F7 cell 1: the screen call folds the room into the block above: the gap's margins 0, one box of the room's height as its last child, the block below unmoved, no break-after", () => {
+		const c = attached(runInk());
+		const before = c.tops();
+		expect(Math.abs(before[1]! - (before[0]! + LINE) - ROOM_H), "premise: the reading view lays the run's room").toBeLessThan(0.5);
+		screenCall();
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "the block above's margin in the gap").toBe("0px");
+		expect(c.ps[0]!.style.getPropertyValue("margin-bottom"), "its paragraph's, which passed through it").toBe("0px");
+		expect(c.blocks[1]!.style.getPropertyValue("margin-top"), "the block below's margin in the gap").toBe("0px");
+		expect(c.ps[1]!.style.getPropertyValue("margin-top"), "its paragraph's, which passed through it").toBe("0px");
+		const boxes = boxesIn(c.root);
+		expect(boxes.length, "one room box, for the one kept run").toBe(1);
+		expect(boxes[0]!.parentElement, "in the block above").toBe(c.blocks[0]);
+		expect(c.blocks[0]!.lastElementChild, "as its last child").toBe(boxes[0]);
+		expect(boxes[0]!.tag).toBe("svg");
+		expect(boxes[0]!.style.display, "in flow, a block").toBe("block");
+		expect(boxes[0]!.getAttribute("height"), "the room's height").toBe(`${ROOM_H}`);
+		expect(boxes[0]!.getAttribute("aria-hidden")).toBe("true");
+		expect(near(c.tops(), before), `the blocks did not move: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+		expect(c.ps[2]!.style.getPropertyValue("margin-top"), "a single blank line keeps no room: the last block untouched").toBe("");
+		expect(c.blocks.map((b) => b.style.getPropertyValue("break-after")), "no break-after anywhere").toEqual(["", "", ""]);
+	});
+
+	it("F7 cell 2: the screen call's second placement finds the fold and leaves it: one room, so the block below does not move", () => {
+		const c = attached(runInk());
+		const before = c.tops();
+		const placed = embedInk.embedInkBounds(embedInk.placeStrokes(c.root as unknown as HTMLElement, ink, undefined, 1, "a.md").strokes);
+		screenCall();
+		expect(boxesIn(c.root).length, "one room box after the whole screen call").toBe(1);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "no margin laid again beside the box").toBe("0px");
+		expect(near(c.tops(), before), `the room is there once: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+		expect(layerBottom(c.root), "the screen call's layer ends at the run's stroke as the reading view places it").toBe(placed.y + placed.h);
+	});
+
+	it("F7 cell 3: ink with no anchor keeps no run: a print adds no box and writes no margin", () => {
+		const c = attached([tall("plain", 4, 12)]);
+		exportCalls(c.root);
+		expect(boxesIn(c.root).length).toBe(0);
+		for (const el of [...c.blocks, ...c.ps]) {
+			expect(el.style.getPropertyValue("margin-top"), "no margin-top of ours").toBe("");
+			expect(el.style.getPropertyValue("margin-bottom"), "no margin-bottom of ours").toBe("");
+		}
+		expect(c.ps.map((p) => p.getAttribute("style")), "no style attribute on any paragraph").toEqual([null, null, null]);
+	});
+
+	it("F7 cell 4: a run that starts the note keeps its room on the first block's top: a print adds no box", () => {
+		const lead = ["", "", "", "alpha", "", "beta"];
+		const c = attached([onLine(lead, 1)], lead, [3, 5]);
+		const held = c.blocks[0]!.style.getPropertyValue("margin-top");
+		expect(held, "premise: the reading view lays the leading room on the first block's top").not.toBe("");
+		exportCalls(c.root);
+		expect(boxesIn(c.root).length).toBe(0);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-top"), "the leading room stays a margin").toBe(held);
+	});
+
+	it("F7 cell 5: a fold that would move the block below is given back whole (the model leaves the box out of the height)", () => {
+		const c = attached(runInk(), NOTE, STARTS, false);
+		const before = c.tops();
+		const room = c.blocks[0]!.style.getPropertyValue("margin-bottom");
+		screenCall();
+		expect(boxesIn(c.root).length, "no box").toBe(0);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "the run's own margin, as the room hold laid it").toBe(room);
+		expect(c.blocks[1]!.style.getPropertyValue("margin-top")).toBe("");
+		expect(c.ps.map((p) => p.getAttribute("style")), "no style attribute left on a paragraph").toEqual([null, null, null]);
+		expect(near(c.tops(), before), `the blocks sit as before: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+	});
+
+	it("F7 cell 6: the print-media call draws the room's strokes into its box, and the block above's strip stops at the room's top", () => {
+		const c = attached(runInk());
+		exportCalls(c.root);
+		const boxes = boxesIn(c.root);
+		expect(boxes.length, "the box stands through the print-media call").toBe(1);
+		const v = viewBoxOf(boxes[0]!);
+		expect([v[1], v[3]], "the box's viewBox is the room's span").toEqual([ROOM_TOP, ROOM_H]);
+		expect(pathsIn(boxes[0]!), "it holds the room's one stroke").toBe(1);
+		const strips = stripsOf(c.blocks[0]!);
+		expect(strips.length, "the block above keeps a strip for its own ink").toBe(1);
+		const s = viewBoxOf(strips[0]!);
+		expect(s[1]! + s[3]!, "which stops at the room's top").toBe(ROOM_TOP);
+		expect(pathsIn(strips[0]!), "and holds only its own stroke").toBe(1);
+		expect([v[0], v[2]], "the box's x and width in the viewBox are the strip's").toEqual([s[0], s[2]]);
+		expect(boxes[0]!.getAttribute("width"), "its width the strip's").toBe(strips[0]!.getAttribute("width"));
+		expect(boxes[0]!.style.left, "placed left at the layer's left, as the strip is").toBe(strips[0]!.style.left);
+		expect(stripsOf(c.blocks[1]!).length, "the block below meets no ink").toBe(0);
+		expect(c.root.querySelector(":scope > svg.handwriting-embed-ink")!.classList.contains("is-stripped"), "the one layer is hidden: no ink twice").toBe(true);
+	});
+
+	it("F7 cell 7: afterprint gives it all back: no box, the run's own margin, no style attribute on a paragraph", () => {
+		const c = attached(runInk());
+		const before = c.tops();
+		const room = c.blocks[0]!.style.getPropertyValue("margin-bottom");
+		exportCalls(c.root);
+		expect(boxesIn(c.root).length, "premise: the fold held through the print").toBe(1);
+		doc.fire("afterprint");
+		expect(boxesIn(c.root).length, "no box").toBe(0);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "the run's own margin back").toBe(room);
+		expect(c.blocks[1]!.style.getPropertyValue("margin-top"), "none on the block below").toBe("");
+		expect(c.ps.map((p) => p.getAttribute("style")), "a style attribute only ours made is gone").toEqual([null, null, null]);
+		expect(near(c.tops(), before), `the blocks sit as before: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+	});
+
+	it("F7 cell 7b: a margin in the gap set inline with its own priority: the print holds it at 0 as important, afterprint gives back its value and priority", () => {
+		const c = attached(runInk());
+		c.ps[0]!.style.setProperty("margin-bottom", "16px", "important");
+		const before = c.tops();
+		exportCalls(c.root);
+		expect(boxesIn(c.root).length, "premise: the fold held through the print").toBe(1);
+		const held = [c.ps[0]!.style.getPropertyValue("margin-bottom"), c.ps[0]!.style.getPropertyPriority("margin-bottom")];
+		expect(held, "through the print: 0, important, so a theme's important rule does not beat it").toEqual(["0px", "important"]);
+		doc.fire("afterprint");
+		const back = [c.ps[0]!.style.getPropertyValue("margin-bottom"), c.ps[0]!.style.getPropertyPriority("margin-bottom")];
+		expect(back, "its own value and priority back").toEqual(["16px", "important"]);
+		expect(c.ps[0]!.getAttribute("style"), "its own style attribute as it was").toBe("marginBottom: 16px !important;");
+		expect(near(c.tops(), before), `the blocks sit as before: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+	});
+
+	it("F7 cell 8: two prints hold one box each and leave none", () => {
+		const c = attached(runInk());
+		const before = c.tops();
+		exportCalls(c.root);
+		doc.fire("afterprint");
+		exportCalls(c.root);
+		expect(boxesIn(c.root).length, "one box in the second print").toBe(1);
+		expect(near(c.tops(), before), `the room once: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+		doc.fire("afterprint");
+		expect(boxesIn(c.root).length, "none after it").toBe(0);
+		expect(near(c.tops(), before)).toBe(true);
+	});
+
+	it("F7 cell 10: the print-media call places the run's stroke where the reading view does: the box is not counted in the block above's height", () => {
+		const c = attached(runInk());
+		const placed = embedInk.embedInkBounds(embedInk.placeStrokes(c.root as unknown as HTMLElement, ink, undefined, 1, "a.md").strokes);
+		exportCalls(c.root);
+		expect(boxesIn(c.root).length, "premise: the fold holds").toBe(1);
+		expect(layerBottom(c.root), "the layer ends at the run's stroke as the reading view places it").toBe(placed.y + placed.h);
+	});
+
+	it("F7 cell 11: a screen placement while the fold holds writes no margin, gives nothing back and places the run's stroke where the reading view does; afterprint finds the run's margin and its record", () => {
+		const c = attached(runInk());
+		const before = c.tops();
+		const room = c.blocks[0]!.style.getPropertyValue("margin-bottom");
+		const el = c.root as unknown as HTMLElement;
+		const runY = (s: readonly InkStroke[]): number => {
+			const k = s.find((x) => x.id === "k2");
+			expect(k, "the run's stroke is placed").toBeDefined();
+			return k!.bbox.y;
+		};
+		const was = runY(embedInk.placeStrokes(el, ink, undefined, 1, "a.md").strokes);
+		screenCall();
+		const now = runY(embedInk.placeStrokes(el, ink, undefined, 1, "a.md").strokes);
+		releaseBlankRoom(el);
+		expect(was, "premise: the run's stroke sits on its blank line, under the block above").toBeGreaterThan(LINE);
+		expect(boxesIn(c.root).length, "one box").toBe(1);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "no margin laid beside it").toBe("0px");
+		expect(now, "the run's stroke placed at the reading view's y").toBe(was);
+		expect(near(c.tops(), before), `the room once: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+		doc.fire("afterprint");
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "the run's own margin back").toBe(room);
+		embedInk.placeStrokes(el, [tall("plain", 4, 12)]);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "its record held: ink with no anchor gives the room back").toBe("");
+	});
+
+	it("F7 cell 12: the last stroke erased while the fold holds: the room goes with the ink, and afterprint leaves no margin or style attribute of ours", () => {
+		const c = attached(runInk());
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "premise: the reading view lays the run's room").not.toBe("");
+		screenCall();
+		expect(boxesIn(c.root).length, "premise: the fold holds").toBe(1);
+		ink = [];
+		embedInkChanged("a.md");
+		doc.fire("afterprint");
+		expect(boxesIn(c.root).length, "no box").toBe(0);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "no margin of ours left on the block above").toBe("");
+		expect(c.blocks[0]!.getAttribute("style"), "no style attribute of ours on the block above").toBe(null);
+		expect(c.ps.map((p) => p.getAttribute("style")), "none on a paragraph").toEqual([null, null, null]);
+		const t = c.tops();
+		expect(t[1]! - (t[0]! + LINE), "the room is gone: the paragraphs' own 16 px between the blocks").toBe(16);
+	});
+
+	it("F7 cell 13: the phone or tablet cut folds the room and draws it at the cut, once again at a rebuild; the release gives it all back", () => {
+		const c = attached(runInk());
+		const el = c.root as unknown as HTMLElement;
+		const before = c.tops();
+		const room = c.blocks[0]!.style.getPropertyValue("margin-bottom");
+		// As buildMobileExport builds: the old layer released, then the screen call with the cut. A late look builds again.
+		for (const build of ["first", "again"]) {
+			printVectorFor(el, "a.md", false);
+			printVectorFor(el, "a.md", true, true);
+			const boxes = boxesIn(c.root);
+			expect(boxes.length, `${build}: one room box at the cut`).toBe(1);
+			const v = viewBoxOf(boxes[0]!);
+			expect([v[1], v[3]], `${build}: drawn at the cut, the box's viewBox the room's span`).toEqual([ROOM_TOP, ROOM_H]);
+			expect(pathsIn(boxes[0]!), `${build}: it holds the room's one stroke`).toBe(1);
+			const strips = stripsOf(c.blocks[0]!);
+			expect(strips.length, `${build}: the block above keeps a strip for its own ink`).toBe(1);
+			const s = viewBoxOf(strips[0]!);
+			expect(s[1]! + s[3]!, `${build}: which stops at the room's top`).toBe(ROOM_TOP);
+			expect(near(c.tops(), before), `${build}: the blocks did not move: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+		}
+		printVectorFor(el, "a.md", false);
+		expect(boxesIn(c.root).length, "no box after the release").toBe(0);
+		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "the run's own margin back").toBe(room);
+		expect(c.ps.map((p) => p.getAttribute("style")), "no style attribute on a paragraph").toEqual([null, null, null]);
+	});
+
+	it("F7 cell 14: the plugin's teardown while the fold holds gives the box and every margin back", () => {
+		const c = attached(runInk());
+		screenCall();
+		expect(boxesIn(c.root).length, "premise: the fold holds").toBe(1);
+		teardownEmbedInk();
+		expect(boxesIn(c.root).length, "no box").toBe(0);
+		for (const el of [...c.blocks, ...c.ps]) {
+			expect(el.style.getPropertyValue("margin-top"), "no margin-top of ours").toBe("");
+			expect(el.style.getPropertyValue("margin-bottom"), "no margin-bottom of ours").toBe("");
+		}
+		expect(c.ps.map((p) => p.getAttribute("style")), "no style attribute on a paragraph").toEqual([null, null, null]);
+	});
+
+	/** A path's first point's y, world units. */
+	const yOf = (d: string): number => {
+		const m = /M (-?[\d.]+) (-?[\d.]+)/.exec(d);
+		if (!m) throw new Error(`no M in ${d.slice(0, 40)}`);
+		return Number(m[2]);
+	};
+	const numsOf = (d: string): number[] => (d.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g) ?? []).map(Number);
+	/** The reading view's placement of stroke `id`, drawn alone as a print draws a pen stroke: its path. */
+	const readingD = (c: { root: FEl }, id: string): string => {
+		const s = embedInk.placeStrokes(c.root as unknown as HTMLElement, ink, undefined, 1, "a.md").strokes.find((x) => x.id === id);
+		expect(s, `the reading view places ${id}`).toBeDefined();
+		return inkSvgLayers([s!], "#ffffff", { penPerStroke: true }).pen[0]!.d;
+	};
+
+	for (const white of [0, 48, 102]) {
+		it(`F7 cell 15 (K9 row (iv)): the block above breaks before its room box, its first fragment ${white} px taller at the page's foot: the box draws the run's stroke where the reading view places it`, () => {
+			const c = attached(runInk(), NOTE, STARTS, true, white);
+			const want = readingD(c, "k2");
+			const placed = embedInk.embedInkBounds(embedInk.placeStrokes(c.root as unknown as HTMLElement, ink, undefined, 1, "a.md").strokes);
+			exportCalls(c.root);
+			const boxes = boxesIn(c.root);
+			expect(boxes.length, "premise: the fold holds").toBe(1);
+			const v = viewBoxOf(boxes[0]!);
+			expect([v[1], v[3]], "the box's viewBox is the room's span, as the screen call held it").toEqual([ROOM_TOP, ROOM_H]);
+			const ds = boxes[0]!.children.filter((p) => p.tag === "path").map((p) => p.getAttribute("d")!);
+			expect(ds.length, "the box holds the run's one stroke").toBe(1);
+			expect(yOf(ds[0]!), "the box draws the run's stroke where the reading view places it").toBeCloseTo(yOf(want), 2);
+			expect(near(numsOf(ds[0]!), numsOf(want)), "its whole path is the reading view's").toBe(true);
+			expect(layerBottom(c.root), "the layer ends at the run's stroke as the reading view places it").toBe(placed.y + placed.h);
+		});
+	}
+
+	/** Ink on the first block's own line, and one stroke on each of the run's three blank lines (1 to 3), one colour each. */
+	const RUN_COLORS = ["#ff0000", "#00aa00", "#0000ff"];
+	const runOfThree = (): InkStroke[] => [tall("text", 4, 12), ...[1, 2, 3].map((i, k) => ({ ...onLine(NOTE, i), color: RUN_COLORS[k]! }))];
+
+	for (const white of [0, 12]) {
+		it(`F7 cell 16 (K9 row (v)): the fold given back, the block above broken across a page, its first fragment ${white} px taller at the page's foot: the strip hangs in that block's paged frame, so its run keeps the strip's own places, lines 1 and 2 ${white} px under the reading view's (the live height), the last line's at the reading view's (the block below's held top)`, () => {
+			const c = attached(runOfThree(), NOTE, STARTS, false, white);
+			const want = [1, 2, 3].map((i) => readingD(c, `k${i}`));
+			exportCalls(c.root);
+			expect(boxesIn(c.root).length, "premise: the fold is given back").toBe(0);
+			const strips = stripsOf(c.blocks[0]!);
+			expect(strips.length, "premise: the block above draws the run in its strip").toBe(1);
+			const paths = strips[0]!.children.filter((p) => p.tag === "path");
+			[1, 2, 3].forEach((line, k) => {
+				const got = paths.find((p) => p.getAttribute("fill") === RUN_COLORS[k]);
+				expect(got, `the stroke on the run's line ${line} is in the strip`).toBeDefined();
+				const shift = line < 3 ? white : 0;
+				expect(yOf(got!.getAttribute("d")!), `the stroke on the run's line ${line} keeps the strip's own place, ${shift} px under the reading view's`).toBeCloseTo(yOf(want[k]!) + shift, 2);
+			});
+		});
+	}
+
+	for (const white of [0, 48]) {
+		it(`F7 cell 17 (K9 row (iv)): the fold holds, the block above ${white} px taller at the print-media call: the box draws each of the run's three strokes where the reading view places it, the last line's too`, () => {
+			const c = attached(runOfThree(), NOTE, STARTS, true, white);
+			const want = [1, 2, 3].map((i) => readingD(c, `k${i}`));
+			exportCalls(c.root);
+			const boxes = boxesIn(c.root);
+			expect(boxes.length, "premise: the fold holds").toBe(1);
+			const paths = boxes[0]!.children.filter((p) => p.tag === "path");
+			[1, 2, 3].forEach((line, k) => {
+				const got = paths.find((p) => p.getAttribute("fill") === RUN_COLORS[k]);
+				expect(got, `the stroke on the run's line ${line} is in the box`).toBeDefined();
+				expect(yOf(got!.getAttribute("d")!), `the box draws the stroke on the run's line ${line} where the reading view places it`).toBeCloseTo(yOf(want[k]!), 2);
+			});
+		});
+	}
+
+	for (const white of [0, 12]) {
+		it(`F7 cell 18 (K9 row (v)): the block above's whole-px reads drop 0.6 px of fraction and call the run's room 1 px wider than it is, the block above ${white} px taller at the print-media call: the fold still holds, and the box draws each of the run's three strokes within 1 px of where the reading view places it`, () => {
+			const c = attached(runOfThree(), NOTE, STARTS, true, white, { top: 0.2, height: 0.4 });
+			const [a, b] = [c.blocks[0]!, c.blocks[1]!];
+			expect(b.offsetTop - (a.offsetTop + a.offsetHeight), "premise: the whole-px reads call the room 72").toBe(72);
+			const ra = a.getBoundingClientRect();
+			expect(b.getBoundingClientRect().top - (ra.top + ra.height), "premise: the rects make it 71").toBeCloseTo(71, 6);
+			const want = [1, 2, 3].map((i) => readingD(c, `k${i}`));
+			exportCalls(c.root);
+			const boxes = boxesIn(c.root);
+			expect(boxes.length, "the fold holds: one room box").toBe(1);
+			expect(parseFloat(boxes[0]!.getAttribute("height") ?? ""), "the box is the room the rects read").toBeCloseTo(71, 6);
+			const paths = boxes[0]!.children.filter((p) => p.tag === "path");
+			[1, 2, 3].forEach((line, k) => {
+				const got = paths.find((p) => p.getAttribute("fill") === RUN_COLORS[k]);
+				expect(got, `the stroke on the run's line ${line} is in the box`).toBeDefined();
+				const off = yOf(got!.getAttribute("d")!) - yOf(want[k]!);
+				expect(Math.abs(off), `the box draws the stroke on the run's line ${line} within 1 px of the reading view's place (off ${off})`).toBeLessThanOrEqual(1 + 1e-9);
+			});
+		});
+	}
+
+	it("F7 cell 19 (row 6e): a one-line block above the run, the export zoom just under 1: the screen call made again under that zoom folds the room at its own height, the block below unmoved, and the print keeps the box", () => {
+		initEmbedInkPrintPaper(() => ({ pageSize: "Letter", landscape: false, margin: "0", downscalePercent: 100 }));
+		try {
+			const c = attached(runOfThree(), NOTE, STARTS, true, 0, undefined, true);
+			const before = c.tops();
+			screenCall();
+			const z = Number(c.root.style.zoom);
+			expect(z, "premise: the first screen call sets a zoom").toBeGreaterThan(0);
+			expect(LINE * (1 - z), "premise: at that zoom the one-line block above reads under 1 px shorter in the rects").toBeLessThan(1);
+			expect(ROOM_H * z * (1 - z), "premise: a box of the zoomed height would move the block below by over half a px").toBeGreaterThan(0.5);
+			expect(boxesIn(c.root).length, "premise: the first screen call folded the room before the zoom").toBe(1);
+			screenCall();
+			const boxes = boxesIn(c.root);
+			expect(boxes.length, "the screen call made again under the zoom keeps the fold: one room box").toBe(1);
+			expect(parseFloat(boxes[0]!.getAttribute("height") ?? ""), "the box is the room's own height, in layout px").toBeCloseTo(ROOM_H, 3);
+			expect(near(c.tops(), before), `the blocks did not move: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+			doc.printMedia = true;
+			c.root.offsetWidth = 739;
+			doc.fire("beforeprint");
+			expect(boxesIn(c.root).length, "the print keeps the room box").toBe(1);
+			expect(near(c.tops(), before), `the blocks did not move at the print: ${c.tops().join(",")} against ${before.join(",")}`).toBe(true);
+		} finally {
+			initEmbedInkPrintPaper(null);
+		}
+	});
+
+	// The room's box and the blocks after two screen calls and the print call, the export zoom on and `ancestor` on an ancestor.
+	const underZooms = (tallBy: number, ancestor: number): { zoom: number; first: number; boxes: number; h: number; moved: boolean; printBoxes: number; printMoved: boolean } => {
+		initEmbedInkPrintPaper(() => ({ pageSize: "Letter", landscape: false, margin: "0", downscalePercent: 100 }));
+		try {
+			const c = attached(runOfThree(), NOTE, STARTS, true, 0, tallBy > 0 ? { top: 0, height: tallBy } : undefined, true, ancestor);
+			const before = c.tops();
+			screenCall();
+			const zoom = Number(c.root.style.zoom);
+			const first = boxesIn(c.root).length;
+			screenCall();
+			const boxes = boxesIn(c.root);
+			const h = boxes.length ? parseFloat(boxes[0]!.getAttribute("height") ?? "") : NaN;
+			const moved = !near(c.tops(), before);
+			doc.printMedia = true;
+			c.root.offsetWidth = 739;
+			doc.fire("beforeprint");
+			return { zoom, first, boxes: boxes.length, h, moved, printBoxes: boxesIn(c.root).length, printMoved: !near(c.tops(), before) };
+		} finally {
+			initEmbedInkPrintPaper(null);
+		}
+	};
+
+	for (const [name, tallBy, ancestor] of [
+		["a one-line block above the run, a zoom of 0.9 on an ancestor", 0, 0.9],
+		["a block 200.4 px taller above the run, a zoom of 0.9 on an ancestor", 200.4, 0.9],
+		["a block 200.4 px taller above the run, no other zoom (the control)", 200.4, 1],
+	] as const) {
+		it(`F7 cell 20 (a zoom on an ancestor): ${name}, the export zoom just under 1: the screen call made again keeps the fold at the room's own height, the block below unmoved, and the print keeps the box`, () => {
+			const r = underZooms(tallBy, ancestor);
+			expect(r.zoom > 0.9 && r.zoom < 1, `premise: the export zoom is just under 1 (${r.zoom})`).toBe(true);
+			expect(r.first, "premise: the first screen call folded the room").toBe(1);
+			expect({ boxes: r.boxes, moved: r.moved }, "the screen call made again keeps the fold, the blocks unmoved").toEqual({ boxes: 1, moved: false });
+			expect(r.h, "the box is the room's own height, in layout px").toBeCloseTo(ROOM_H, 3);
+			expect({ printBoxes: r.printBoxes, printMoved: r.printMoved }, "the print keeps the room box, the blocks unmoved").toEqual({ printBoxes: 1, printMoved: false });
+		});
+	}
 });

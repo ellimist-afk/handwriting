@@ -74,13 +74,13 @@ import { drawStroke } from "../ink/StrokeRenderer";
 import { InkStroke, settleLineAnchors } from "../ink/Stroke";
 import { fontZoomFactor } from "./ZoomScale";
 import { surfaceExtents } from "./SurfaceExtent";
-import { attachedDx, shownStrokes } from "./EmbedInkLines";
+import { attachedDx, keptRuns, newestAnchorSignature, shownStrokes } from "./EmbedInkLines";
 import type { AttachmentData } from "./InkAttachments";
 import type { LineSignature } from "./LineAnchor";
 import { growPrintContainer, isPrintContainer, printing, printSpans, printVectorFor, releasePrintStrips } from "./EmbedInkPrint";
 import { exportDivOf } from "./EmbedInkMobileExport";
 import { embedInkAnchor, embedInkRootHidden, embedInkRootIsEmbed, type EmbedInkVia } from "./EmbedInkRoot";
-import { type HeldTops, lineMemos, lineSources, measureSpans } from "./EmbedInkMeasure";
+import { type HeldTops, holdBlankRoom, holdsBlankRoom, leadRoomOf, lineMemos, lineSources, measureSpans, releaseBlankRoom } from "./EmbedInkMeasure";
 import { embedInkTile, embedInkTileHolds, embedInkUsesTile, type InkRect, type InkTile, TILE_PX, TILE_PX_MOBILE } from "./EmbedInkTile";
 import { cancelPendingWaits, pendingWaitPaths, stopAllAnchorWatches, stopAllSizeWatches, stopAnchorWatch, stopSizeWatch, sweepSizeWatches, watchAnchor, watchIfCollapsed } from "./EmbedInkWatch";
 
@@ -232,6 +232,8 @@ const NOT_COLUMN = [
 	"markdown-preview-pusher",
 	"mod-footer",
 	"handwriting-embed-ink",
+	// The print's empty end block (EmbedInkPrint `holdInkEnd`): not a block of the note.
+	"handwriting-embed-ink-end",
 	SCROLL_RESERVE_CLS,
 ];
 
@@ -325,7 +327,7 @@ export function printAnchor(root: HTMLElement, remeasure: boolean): { left: numb
 	const first = printFirstBlock(root, title);
 	const at = first ?? title;
 	if (!at || !at.offsetParent) return null;
-	const top = first ? first.offsetTop : at.offsetTop + at.offsetHeight;
+	const top = first ? first.offsetTop - leadRoomOf(root, first) : at.offsetTop + at.offsetHeight;
 	const left = columnInset(root, root, root, remeasure) ?? at.offsetLeft;
 	return { left, top };
 }
@@ -827,6 +829,12 @@ export function embedInkLinesMoved(path: string): boolean {
 	return false;
 }
 
+/** The note's line source moved and no repaint follows: each view of it holding room for a kept run is placed again (`queueReplace`). */
+export function embedInkLinesReplace(path: string): void {
+	sweepDisconnected();
+	for (const [root, p] of layers) if (p === path && holdsBlankRoom(root) && !embedInkRootHidden(root)) queueReplace(root);
+}
+
 /**
  * Repaint every connected root from the current settings (audit 25). Pressure
  * sensitivity, Ink smoothing and Boox mode change how saved ink is SHAPED, not
@@ -929,6 +937,7 @@ export function teardownEmbedInk(): void {
 		if (root.getAttribute(POSITION_ATTR) !== null && root.style.position === "relative") root.style.removeProperty("position");
 		root.removeAttribute(POSITION_ATTR);
 		clearEmbedMinHeight(root);
+		releaseBlankRoom(root);
 		const sizer = anchorSizer(root);
 		releaseReserve(sizer ?? root);
 		setScrollReserve(root, sizer, 0);
@@ -990,12 +999,18 @@ export function placeStrokes(
 	const records = path !== undefined && attachmentsFor ? attachmentsFor(path) : null;
 	// A table link is placed by the view's table only for a member with an anchor (shownStrokes), so with no anchor and
 	// no kept move nothing here moves: every stroke is drawn at its stored place, as before tables were read.
-	if (!strokes.some((s) => s.lineAnchor) && !attachedDx(records)) return { strokes, key: at };
+	if (!strokes.some((s) => s.lineAnchor) && !attachedDx(records)) {
+		if (!held && !inPrintMedia(root)) releaseBlankRoom(root);
+		return { strokes, key: at };
+	}
 	// The editor brings its anchors up to date with typing when they are read or written. Reading them here is such a
 	// read: a reading view beside an editor of the same note folds the editor's anchors at each of its renders.
 	settleLineAnchors();
 	const live = path !== undefined && lineSignatureFor ? lineSignatureFor(path) : null;
-	const shown = shownStrokes(strokes, measureSpans(root, held, () => layerAt(root).left), zoom, live, records);
+	const spans = measureSpans(root, held, () => layerAt(root).left);
+	// Room for kept runs, laid before any block is measured; a paged print keeps its screen call's room.
+	if (spans) spans.kept = holdBlankRoom(root, spans, keptRuns(strokes, spans, live ?? newestAnchorSignature(strokes)), !held && !inPrintMedia(root));
+	const shown = shownStrokes(strokes, spans, zoom, live, records);
 	if (shown === strokes) return { strokes, key: at };
 	let key = at;
 	for (let k = 0; k < strokes.length; k++) {
@@ -1005,6 +1020,11 @@ export function placeStrokes(
 		key += `${k}:${(b.bbox.y - a.bbox.y).toFixed(2)}${dx === 0 ? "" : `,${dx.toFixed(2)}`};`;
 	}
 	return { strokes: shown, key };
+}
+
+/** Whether `root`'s window lays out for print now. */
+function inPrintMedia(root: HTMLElement): boolean {
+	return root.ownerDocument?.defaultView?.matchMedia?.("print")?.matches === true;
 }
 
 /**
@@ -1072,6 +1092,7 @@ export function paint(root: HTMLElement, path: string, strokes: readonly InkStro
 		untile(root);
 		canvas?.remove();
 		if (embedInkRootIsEmbed(root) || isPrintContainer(root)) clearEmbedMinHeight(root);
+		releaseBlankRoom(root);
 		layerOrigins.delete(root);
 		placements.delete(root);
 		paintedZooms.delete(root);

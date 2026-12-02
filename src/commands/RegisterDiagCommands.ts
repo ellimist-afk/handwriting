@@ -16,7 +16,9 @@ import { DiagnosticTextModal, showDiagnosticText } from "../diag/DiagnosticTextM
 import { pdfInkReport } from "../pdf/PdfInkReport";
 import { clearPdfPanTrace, formatPdfPanTrace } from "../pdf/PdfPanTrace";
 import { runDetached } from "../util/Detached";
+import { pageFlushCounts } from "../persistence/PageStoreWrite";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -37,23 +39,22 @@ interface RegisterDiagCommandsDeps {
 		// trace, turn recording off.
 		this.addCommand({
 			id: "copy-inline-pen-trace",
-			name: "Bug report: show as text",
+			name: tl("Bug report: show as text"),
 			callback: () => {
 				if (this.guardEmptyTrace()) return;
 				// Viewing a report is the end of the capture: what you see
 				// is what you deliver, and recording stops here so nobody
 				// has to remember a toggle before they're done. Only Bug
-				// report: record starts it again (Alan, 2026-09-02: "yes
-				// viewing a bug report should stop recording" - "i dont
-				// want them to have to toggle recording off, that's an
-				// extra step no one will do").
+				// report: record starts it again (2026-09-02: viewing a
+				// report stops recording, so no one has to take the extra
+				// step of toggling it off).
 				setDiagnosticsEnabled(false);
 				this.syncRecordingBadge();
 				refreshAllStrips();
 				const epochAtOpen = diagnosticsEpoch();
 				new DiagnosticTextModal(
 					this.app,
-					"Handwriting pen trace",
+					tl("Handwriting pen trace"),
 					formatInlinePenTrace(),
 					undefined,
 					() => {
@@ -78,16 +79,15 @@ interface RegisterDiagCommandsDeps {
 		// without dpr, viewport and settings.
 		this.addCommand({
 			id: "copy-inline-pen-trace-json",
-			name: "Bug report: send",
+			name: tl("Bug report: send"),
 			callback: () => {
 				if (this.guardEmptyTrace()) return;
 				// Viewing a report is the end of the capture: what you see
 				// is what you deliver, and recording stops here so nobody
 				// has to remember a toggle before they're done. Only Bug
-				// report: record starts it again (Alan, 2026-09-02: "yes
-				// viewing a bug report should stop recording" - "i dont
-				// want them to have to toggle recording off, that's an
-				// extra step no one will do").
+				// report: record starts it again (2026-09-02: viewing a
+				// report stops recording, so no one has to take the extra
+				// step of toggling it off).
 				setDiagnosticsEnabled(false);
 				this.syncRecordingBadge();
 				refreshAllStrips();
@@ -124,11 +124,13 @@ interface RegisterDiagCommandsDeps {
 						eraserMode: this.settings.eraserMode,
 						eraserRadiusPx: this.settings.eraserRadiusPx,
 					},
+					// Page files flushed to disk this session, done and failed.
+					pageFlush: pageFlushCounts(),
 				});
 				const epochAtOpen = diagnosticsEpoch();
 				new DiagnosticTextModal(
 					this.app,
-					"Handwriting pen trace (replay JSON)",
+					tl("Handwriting pen trace (replay JSON)"),
 					JSON.stringify(capture, null, "\t"),
 					TRACE_UPLOAD_URL === ""
 						? undefined
@@ -320,13 +322,13 @@ interface RegisterDiagCommandsDeps {
 		// default and costs one boolean check per event while off.
 		this.addCommand({
 			id: "toggle-diagnostics",
-			name: "Bug report: record",
+			name: tl("Bug report: record"),
 			callback: () => {
 				const on = !diagnosticsEnabled();
 				setDiagnosticsEnabled(on);
 				this.syncRecordingBadge();
 				refreshAllStrips();
-				new Notice(`Handwriting: recording ${on ? "on" : "off"}`);
+				new Notice(tl("Handwriting: recording {value}", { value: on ? tl("on") : tl("off") }));
 			},
 		});
 		if (this.settings.devDiagnostics) {

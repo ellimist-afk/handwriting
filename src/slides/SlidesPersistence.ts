@@ -6,12 +6,14 @@
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
 import type { InkStroke } from "../ink/Stroke";
 import { emptyPage, type PageData } from "../model/PageData";
-import type { LoadResult } from "../persistence/PageStore";
+import { forkFromAdoption, recordFork } from "../persistence/ForkResolution";
+import type { ExternalAdoptionPrep, LoadResult, PreparedExternalAdoption } from "../persistence/PageStore";
 import {
 	deckSectionText,
 	keptSlides,
 	normaliseSectionText,
 	noteMatchesDeck,
+	noteMatchKind,
 	pageOfSlide,
 	remapSlides,
 	remapStrokes,
@@ -24,14 +26,15 @@ import {
 } from "./SlidesSections";
 import { installMethods } from "../inline/InstallMethods";
 import { log, type SlidesDeck } from "./SlidesInkSurface";
+import { tl } from "../i18n/tl";
 
 declare module "./SlidesInkSurface" {
 	interface SlidesDeck {
 		startInitialLoad(): Promise<void>;
 		loadSidecar(): Promise<void>;
 		finishLoad(): void;
-		adoptSidecar(sidecarId: string, replaceAdopted?: boolean, keepErased?: boolean, noFile?: () => void): Promise<{ remapped: number; hashesChanged: number } | null>;
-		noteMemoryOnly(why: string, plain?: string): void;
+		adoptSidecar(sidecarId: string, replaceAdopted?: boolean, keepErased?: boolean, noFile?: () => void, road?: ReloadRoad): Promise<{ remapped: number; hashesChanged: number } | null>;
+		noteMemoryOnly(why: string, plain?: string, notice?: string): void;
 		persist(): void;
 		snapshot(): PageData | null;
 		save(immediate: boolean): void;
@@ -66,6 +69,9 @@ export interface HandedInk {
 	landed: boolean;
 }
 
+/** How a poll's reload reads its file: the prepared file, or its own read with the pair step once more when that read is usable. */
+export type ReloadRoad = { read: LoadResult } | { pairAgain: () => Promise<LoadResult | null> };
+
 /** Hand-overs a deck has been sent and not yet taken: it was still reading, or not yet on the sidecar's id. */
 const handedInk = new WeakMap<SlidesDeck, HandedInk[]>();
 
@@ -97,6 +103,8 @@ const liftNoticed = new WeakSet<SlidesDeck>();
  * (keepSaved). A deck no lock stood on is never armed: the word for a note left on its id (liftOwed) arms nothing.
  */
 const lockStood = new WeakSet<SlidesDeck>();
+/** Decks a duplicate lock stood on since they took their note: the id word's read stays as at the base for them. */
+const lockEverStood = new WeakSet<SlidesDeck>();
 
 /** Ids of the strokes this deck drew or cut and handed to a save (not read from the file), for the deck's life. */
 const savedHere = new WeakMap<SlidesDeck, Set<string>>();
@@ -109,6 +117,23 @@ const readTook = new WeakMap<SlidesDeck, Set<string>>();
 
 /** A deck whose close has read once for its lift: liftHeld then asks only for ink the file never had. */
 const closeReadTried = new WeakSet<SlidesDeck>();
+
+/** A character reference as a note can hold one: `&name;`, `&#n;` or `&#xh;`. */
+const SYMBOL_CODES = /&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]*);/g;
+
+/** The first slide and code when a note misses its deck only on symbol codes the slide shows as no words; null on any other miss. */
+function symbolCodeMiss(sections: readonly string[], deckTexts: readonly string[]): { slide: number; code: string } | null {
+	let first: { slide: number; code: string } | null = null;
+	for (let i = 0; i < sections.length; i++) {
+		const shown = renderedNoteText(sections[i] ?? "");
+		if (normaliseSectionText(shown) === "") continue;
+		if (normaliseSectionText(deckTexts[i] ?? "") !== "") return null;
+		const codes = shown.match(SYMBOL_CODES);
+		if (!codes || normaliseSectionText(shown.replace(SYMBOL_CODES, "")) !== "") return null;
+		first ??= { slide: i + 1, code: codes[0] };
+	}
+	return first;
+}
 
 /** The words a lift's read owes a deck holding ink drawn while locked, once a deck. */
 function noticeLift(deck: SlidesDeck, message: string): void {
@@ -235,7 +260,10 @@ export function slidesLockLifted(path: string): void {
 	const decks = new Set<SlidesDeck>(pathDecks);
 	const live = liveDeck();
 	if (live) decks.add(live);
-	for (const deck of decks) if (!deck.stale() && deck.path === path) lockStood.add(deck);
+	for (const deck of decks) if (!deck.stale() && deck.path === path) {
+		lockStood.add(deck);
+		lockEverStood.add(deck);
+	}
 }
 
 /**
@@ -296,6 +324,89 @@ function lockedWith(deck: SlidesDeck, path: string | null): string | null {
 	return path ? (deck.host.duplicateLockedWith?.(path) ?? null) : null;
 }
 
+/** Decks whose `snapshot()` is read with the write gates set aside, for one synchronous call. */
+const gatesAside = new WeakSet<SlidesDeck>();
+
+/** The page this deck holds now, write gates aside: what a save would write. */
+function heldPage(deck: SlidesDeck): PageData | null {
+	gatesAside.add(deck);
+	try {
+		return deck.snapshot();
+	} finally {
+		gatesAside.delete(deck);
+	}
+}
+
+/** The prepared file taken: the baseline moves to it, its pair is listed by the deck's note, and it is the read. */
+function takePrepared(deck: SlidesDeck, sidecarId: string, prepared: PreparedExternalAdoption,
+	accept: (prepared: PreparedExternalAdoption) => void): LoadResult {
+	accept(prepared);
+	const fork = forkFromAdoption(sidecarId, deck.path ?? sidecarId,
+		{ outcome: "adopted", outgoingPath: prepared.outgoingPath, incomingPath: prepared.incomingPath }, Date.now());
+	if (fork) recordFork(fork);
+	if (prepared.outgoingPath) log(`reload: this deck's ink kept at ${prepared.outgoingPath} before the file was taken`);
+	return {
+		data: prepared.data,
+		recovered: false,
+		...(prepared.futureVersion !== undefined ? { futureVersion: prepared.futureVersion } : {}),
+	};
+}
+
+/** The deck's held page, copied, for the pair; null when it has no page. */
+function heldCopy(deck: SlidesDeck): { page: PageData; json: string } | null {
+	const page = heldPage(deck);
+	if (!page) return null;
+	const json = JSON.stringify(page);
+	return { page: JSON.parse(json) as PageData, json };
+}
+
+/** The host's two pair halves. */
+interface PairHalves {
+	prepare: (sidecarId: string, outgoing: PageData, again?: boolean) => Promise<ExternalAdoptionPrep>;
+	accept: (prepared: PreparedExternalAdoption) => void;
+}
+
+/** The pair halves when this poll pairs, or null for the read as at the base; decided at once, before any await. */
+function pairHalves(deck: SlidesDeck): PairHalves | null {
+	const prepare = deck.host.prepareExternalAdoption?.bind(deck.host);
+	const accept = deck.host.acceptExternalAdoption?.bind(deck.host);
+	if (!prepare || !accept || deck.coldReadPending) return null;
+	if (lockStood.has(deck) || lockedWith(deck, deck.path) != null) return null;
+	return { prepare, accept };
+}
+
+/** The prepare half on the deck's held page: what it found and the page it was given, or "hold" for none this poll. `again`: the same reload's second step. */
+async function preparePair(deck: SlidesDeck, sidecarId: string, halves: PairHalves, again = false): Promise<{ prep: ExternalAdoptionPrep; json: string } | "hold"> {
+	const held = heldCopy(deck);
+	if (!held) return "hold";
+	try {
+		const prep = await halves.prepare(sidecarId, held.page, again);
+		return prep.kind === "stale" ? "hold" : { prep, json: held.json };
+	} catch (err) {
+		log(`reload held: the copy of this deck's ink could not be written: ${String(err)}`);
+		return "hold";
+	}
+}
+
+/** Synchronous from here to the swap: still the poll's candidate, nothing queued, the deck as it was copied; then the road. */
+function pairRoad(deck: SlidesDeck, sidecarId: string, found: { prep: ExternalAdoptionPrep; json: string }, halves: PairHalves): ReloadRoad | "hold" {
+	if (deck.reloadCandidateSidecarId() !== sidecarId || deck.host.hasQueuedSidecar?.(sidecarId) === true) return "hold";
+	if (JSON.stringify(heldPage(deck)) !== found.json) return "hold";
+	const { prep } = found;
+	if (prep.kind === "prepared") return { read: takePrepared(deck, sidecarId, prep.prepared, halves.accept) };
+	return { pairAgain: () => pairAgain(deck, sidecarId, halves) };
+}
+
+/**
+ * The pair step on the file there now, for a read that found a usable file the first step did not. Null: held, and
+ * the store has put back the baseline that read moved.
+ */
+async function pairAgain(deck: SlidesDeck, sidecarId: string, halves: PairHalves): Promise<LoadResult | null> {
+	const found = await preparePair(deck, sidecarId, halves, true);
+	if (found === "hold" || deck.stale() || found.prep.kind !== "prepared") return null;
+	return takePrepared(deck, sidecarId, found.prep.prepared, halves.accept);
+}
+
 /**
  * The vault renamed or moved a note (the rename hook, after inline ink has moved its record). A deck on that note asks
  * every question by path (the lock, the first stroke's claim, the id route) for the note where it is now. A deck on any
@@ -340,14 +451,14 @@ export function slidesNoteLeft(path: string): void {
 /** How long a deck held on a thrown first read stays silent while reads keep throwing (the note surface's bound). */
 const TRANSIENT_SILENCE_MS = 60_000;
 const TRANSIENT_NOTICE =
-	"Handwriting: this presentation's ink file could not be read yet. New ink on it is not saved until it loads.";
+	tl("Handwriting: this presentation's ink file could not be read yet. New ink on it is not saved until it loads.");
 const TRANSIENT_HEALED =
-	"Handwriting: this presentation's ink file is readable again. The saved ink is restored and saving is back on.";
+	tl("Handwriting: this presentation's ink file is readable again. The saved ink is restored and saving is back on.");
 const TRANSIENT_GONE =
-	"Handwriting: this presentation's ink file is gone. The presentation starts fresh, and saving is back on.";
+	tl("Handwriting: this presentation's ink file is gone. The presentation starts fresh, and saving is back on.");
 /** Word for word the notice inline ink gives the same two notes (InlineInkStorePersist.markDuplicateLocked). */
 const duplicateNotice = (otherPath: string): string =>
-	`Handwriting: this note and "${otherPath}" carry the same handwriting-page-id, so they point at the same ink file. Ink on both is read-only until that is resolved. Delete the handwriting-page-id line from the copy (its next stroke gets a fresh id), or delete one of the notes.`;
+	tl("Handwriting: this note and \"{otherPath}\" carry the same handwriting-page-id, so they point at the same ink file. Ink on both is read-only until that is resolved. Delete the handwriting-page-id line from the copy (its next stroke gets a fresh id), or delete one of the notes.", { otherPath });
 
 	/** Track one initial-load attempt, retaining failures for a later public retry. */
 	function startInitialLoad(this: SlidesDeck): Promise<void> {
@@ -385,6 +496,9 @@ const duplicateNotice = (otherPath: string): string =>
 		let sections: string[] | null = null;
 		if (this.host.candidatePaths) {
 			const deckTexts = this.sections().map(s => deckSectionText(s));
+			const countOnly: Array<{ candidate: string; parsed: string[] }> = [];
+			const sameCount: string[][] = [];
+			let unread = false;
 			for (const candidate of new Set(this.host.candidatePaths())) {
 				if (!candidate) continue;
 				try {
@@ -392,17 +506,52 @@ const duplicateNotice = (otherPath: string): string =>
 					if (this.stale()) return;
 					if (source === null) continue;
 					const parsed = splitSlideSections(source);
-					if (!noteMatchesDeck(parsed, deckTexts)) continue;
+					const kind = noteMatchKind(parsed, deckTexts);
+					if (kind === null) {
+						if (parsed.length === deckTexts.length) sameCount.push(parsed);
+						continue;
+					}
+					// A note that passes on the slide count alone waits until every candidate is read.
+					if (kind === "count") {
+						countOnly.push({ candidate, parsed });
+						continue;
+					}
 					path = followPath(this, candidate, since);
 					sections = parsed;
 					break;
 				} catch (err) {
+					// A candidate that could not be read may be the deck's own note.
+					unread = true;
 					log(`could not read ${candidate} for slide identity: ${String(err)}`);
 				}
 			}
+			if (!sections && (countOnly.length > 1 || (unread && countOnly.length > 0))) {
+				this.noteMismatch = true;
+				if (countOnly.length > 1)
+					this.noteMemoryOnly(
+						"more than one candidate note matches the deck on the slide count alone",
+						undefined,
+						tl("Handwriting: ink on this presentation is not shown or saved. Another open note has the same number of picture-only slides. Close that note, then close and reopen the presentation.")
+					);
+				else this.noteMemoryOnly("a candidate note could not be read, so the slide count alone cannot decide", tl("the note it belongs to could not be identified"));
+				this.finishLoad();
+				return;
+			}
+			const onlyCount = countOnly[0];
+			if (!sections && onlyCount) {
+				path = followPath(this, onlyCount.candidate, since);
+				sections = onlyCount.parsed;
+			}
 			if (!path) {
 				this.noteMismatch = true;
-				this.noteMemoryOnly("no candidate note matches the deck on screen");
+				const miss = sameCount.length === 1 && !unread ? symbolCodeMiss(sameCount[0]!, deckTexts) : null;
+				this.noteMemoryOnly(
+					"no candidate note matches the deck on screen",
+					undefined,
+					miss
+						? tl("Handwriting: ink on this presentation is not shown or saved. Slide {slide} in the note has the symbol code {code}. Close the presentation, replace the code with the symbol itself, then reopen the presentation.", miss)
+						: undefined
+				);
 				this.finishLoad();
 				return;
 			}
@@ -412,7 +561,7 @@ const duplicateNotice = (otherPath: string): string =>
 		if (!path) {
 			this.noteMemoryOnly(
 				"no active file when the presentation opened",
-				"the note it belongs to could not be identified"
+				tl("the note it belongs to could not be identified")
 			);
 			this.finishLoad();
 			return;
@@ -522,7 +671,8 @@ const duplicateNotice = (otherPath: string): string =>
 		replaceAdopted = false,
 		// An id follow keeps the deck's ink on screen (no replace), but ink erased during its read must not come back
 		// from the file it reads, which holds that ink: the same erased-id rule as a live reload.
-		keepErased = false, noFile?: () => void
+		keepErased = false, noFile?: () => void,
+		road?: ReloadRoad
 	): Promise<{ remapped: number; hashesChanged: number } | null> {
 		const trackErased = replaceAdopted || keepErased;
 		// Armed: a lock stood on the deck's note, standing now or lifted with no read landed since. Asked at the start: a
@@ -539,7 +689,8 @@ const duplicateNotice = (otherPath: string): string =>
 		let result: LoadResult | null = null;
 		const erased = new Set<string>();
 		try {
-			result = await this.host.loadSidecar(sidecarId);
+			// The prepared file is taken as read: no second read between the pair step's re-check and the swap.
+			result = road && "read" in road ? road.read : road ? await this.host.loadSidecar(sidecarId, { reloadRead: true }) : await this.host.loadSidecar(sidecarId);
 		} catch (err) {
 			this.actionsReadBlocked = true;
 			log(`sidecar load failed for ${sidecarId}: ${String(err)}`);
@@ -568,6 +719,21 @@ const duplicateNotice = (otherPath: string): string =>
 			}
 		}
 		if (this.stale()) return null;
+		// Strokes this read's starting ids name that the deck no longer holds: erased while it waited.
+		const recountErased = (): void => {
+			const remaining = new Set<string>();
+			for (const list of this.strokes.values()) for (const s of list) remaining.add(s.id);
+			for (const id of beforeIds) if (!remaining.has(id)) {
+				erased.add(id);
+				this.adoptedIds.add(id);
+			}
+		};
+		if (road && "pairAgain" in road && result && !result.damaged) {
+			// The file turned readable between the pair step's read and this one: the pair step again, on that file.
+			result = await road.pairAgain();
+			if (this.stale() || !result) return null;
+			recountErased();
+		}
 		if (!result) {
 			noFile?.();
 			// No file: nothing to merge, the deck's ink saves as it is, and the lift's read is done.
@@ -622,7 +788,7 @@ const duplicateNotice = (otherPath: string): string =>
 				// Writes are held from here and teardown writes nothing, so the
 				// reader hears it once (the read-only rule) rather than finding
 				// the ink gone the next time the deck opens.
-				const damagedWords = "Handwriting: this presentation's ink file could not be read, so new ink is not being saved.";
+				const damagedWords = tl("Handwriting: this presentation's ink file could not be read, so new ink is not being saved.");
 				if (liftOwed.has(this) && !this.stale() && holdsUnsaved(this)) {
 					// A lift's read under ink drawn while locked: the words once, though the lock's notice was given, and
 					// a read that lands later says "readable again".
@@ -638,7 +804,7 @@ const duplicateNotice = (otherPath: string): string =>
 			this.futureLocked = true;
 			log(`sidecar loaded: REFUSED (damaged); ink this session is not saved`);
 			this.noticeReadOnly(
-				"Handwriting: this presentation's ink file could not be read, so new ink is not being saved."
+				tl("Handwriting: this presentation's ink file could not be read, so new ink is not being saved.")
 			);
 			return null;
 		}
@@ -671,8 +837,7 @@ const duplicateNotice = (otherPath: string): string =>
 					`stored ink is shown, ink this session is not saved`
 			);
 			const newerWords =
-				"Handwriting: this presentation's ink was written by a newer Handwriting. " +
-				"It is shown here but new ink is not being saved.";
+				tl("Handwriting: this presentation's ink was written by a newer Handwriting. It is shown here but new ink is not being saved.");
 			// A lift's read under ink drawn while locked: the words once, though the lock's notice was given.
 			if (liftOwed.has(this) && replaceAdopted && holdsUnsaved(this)) noticeLift(this, newerWords);
 			else this.noticeReadOnly(newerWords);
@@ -687,12 +852,7 @@ const duplicateNotice = (otherPath: string): string =>
 			// The eraser may have taken more stored ink while this read waited
 			// for the lift. Recount with the finally block's rule, or the disk
 			// copy of that ink comes back below.
-			const remaining = new Set<string>();
-			for (const list of this.strokes.values()) for (const s of list) remaining.add(s.id);
-			for (const id of beforeIds) if (!remaining.has(id)) {
-				erased.add(id);
-				this.adoptedIds.add(id);
-			}
+			recountErased();
 		}
 		if (replaceAdopted && !this.futureLocked) this.endStrokeForSlideChange();
 		// Only the store can distinguish a saved snapshot from a queued one.
@@ -854,13 +1014,13 @@ const duplicateNotice = (otherPath: string): string =>
 		return { remapped, hashesChanged };
 	}
 
-	function noteMemoryOnly(this: SlidesDeck, why: string, plain = "the note does not match the deck"): void {
+	function noteMemoryOnly(this: SlidesDeck, why: string, plain = tl("the note does not match the deck"), notice?: string): void {
 		if (this.memoryOnlyLogged) return;
 		this.memoryOnlyLogged = true;
 		// The log line is unchanged - it is what found the comment bug - and it
 		// is no longer the ONLY signal. The failure matrix used to spend this
 		// arm's Notice on the grounds that a reader who opened a presentation
-		// from nowhere did not ask to be interrupted; the owner then drew
+		// from nowhere did not ask to be interrupted; a real session then drew
 		// sixteen items across a presentation whose note held a `%%` comment
 		// and lost all of it at Escape, having been told nothing (2026-09-06).
 		// Silence is only kind when nothing is at stake, and here the whole
@@ -868,8 +1028,7 @@ const duplicateNotice = (otherPath: string): string =>
 		// and reset with the flag when a new deck is built.
 		log(`memory only: ${why}; ink drawn here is not saved`);
 		this.host.notify(
-			`Handwriting: ink on this presentation is not being saved (${plain}). ` +
-				"Close and reopen the presentation."
+			notice ?? tl("Handwriting: ink on this presentation is not being saved ({plain}). Close and reopen the presentation.", { plain })
 		);
 	}
 
@@ -907,7 +1066,7 @@ const duplicateNotice = (otherPath: string): string =>
 		if (!path) {
 			this.noteMemoryOnly(
 				"no active file when the presentation opened",
-				"the note it belongs to could not be identified"
+				tl("the note it belongs to could not be identified")
 			);
 			return;
 		}
@@ -939,7 +1098,7 @@ const duplicateNotice = (otherPath: string): string =>
 				if (result.futureVersion !== undefined) {
 					this.futureLocked = true;
 					this.noticeReadOnly(
-						"Handwriting: this note declares a newer Handwriting format. Ink drawn on it is not saved."
+						tl("Handwriting: this note declares a newer Handwriting format. Ink drawn on it is not saved.")
 					);
 					return;
 				}
@@ -977,11 +1136,12 @@ const duplicateNotice = (otherPath: string): string =>
 			});
 	}
 
-	/** The page this deck would write right now, or null if it must not write. */
+	/** The page this deck would write right now, or null if it must not write (gates aside for `heldPage`). */
 	function snapshot(this: SlidesDeck): PageData | null {
 		const sidecarId = this.sidecarId;
-		if (!sidecarId || this.futureLocked || this.reloadDamaged) return null;
-		if (lockedWith(this, this.path) != null) return null;
+		if (!sidecarId) return null;
+		if (!gatesAside.has(this) && (this.futureLocked || this.reloadDamaged)) return null;
+		if (!gatesAside.has(this) && lockedWith(this, this.path) != null) return null;
 		const base = this.basePage ?? emptyPage(sidecarId);
 		const strokes: InkStroke[] = [];
 		for (const list of this.strokes.values()) strokes.push(...list);
@@ -1045,7 +1205,7 @@ const duplicateNotice = (otherPath: string): string =>
 	function noticeSaveFailure(this: SlidesDeck): void {
 		if (this.saveFailureNoticed) return;
 		this.saveFailureNoticed = true;
-		this.host.notify("Handwriting: this presentation's ink could not be saved.");
+		this.host.notify(tl("Handwriting: this presentation's ink could not be saved."));
 	}
 
 	/**
@@ -1129,6 +1289,26 @@ const duplicateNotice = (otherPath: string): string =>
 	 */
 	async function reloadExternal(this: SlidesDeck, sidecarId: string): Promise<boolean> {
 		if (this.reloadCandidateSidecarId() !== sidecarId) return false;
+		const halves = pairHalves(this);
+		if (!halves) return readOnRoad.call(this, sidecarId, undefined);
+		// The pair step runs as this poll's load; a hold leaves the deck loaded for the next poll.
+		let pairing: Promise<void> | null = null;
+		const run = (async (): Promise<boolean> => {
+			const found = await preparePair(this, sidecarId, halves);
+			if (this.loadInFlight === pairing) this.loadInFlight = null;
+			const road = found === "hold" ? "hold" : pairRoad(this, sidecarId, found, halves);
+			if (road !== "hold") return readOnRoad.call(this, sidecarId, road);
+			this.actionsChanged();
+			return false;
+		})();
+		pairing = run.then(() => undefined, () => undefined);
+		this.loadInFlight = pairing;
+		this.actionsChanged();
+		return run;
+	}
+
+	/** The reload's read, on the road the pair step chose (none: the read as at the base). */
+	async function readOnRoad(this: SlidesDeck, sidecarId: string, road: ReloadRoad | undefined): Promise<boolean> {
 		const before = this.strokeFingerprint();
 		this.loaded = false;
 		let changed = false;
@@ -1136,7 +1316,7 @@ const duplicateNotice = (otherPath: string): string =>
 		let none = false;
 		// Nothing was adopted yet when the first read threw: this read is the
 		// first load, with its merge of ink drawn meanwhile and its undo history.
-		const loading = this.adoptSidecar(sidecarId, !this.coldReadPending, false, () => { none = true; })
+		const loading = this.adoptSidecar(sidecarId, !this.coldReadPending, false, () => { none = true; }, road)
 			.then((result) => {
 				if (this.stale()) return;
 				// A deck held by a thrown reload (a live reload's or a lift's) whose file is now gone: nothing is left to read,
@@ -1195,7 +1375,10 @@ const duplicateNotice = (otherPath: string): string =>
 		if (this.disposed || path !== this.path) return;
 		// The id route's word for the deck's own note: a held leave ends here, and the lock is asked of the note as it is.
 		// A held leave is a lock that stood: the read that follows is the lift's.
-		if (leftLocked.delete(this)) lockStood.add(this);
+		if (leftLocked.delete(this)) {
+			lockStood.add(this);
+			lockEverStood.add(this);
+		}
 		// A load, reload or claim still running answers from the id it read before the change: look again once it lands,
 		// at the note's path then.
 		const busy = this.loadInFlight ?? this.claimInFlight;
@@ -1220,50 +1403,85 @@ const duplicateNotice = (otherPath: string): string =>
 			// stroke saved on it would set the file's newer ink aside. No file (never made, or gone) leaves nothing to
 			// merge: the deck's ink saves as it is, and the actions stay as they were before the read. A read that fails
 			// saves nothing now; the deck stays dirty, and the next read that lands orders and saves it. The lift is owed
-			// from before the read, so a read that throws knows it is the lift's.
+			// from the read's start, so a read that throws knows it is the lift's.
 			const blocked = this.actionsReadBlocked;
-			let read = false;
-			let none = false;
-			liftOwed.add(this);
-			const loading: Promise<void> = this.adoptSidecar(sidecarId, true, false, () => { none = true; })
-				.then(
-					(result) => {
-						read = result !== null;
-						if (this.stale()) return;
-						if (none) {
-							this.actionsReadBlocked = blocked;
+			const idRead = (road: ReloadRoad | undefined): void => {
+				let read = false;
+				let none = false;
+				// A second pair step that held: no read landed, and this word owes none.
+				let putOff = false;
+				const taken: ReloadRoad | undefined = road && "pairAgain" in road
+					? { pairAgain: () => road.pairAgain().then((second) => {
+						putOff = second === null;
+						return second;
+					}) }
+					: road;
+				const owed = liftOwed.has(this);
+				liftOwed.add(this);
+				const loading: Promise<void> = this.adoptSidecar(sidecarId, true, false, () => { none = true; }, taken)
+					.then(
+						(result) => {
+							read = result !== null;
+							if (this.stale()) return;
+							if (putOff && !owed) liftOwed.delete(this);
+							if (none) {
+								this.actionsReadBlocked = blocked;
+								liftOwed.delete(this);
+							}
+							if (!read) return;
 							liftOwed.delete(this);
+							orderAfterLift(this);
+						},
+						(err) => {
+							log(`could not read ${sidecarId} again after the duplicate lock lifted: ${String(err)}`);
 						}
-						if (!read) return;
-						liftOwed.delete(this);
-						orderAfterLift(this);
-					},
-					(err) => {
-						log(`could not read ${sidecarId} again after the duplicate lock lifted: ${String(err)}`);
-					}
-				)
-				.finally(() => {
-					if (this.loadInFlight === loading) this.loadInFlight = null;
-					if (!this.stale()) {
-						const deferred = this.saveAfterLoad;
-						this.finishLoad();
-						// The note's id lost its Slides file to this session's move (`slidesTaken`) and the read found none:
-						// a clean deck saves what it shows under the id, or that ink is in no file. Any other lift whose
-						// read finds no file saves only a dirty deck, as before.
-						const shownOnly = slidesTaken && none && !this.dirty && this.totalStrokes() > 0;
-						if ((read || none) && !deferred && (this.dirty || shownOnly) && !this.disposed && !this.reloadDamaged) {
-							const synced = syncedInk.get(this);
-							this.persist();
-							// save() sets dirty for good though nothing was drawn here: set it back right after the persist,
-							// in the same synchronous span (no await between them), and only once the page was handed to a
-							// save (syncedInk replaced), so a later no-file read and the close write nothing again.
-							if (shownOnly && syncedInk.get(this) !== synced) this.dirty = false;
+					)
+					.finally(() => {
+						if (this.loadInFlight === loading) this.loadInFlight = null;
+						if (!this.stale()) {
+							const deferred = this.saveAfterLoad;
+							this.finishLoad();
+							// The note's id lost its Slides file to this session's move (`slidesTaken`) and the read found none:
+							// a clean deck saves what it shows under the id, or that ink is in no file. Any other lift whose
+							// read finds no file saves only a dirty deck, as before.
+							const shownOnly = slidesTaken && none && !this.dirty && this.totalStrokes() > 0;
+							if ((read || none) && !deferred && (this.dirty || shownOnly) && !this.disposed && !this.reloadDamaged) {
+								const synced = syncedInk.get(this);
+								this.persist();
+								// save() sets dirty for good though nothing was drawn here: set it back right after the persist,
+								// in the same synchronous span (no await between them), and only once the page was handed to a
+								// save (syncedInk replaced), so a later no-file read and the close write nothing again.
+								if (shownOnly && syncedInk.get(this) !== synced) this.dirty = false;
+							}
 						}
-					}
-					this.actionsChanged();
-				});
-			this.loaded = false;
-			this.loadInFlight = loading;
+						this.actionsChanged();
+					});
+				this.loaded = false;
+				this.loadInFlight = loading;
+				this.actionsChanged();
+			};
+			// A deck whose own note no lock held takes another device's file only after the pair step, as a poll does.
+			const halves = lockEverStood.has(this) ? null : pairHalves(this);
+			if (!halves) {
+				idRead(undefined);
+				return;
+			}
+			// A pen down, an erase or a save still waiting: no pair step. The word for a note whose Slides file this session moved away reads as at the base; any other reads nothing now, and the poll reloads once the save has landed.
+			if (this.reloadCandidateSidecarId() !== sidecarId || this.host.hasQueuedSidecar?.(sidecarId) === true) {
+				if (slidesTaken) idRead(undefined);
+				return;
+			}
+			let pairing: Promise<void> | null = null;
+			const run = (async (): Promise<void> => {
+				const found = await preparePair(this, sidecarId, halves);
+				if (this.loadInFlight === pairing) this.loadInFlight = null;
+				if (this.stale()) return;
+				const road = found === "hold" ? "hold" : pairRoad(this, sidecarId, found, halves);
+				if (road !== "hold") idRead(road);
+				else this.actionsChanged();
+			})();
+			pairing = run.then(() => undefined, () => undefined);
+			this.loadInFlight = pairing;
 			this.actionsChanged();
 			return;
 		}
@@ -1297,7 +1515,7 @@ const duplicateNotice = (otherPath: string): string =>
 				this.futureLocked = true;
 				log(`could not read ${sidecarId} after the note's id changed: ${String(err)}`);
 				this.noticeReadOnly(
-					"Handwriting: this presentation's ink file could not be read, so new ink is not being saved."
+					tl("Handwriting: this presentation's ink file could not be read, so new ink is not being saved.")
 				);
 			})
 			.finally(() => {
@@ -1345,6 +1563,7 @@ const duplicateNotice = (otherPath: string): string =>
 		lastDrop.delete(this);
 		liftOwed.delete(this);
 		lockStood.delete(this);
+		lockEverStood.delete(this);
 		savedHere.delete(this);
 		readTook.delete(this);
 		closeReadTried.delete(this);

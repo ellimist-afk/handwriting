@@ -143,9 +143,8 @@ export function flattenSegmentHw(
  * width law in InkShape - pressure settling, velocity thinning, end taper).
  * `smoothSegments` ran unconditionally underneath it, so a user who turned
  * smoothing off still got rounded corners and no way to stop it - reported
- * with a photo on r/Onyx_Boox (batendalyn, Boox Tab XC, 2026-09-02:
- * "Stroke smoothing is still a little more aggressive for my taste", with
- * smoothing, prediction and pressure all off).
+ * with a photo on r/Onyx_Boox (Boox Tab XC, 2026-09-02: smoothing still too
+ * aggressive with smoothing, prediction and pressure all off).
  *
  * The raw path needs no subdivision. `subdivisionsFor` already returns 1 for
  * a segment whose deviation from its chord is under the flatness tolerance,

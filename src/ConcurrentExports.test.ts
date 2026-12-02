@@ -39,6 +39,7 @@ import { inkToExportPdf, inkToPdf } from "./ink/InkPdf";
 import { bytesOf } from "./pdf/PdfSyntax";
 import { appendInkToPdf, flattenedPdfPath } from "./ink/InkPdfAppend";
 import type { InkStroke } from "./ink/Stroke";
+import { tl } from "./i18n/tl";
 
 // The command registrations live in commands/RegisterCommands.ts and RegisterExportCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource, exportCommandsSource].join("\n").replace(/\r\n/g, "\n");
@@ -73,7 +74,7 @@ const js = (code: string): string => transformSync(code, { loader: "ts", target:
 
 type Deps = Record<string, unknown>;
 const build = (code: string, given: Deps): unknown => {
-	const deps: Deps = { stripMarkdownExtension, ...given };
+	const deps: Deps = { stripMarkdownExtension, tl, ...given };
 	const names = Object.keys(deps);
 	return new Function(...names, js(code))(...names.map((n) => deps[n]));
 };

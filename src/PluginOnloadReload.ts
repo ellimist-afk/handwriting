@@ -7,7 +7,7 @@ import { MarkdownRenderChild } from "obsidian";
 import { reloadSlidesExternal, slidesReloadCandidate } from "./slides/SlidesInkSurface";
 import { captureInlineReloadAdmission, inkExternallyReloaded, inlineInk, inlineReloadCandidates, overlayForPath } from "./inline/InkOverlay";
 import { isMarkdownPath } from "./util/MarkdownPath";
-import { attachEmbedInkOnceReady, embedInkChanged, embedInkDiagLine, embedInkIsLiveEditorBlock, embedInkLinesMoved, initEmbedInkDiagnostics, onEmbedInkLinesMoved } from "./inline/EmbedInk";
+import { attachEmbedInkOnceReady, embedInkChanged, embedInkDiagLine, embedInkIsLiveEditorBlock, embedInkLinesMoved, embedInkLinesReplace, initEmbedInkDiagnostics, onEmbedInkLinesMoved } from "./inline/EmbedInk";
 import { mobileExportWait } from "./inline/EmbedInkMobileExport";
 import { notifyInkChanged } from "./inline/InkEvents";
 import { PdfInkController } from "./pdf/PdfInkController";
@@ -90,9 +90,11 @@ function reloadStride(quietTicks: number): number {
 		>();
 		// The note's line source moved (the metadata cache parsed its saved
 		// text): its rendered sections let their read text go, and a note with an
-		// attached group repaints its views from the new lines (EmbedInk.ts).
+		// attached group repaints its views from the new lines (EmbedInk.ts);
+		// any other view holding room for a kept run is placed again.
 		this.registerEvent(this.app.metadataCache.on("changed", (file) => {
 			if (embedInkLinesMoved(file.path)) embedInkChanged(file.path);
+			else embedInkLinesReplace(file.path);
 		}));
 		this.registerMarkdownPostProcessor((el, ctx) => {
 			const path = ctx.sourcePath;

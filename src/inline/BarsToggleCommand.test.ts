@@ -16,6 +16,7 @@ import mainSource from "../main.ts?raw";
 import commandsSource from "../commands/RegisterCommands.ts?raw";
 import { getPenToolsMode, penToolsVisible, setPenToolsMode } from "./PenToolsMode";
 import { getNoteZoomControlsMode, setNoteZoomControlsMode } from "./NoteZoomControlsMode";
+import { tl } from "../i18n/tl";
 
 // The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
@@ -46,6 +47,7 @@ function register() {
 		addCommand(s: Spec): void { spec = s; },
 	};
 	const deps: Record<string, unknown> = {
+		tl,
 		setPenToolsMode, setNoteZoomControlsMode,
 		// A pen has been seen, so Auto puts the strip on screen: these cells are about a visible toolbar.
 		// The command before any pen contact is src/__audit__/R5-main-1.test.ts.

@@ -27,6 +27,7 @@ import { TOOLBAR_CORNER_LABELS, normalizeToolbarCorner } from "../inline/Toolbar
 import { resetPressureCalibration } from "../ink/PressureGain";
 import type HandwritingPlugin from "../main";
 import type { HandwritingSettings } from "../main";
+import { tl } from "../i18n/tl";
 
 /**
  * Scribble to erase does not ship in this release: the pen's scribble stays off and the settings tab builds no row
@@ -40,17 +41,17 @@ export const SCRIBBLE_ERASE_SHIPS = false;
  * moving the ink folder out of hiding is not enough there on its own. Said in the settings row and the move notice.
  */
 export const SYNC_ALL_TYPES_HINT =
-	`Obsidian Sync users: also turn on "Sync all other types" in Obsidian Sync's settings, or it leaves the ink files out.`;
+	tl("Obsidian Sync users: also turn on \"Sync all other types\" in Obsidian Sync's settings, or it leaves the ink files out.");
 
 /**
  * The export page row's words. One constant each, so a wording change is a
  * one-line swap.
  */
-export const EXPORT_PAGE_NAME = "Page color when exporting";
-export const EXPORT_PAGE_DESC = "Use a white or dark background for the drawing-only PDF export and note snips. Default white.";
-export const EXPORT_PAGE_WHITE = "White";
-export const EXPORT_PAGE_DARK_LABEL = "Dark";
-export const EXPORT_PAGE_THEME = "Match theme";
+export const EXPORT_PAGE_NAME = tl("Page color when exporting");
+export const EXPORT_PAGE_DESC = tl("Use a white or dark background for the drawing-only PDF export and note snips. Default white.");
+export const EXPORT_PAGE_WHITE = tl("White");
+export const EXPORT_PAGE_DARK_LABEL = tl("Dark");
+export const EXPORT_PAGE_THEME = tl("Match theme");
 
 type SettingKey = keyof HandwritingSettings;
 
@@ -70,7 +71,7 @@ type LegacySettingItem =
 		control?: LegacySettingControl;
 	};
 
-const SUPPORT_LINE = "Handwriting is free. i'm still working on it almost every night.";
+const SUPPORT_LINE = tl("Handwriting is free. i'm still working on it almost every night.");
 
 /** One line under "Extra commands for hotkeys": a label and its names. */
 export interface GatedCommandGroup {
@@ -85,8 +86,8 @@ export interface GatedCommandGroup {
 /**
  * WHICH LINE A GATED COMMAND GOES ON, from its id.
  *
- * "this is hilariously dense" (alan, 2026-09-06). The row under the switch
- * printed all forty-three names as one comma run. The list itself stays - it is
+ * Far too dense (2026-09-06): the row under the switch printed all
+ * forty-three names as one comma run. The list itself stays - it is
  * how anyone knows what there is to bind, and hiding it behind a disclosure
  * would leave the switch asking "which commands?" with no answer - but it reads
  * as a few short lines now, one per kind.
@@ -104,22 +105,22 @@ export interface GatedCommandGroup {
  * the way the per-value ids do, so the cycles are claimed first.
  */
 const GATED_GROUPS: ReadonlyArray<{ label: string; holds: (id: string) => boolean }> = [
-	{ label: "Tool toggles", holds: (id) => id.startsWith("inline-tool-") },
-	{ label: "Cycles", holds: (id) => id.endsWith("-cycle") },
-	{ label: "Ink size", holds: (id) => id.startsWith("ink-size-") },
-	{ label: "Ink color", holds: (id) => id.startsWith("ink-color-") },
-	{ label: "Highlighter color", holds: (id) => id.startsWith("highlighter-color-") },
-	{ label: "Pen preset", holds: (id) => id.startsWith("ink-preset-pen-") },
-	{ label: "Save current pen as preset", holds: (id) => id.startsWith("ink-preset-save-pen-") },
-	{ label: "Highlighter preset", holds: (id) => id.startsWith("ink-preset-highlighter-") },
+	{ label: tl("Tool toggles"), holds: (id) => id.startsWith("inline-tool-") },
+	{ label: tl("Cycles"), holds: (id) => id.endsWith("-cycle") },
+	{ label: tl("Ink size"), holds: (id) => id.startsWith("ink-size-") },
+	{ label: tl("Ink color"), holds: (id) => id.startsWith("ink-color-") },
+	{ label: tl("Highlighter color"), holds: (id) => id.startsWith("highlighter-color-") },
+	{ label: tl("Pen preset"), holds: (id) => id.startsWith("ink-preset-pen-") },
+	{ label: tl("Save current pen as preset"), holds: (id) => id.startsWith("ink-preset-save-pen-") },
+	{ label: tl("Highlighter preset"), holds: (id) => id.startsWith("ink-preset-highlighter-") },
 	{
-		label: "Save current highlighter as preset",
+		label: tl("Save current highlighter as preset"),
 		holds: (id) => id.startsWith("ink-preset-save-highlighter-"),
 	},
 ];
 
 /** Where every rule has failed. Empty in this build; see `GATED_GROUPS`. */
-const GATED_OTHER = "Other";
+const GATED_OTHER = tl("Other");
 
 /**
  * How many leading characters every one of these names shares, cut back so the
@@ -249,65 +250,65 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	getSettingDefinitions(): SettingDefinitionItem<SettingKey>[] {
 		return [
 			{
-				name: `Version ${this.plugin.manifest.version}`,
+				name: tl("Version {version}", { version: this.plugin.manifest.version }),
 			},
 			{
 				type: "group",
-				heading: "Appearance",
+				heading: tl("Appearance"),
 				items: [
 					{
-						name: "Infinite canvas",
-						desc: "Let the page grow as you write and scroll. Also turns on the zoom bar. Global setting. Default off.",
+						name: tl("Infinite canvas"),
+						desc: tl("Let the page grow as you write and scroll. Also turns on the zoom bar. Global setting. Default off."),
 						control: { type: "toggle", key: "extendCanvasWhileScrolling" },
 					},
 					{
-						name: "Hide status bar on handwriting notes",
-						desc: "Hide Obsidian's status bar on notes with handwriting. Default off.",
+						name: tl("Hide status bar on handwriting notes"),
+						desc: tl("Hide Obsidian's status bar on notes with handwriting. Default off."),
 						control: { type: "toggle", key: "hideStatusBarOnInkedNotes" },
 					},
 					{
-						name: "Paper background",
-						desc: "Choose lined, grid, or dotted paper. Global setting. Default none.",
+						name: tl("Paper background"),
+						desc: tl("Choose lined, grid, or dotted paper. Global setting. Default none."),
 						control: {
 							type: "dropdown",
 							key: "paperStyle",
-							options: { none: "None", lines: "Lines", grid: "Grid", dots: "Dots" },
+							options: { none: tl("None"), lines: tl("Lines"), grid: tl("Grid"), dots: tl("Dots") },
 						},
 					},
 					{
-						name: "Page guides",
-						desc: "Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on.",
+						name: tl("Page guides"),
+						desc: tl("Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on."),
 						control: { type: "toggle", key: "pageGuides" },
 					},
 				],
 			},
 			{
 				type: "group",
-				heading: "Toolbar",
+				heading: tl("Toolbar"),
 				items: [
 					{
-						name: "Toolbar visibility",
-						desc: "Show or hide the pen toolbar. Auto hides it while you write. Default auto.",
+						name: tl("Toolbar visibility"),
+						desc: tl("Show or hide the pen toolbar. Auto hides it while you write. Default auto."),
 						control: {
 							type: "dropdown",
 							key: "penTools",
-							options: { hide: "Off", show: "On", auto: "Auto" },
+							options: { hide: tl("Off"), show: tl("On"), auto: tl("Auto") },
 						},
 					},
 					{
 						// Option labels match the Toolbar visibility row's above
 						// verbatim - the two settings behave identically.
-						name: "Zoom bar",
-						desc: "Show or hide the zoom bar. Needs Infinite canvas on for the note. Auto hides it while you write. Default auto.",
+						name: tl("Zoom bar"),
+						desc: tl("Show or hide the zoom bar. Needs Infinite canvas on for the note. Auto hides it while you write. Default auto."),
 						control: {
 							type: "dropdown",
 							key: "noteZoomControls",
-							options: { hide: "Off", show: "On", auto: "Auto" },
+							options: { hide: tl("Off"), show: tl("On"), auto: tl("Auto") },
 						},
 					},
 					{
-						name: "Toolbar placement",
-						desc: "Choose where the toolbar sits. Default top right.",
+						name: tl("Toolbar placement"),
+						desc: tl("Choose where the toolbar sits. Default top right."),
 						// "Corner" is what this row was called for two releases and
 						// what the setting is still named in data.json, so it stays
 						// searchable: the settings search indexes name, desc and
@@ -326,34 +327,33 @@ export class HandwritingSettingTab extends PluginSettingTab {
 					// the contact choice below does nothing there; its row becomes the
 					// on/off switch for the click in the air (SideButtonAir.ts).
 					Platform.isAndroidApp ? {
-						name: "Pen side button",
+						name: tl("Pen side button"),
 						desc:
-							"Switch pen and eraser with a side button click while the pen hovers. Remembered on this device.",
+							tl("Switch pen and eraser with a side button click while the pen hovers. Remembered on this device."),
 						render: async (setting) => {
 							const { airSwitchEnabled, saveAirSwitch } = await import("../inline/TipMode");
 							setting.addToggle((toggle) => {
 								toggle.setValue(airSwitchEnabled())
-									.setTooltip("Click while hovering over the screen switches pen and eraser")
+									.setTooltip(tl("Click while hovering over the screen switches pen and eraser"))
 									.onChange((value) => saveAirSwitch(value));
 							});
 						},
 					} : {
-						name: "Pen side button",
-						desc: "Choose what a held pen side button does on contact. The mouse right button follows this choice. Remembered on this device.",
+						name: tl("Pen side button"),
+						desc: tl("Choose what a held pen side button does on contact. The mouse right button follows this choice. Remembered on this device."),
 						render: async (setting) => {
 							const { sideButtonErasesEnabled, saveSideButtonErases } = await import("../inline/TipMode");
 							setting.addDropdown((dropdown) => {
-								dropdown.addOption("lasso", "Lasso select").addOption("erase", "Hold to erase")
+								dropdown.addOption("lasso", tl("Lasso select")).addOption("erase", tl("Hold to erase"))
 									.setValue(sideButtonErasesEnabled() ? "erase" : "lasso")
 									.onChange((value) => saveSideButtonErases(value === "erase"));
 							});
 						},
 					},
 					{
-						name: "Toolbar buttons",
+						name: tl("Toolbar buttons"),
 						desc:
-							"Drag to order which buttons are shown. " +
-							"The bottom of the list disappears first.",
+							tl("Drag to order which buttons are shown. The bottom of the list disappears first."),
 						// `render` rather than a `control`: there is no toggle or
 						// dropdown shape for a reorderable list, and the two are
 						// mutually exclusive on one row (obsidian.d.ts's
@@ -365,12 +365,12 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "PDFs",
+				heading: tl("PDFs"),
 				items: [
 					{
-						// APPROVED BY ALAN AS WRITTEN, 2026-09-08 - "that
-						// works", then "color btw american" / "not british".
-						// AMERICAN SPELLING HERE ONLY: he ruled on this row,
+						// APPROVED AS WRITTEN, 2026-09-08, then American
+						// "color", not British.
+						// AMERICAN SPELLING HERE ONLY: the ruling was on this row,
 						// not on the five other strings that still say
 						// "colour", including the row directly above. Two
 						// adjacent rows therefore disagree, deliberately, and
@@ -392,8 +392,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						// default. Do not lengthen it; the option labels carry
 						// the rest, and the mechanism lives in InkPdfAppend.ts
 						// where it belongs.
-						name: "Ink color on PDFs",
-						desc: "Darken, lighten, or leave ink color alone. Default darken.",
+						name: tl("Ink color on PDFs"),
+						desc: tl("Darken, lighten, or leave ink color alone. Default darken."),
 						// Shipped in 1.4.18 as "Ink color when flattening PDFs".
 						// Search indexes name, desc and aliases only, so the old
 						// title stays findable here; see "Toolbar placement".
@@ -402,9 +402,9 @@ export class HandwritingSettingTab extends PluginSettingTab {
 							type: "dropdown",
 							key: "inkPdfColorMode",
 							options: {
-								darken: "Darken for light pages",
-								lighten: "Lighten for dark pages",
-								keep: "Keep original colors",
+								darken: tl("Darken for light pages"),
+								lighten: tl("Lighten for dark pages"),
+								keep: tl("Keep original colors"),
 							},
 						},
 					},
@@ -412,15 +412,15 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "Export",
+				heading: tl("Export"),
 				items: [
 					{
-						name: "Ink color when exporting",
-						desc: "Keep pen ink readable in exports, prints, and snips. Default automatic readability.",
+						name: tl("Ink color when exporting"),
+						desc: tl("Keep pen ink readable in exports, prints, and snips. Default automatic readability."),
 						aliases: ["print", "snip", "highlighter"],
 						control: {
 							type: "dropdown", key: "inkReadableInExports",
-							options: { auto: "Automatic readability", keep: "Keep original colors" },
+							options: { auto: tl("Automatic readability"), keep: tl("Keep original colors") },
 						},
 					},
 					{
@@ -437,11 +437,11 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "Latency",
+				heading: tl("Latency"),
 				items: [
 					{
-						name: "Ink prediction",
-						desc: "Reduce visible pen lag. Default on.",
+						name: tl("Ink prediction"),
+						desc: tl("Reduce visible pen lag. Default on."),
 						aliases: ["latency", "nib", "sharp corners"],
 						control: {
 							type: "toggle",
@@ -453,11 +453,11 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "Pen",
+				heading: tl("Pen"),
 				items: [
 					{
-						name: "Pressure sensitivity",
-						desc: "Vary stroke width with pen pressure. Off draws every stroke at a constant width. Default on.",
+						name: tl("Pressure sensitivity"),
+						desc: tl("Vary stroke width with pen pressure. Off draws every stroke at a constant width. Default on."),
 						// The ordinary control path, not 1.4.19's `render` one. That
 						// row carried a Recalibrate button beside the toggle, and a
 						// button can only reach a row through `render`; Recalibrate
@@ -473,8 +473,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						// shaped with no way to say otherwise. Two people asked for exactly
 						// this on the same day (boox thread, 2026-08-30) and were told to turn
 						// prediction off, which is a different feature and did nothing.
-						name: "Ink smoothing",
-						desc: "Smooth and taper strokes. Default on.",
+						name: tl("Ink smoothing"),
+						desc: tl("Smooth and taper strokes. Default on."),
 						aliases: ["shaping", "speed"],
 						control: {
 							type: "toggle",
@@ -483,8 +483,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: "Pen reticle",
-						desc: "Show a dot at the pen tip. Default on.",
+						name: tl("Pen reticle"),
+						desc: tl("Show a dot at the pen tip. Default on."),
 						aliases: ["cursor"],
 						control: {
 							type: "toggle",
@@ -493,32 +493,32 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: "Shape snap",
-						desc: "Hold at the end of a stroke to snap it into a shape. Default on.",
+						name: tl("Shape snap"),
+						desc: tl("Hold at the end of a stroke to snap it into a shape. Default on."),
 						control: { type: "toggle", key: "shapeSnap" },
 					},
 					...(SCRIBBLE_ERASE_SHIPS ? [{
-						name: "Scribble to erase",
-						desc: "Scribble back and forth over ink to erase it. Default off.",
+						name: tl("Scribble to erase"),
+						desc: tl("Scribble back and forth over ink to erase it. Default off."),
 						control: { type: "toggle" as const, key: "scribbleErase" as const },
 					}] : []),
 				],
 			},
 			{
 				type: "group",
-				heading: "Colors",
+				heading: tl("Colors"),
 				items: [
 					{
-						// Draft copy, Alan to edit. `render`: a row of pickers has
+						// Draft copy, not yet approved. `render`: a row of pickers has
 						// no toggle or dropdown shape.
-						name: "Pen colors",
-						desc: "Customize any of your eight pen colors.",
+						name: tl("Pen colors"),
+						desc: tl("Customize any of your eight pen colors."),
 						aliases: ["pen", "palette", "custom color"],
 						render: (setting) => this.renderPalette(setting, "pen"),
 					},
 					{
-						name: "Highlighter colors",
-						desc: "Customize any of your five highlighter colors.",
+						name: tl("Highlighter colors"),
+						desc: tl("Customize any of your five highlighter colors."),
 						aliases: ["pen", "palette", "custom color"],
 						render: (setting) => this.renderPalette(setting, "highlighter"),
 					},
@@ -526,10 +526,10 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "Commands",
+				heading: tl("Commands"),
 				items: [
 					{
-						name: "Extra commands for hotkeys",
+						name: tl("Extra commands for hotkeys"),
 						// Every name this row has carried. Settings search
 						// indexes name, desc and aliases and nothing else, so a
 						// rename with no alias makes the old wording match
@@ -546,10 +546,9 @@ export class HandwritingSettingTab extends PluginSettingTab {
 							"command palette",
 						],
 						desc:
-							"Add tool, color, size, and quick pen commands for hotkeys. Default off." +
-							(this.plugin.gatedCommandRemovalAvailable()
+							tl("Add tool, color, size, and quick pen commands for hotkeys. Default off.{value}", { value: this.plugin.gatedCommandRemovalAvailable()
 								? ""
-								: " Turning it off takes effect after the plugin reloads."),
+								: tl(" Turning it off takes effect after the plugin reloads.") }),
 						control: { type: "toggle", key: "colorSizeCommands" },
 					},
 					{
@@ -566,14 +565,14 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						// SettingDefinitionRender), and both renderers - 1.13's
 						// declarative one and this file's `paint()` fallback -
 						// draw a bare name+desc row the same way.
-						name: "The commands it adds",
+						name: tl("The commands it adds"),
 						// Out of search deliberately: the switch above owns the
 						// terms, and two hits for one control reads as two
 						// controls.
 						searchable: false,
 						// A few short labelled lines rather than one comma run
-						// of forty-three names ("this is hilariously dense",
-						// alan, 2026-09-06). `render` rather than `desc` for the
+						// of forty-three names (far too dense, 2026-09-06).
+						// `render` rather than `desc` for the
 						// same reason the fold-order row uses it: a desc is one
 						// string, and these are lines. The grouping is
 						// `gatedCommandGroups`, above the class, and it still
@@ -584,10 +583,10 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "Storage",
+				heading: tl("Storage"),
 				items: [
 					{
-						name: "Compatibility with Obsidian Sync, iCloud and Dropbox",
+						name: tl("Compatibility with Obsidian Sync, iCloud and Dropbox"),
 						desc: SYNC_ALL_TYPES_HINT,
 						aliases: ["ink folder", "hidden folder", "sync", "obsidian sync", "icloud", "dropbox"],
 						render: (setting) => this.renderSyncButton(setting),
@@ -596,32 +595,32 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			},
 			{
 				type: "group",
-				heading: "Developer",
+				heading: tl("Developer"),
 				items: [
 					{
-						name: "Developer diagnostics",
+						name: tl("Developer diagnostics"),
 						desc:
-							"Show diagnostic commands after reloading the plugin. Default off.",
+							tl("Show diagnostic commands after reloading the plugin. Default off."),
 						control: { type: "toggle", key: "devDiagnostics" },
 					},
 					{
-						// Moved here from Latency, unchanged (1.4.20, Alan's settings
+						// Moved here from Latency, unchanged (1.4.20 settings
 						// simplification). The rows it overrides keep their
 						// `disabled` read of it wherever they sit.
-						name: "Boox mode",
-						desc: "Adjust pen input and animations for e-ink screens. Default off.",
+						name: tl("Boox mode"),
+						desc: tl("Adjust pen input and animations for e-ink screens. Default off."),
 						control: { type: "toggle", key: "booxMode" },
 					},
 					{
 						// What is left of the Pen group's "Pressure sensitivity" row
-						// (1.4.20, Alan: A3). The switch is gone - pressure is always
+						// (1.4.20, A3). The switch is gone - pressure is always
 						// on, see `loadSettings` - but the button is a different
 						// feature and still the only road to it: the palette's
 						// "Pen pressure: recalibrate" was ruled out on 2026-09-05 in
 						// favour of this button. The old row's name stays an alias
 						// so settings search still lands somewhere.
-						name: "Recalibrate pen pressure",
-						desc: "Forget the pressure range learned on this device and relearn it from your next strokes. This device only.",
+						name: tl("Recalibrate pen pressure"),
+						desc: tl("Forget the pressure range learned on this device and relearn it from your next strokes. This device only."),
 						aliases: ["pressure sensitivity", "recalibrate", "calibration"],
 						render: (setting) => this.renderPressureRecalibrate(setting),
 					},
@@ -645,8 +644,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	 * assumed false), and the control beside it is disabled while something
 	 * else is deciding. The preference itself is untouched: turn Boox mode
 	 * off and every row reports the choice the user made, because that
-	 * choice was never overwritten (alan, 2026-09-02, on being asked whether
-	 * "toggle off" meant rewriting them: the reversible one).
+	 * choice was never overwritten (2026-09-02, asked whether "toggle off"
+	 * meant rewriting them: the reversible one).
 	 */
 	private readonly BOOX_OVERRIDES: Readonly<Partial<Record<SettingKey, boolean>>> = {
 		inkSmoothing: false,
@@ -933,9 +932,9 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	 */
 	private renderPressureRecalibrate(setting: Setting): void {
 		setting.addButton((btn) =>
-			btn.setButtonText("Recalibrate").onClick(() => {
+			btn.setButtonText(tl("Recalibrate")).onClick(() => {
 				resetPressureCalibration();
-				new Notice("Handwriting: pressure relearns from your next strokes");
+				new Notice(tl("Handwriting: pressure relearns from your next strokes"));
 			})
 		);
 	}
@@ -947,7 +946,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	// no nested folder to create, and no way to typo your ink somewhere
 	// strange.
 	//
-	// No description. The name is the description - Alan's rule, and
+	// No description. The name is the description - a settled rule, and
 	// three attempts at wording proved it: a status line, a paragraph
 	// of mechanics, and a one-line effect were all worse than the
 	// name plus a button that says Turn on. The explanation lives in
@@ -955,9 +954,9 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	// the exception: the Obsidian Sync file-type hint, which the row carries
 	// as its description because nothing on screen would tell anyone else.
 	private renderSyncButton(setting: Setting): void {
-		const label = (): string => (inkFolderSyncs(this.plugin.settings.inkFolder) ? "Turn off" : "Turn on");
+		const label = (): string => (inkFolderSyncs(this.plugin.settings.inkFolder) ? tl("Turn off") : tl("Turn on"));
 		let button: { setButtonText(text: string): unknown; setDisabled(off: boolean): unknown } | null = null;
-		setting.setName("Compatibility with Obsidian Sync, iCloud and Dropbox").addButton((btn) =>
+		setting.setName(tl("Compatibility with Obsidian Sync, iCloud and Dropbox")).addButton((btn) =>
 			(button = btn)
 				.setButtonText(label())
 				.setCta()
@@ -977,7 +976,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						"move the ink folder",
 						() => {
 							btn.setDisabled(false);
-							new Notice("Handwriting: the ink folder could not be changed");
+							new Notice(tl("Handwriting: the ink folder could not be changed"));
 						}
 					);
 				})
@@ -1010,13 +1009,13 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			new ColorComponent(cell).setValue(slot.hex).onChange((hex) => this.setPaletteSlot(tool, i, hex));
 			new ExtraButtonComponent(cell)
 				.setIcon("rotate-ccw")
-				.setTooltip(`Reset ${defaultColorsFor(tool)[i]!.name}`)
+				.setTooltip(tl("Reset {name}", { name: defaultColorsFor(tool)[i]!.name }))
 				.onClick(() => {
 					this.setPaletteSlot(tool, i, null);
 					this.rerender();
 				});
 		});
-		new ButtonComponent(controlEl).setButtonText("Reset all").onClick(() => {
+		new ButtonComponent(controlEl).setButtonText(tl("Reset all")).onClick(() => {
 			this.resetPalette(tool);
 			this.rerender();
 		});
@@ -1066,7 +1065,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	 * gives its widget, so the row itself is turned into a block and the control
 	 * appended under the name - the same escape hatch `renderSupport` takes for
 	 * a different reason. The control caps its own width; the row does not
-	 * stretch it (alan, on the third mock: "it's too wide").
+	 * stretch it (the third mock was too wide).
 	 */
 	private renderFoldOrder(setting: Setting): void {
 		setting.settingEl.addClass("handwriting-fold-order-row");
@@ -1117,7 +1116,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			createFragment((f) => {
 				f.appendText(`${SUPPORT_LINE} `);
 				f.createEl("a", {
-					text: "Buy me a coffee :)",
+					text: tl("Buy me a coffee :)"),
 					href: "https://ko-fi.com/ellimistafk",
 				});
 			})

@@ -9,8 +9,8 @@
  * resolution down - `sqrt(MAX / area)` device pixels per css pixel, which at
  * 800% on a letter page is well under one - and the ink is rasterised below
  * screen resolution and upscaled. pdf.js's own page canvas has a far larger
- * budget, so the page underneath stayed sharp while the ink on top went soft:
- * "at max zoom, pretty blurry still" (alan, hardware, 2026-09-04).
+ * budget, so the page underneath stayed sharp while the ink on top went soft,
+ * still blurry at max zoom (hardware, 2026-09-04).
  *
  * Resolution was never the thing that was scarce. AREA was. A page at 800%
  * is mostly off screen, and the pixels the reader cannot see are the ones

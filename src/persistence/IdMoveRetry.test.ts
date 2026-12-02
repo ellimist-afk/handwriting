@@ -192,7 +192,7 @@ async function ownNote() {
 			expect(inlineInk.pageIdOf(NOTE), "precondition: the move is part done, the note still writes under the old id").toBe(OLD);
 			expect(landsOnMoveWrite === undefined || landed !== null, "precondition: the foreign write landed on the move's write").toBe(true);
 			expect(onDisk(adapter, NEW), "precondition: the first round made the old inline file the new id's live file").toEqual(landed ?? ["s1"]);
-			expect(adapter.files.has(sidecarPath(OLD)), "precondition: the first round removed the old inline file").toBe(false);
+			expect(adapter.files.has(sidecarPath(OLD)), "precondition: the first round did not leave the old inline file under its name").toBe(true);
 			expect(store.hasQueuedWrite(slidesSidecarId(OLD)), "precondition: the Slides save under the old id is still queued").toBe(true);
 			return { release: () => void (blocked = false) };
 		},
@@ -239,7 +239,7 @@ describe("an id move retried after a held Slides save", () => {
 		expect(inlineInk.strokes(NOTE).map((s) => s.id).sort(), "the stroke drawn between the rounds left the screen").toEqual(["s1", "s2"]);
 		expect(onDisk(v.adapter, NEW), "the new id's live file lacks the stroke drawn between the rounds").toEqual(["s1", "s2"]);
 		expect(conflictCopies(v.adapter, NEW), "the retry set this move's own file aside as a copy").toEqual([]);
-		expect(v.adapter.files.has(sidecarPath(OLD)), "a file stayed under the old id, which nothing names").toBe(false);
+		expect(v.adapter.files.has(sidecarPath(OLD)), "the old id's file did not stay under its name").toBe(true);
 	});
 
 	it("a stroke erased between the rounds stays erased, on screen and in the new id's live file", async () => {
@@ -256,7 +256,7 @@ describe("an id move retried after a held Slides save", () => {
 		const fresh = await new PageStore({ vault: { adapter: v.adapter } } as never).load(NEW);
 		expect((fresh?.data.strokes ?? []).map((s) => s.id), "the erased stroke came back in a fresh load of the new id").toEqual([]);
 		console.log(`[facts] erased between the rounds: copies beside the new id ${JSON.stringify(conflictCopies(v.adapter, NEW))}`);
-		expect(v.adapter.files.has(sidecarPath(OLD)), "a file stayed under the old id, which nothing names").toBe(false);
+		expect(v.adapter.files.has(sidecarPath(OLD)), "the old id's file did not stay under its name").toBe(true);
 	});
 
 	it("control: when the new id's file changed between the rounds, the old-id file is set beside it as a listed copy", async () => {
@@ -274,7 +274,7 @@ describe("an id move retried after a held Slides save", () => {
 		expect(inlineInk.pageIdOf(NOTE), "precondition: the note followed its new id").toBe(NEW);
 		expect(v.adapter.files.get(sidecarPath(NEW)), "the other side's change to the new id's file was written over").toBe(theirBytes);
 		expect(conflictCopies(v.adapter, NEW), "the ink drawn here is not in one copy listed beside the new id").toEqual([["s1", "s2"]]);
-		expect(v.adapter.files.has(sidecarPath(OLD)), "a file stayed under the old id, which nothing names").toBe(false);
+		expect(v.adapter.files.has(sidecarPath(OLD)), "the old id's file did not stay under its name").toBe(true);
 	});
 
 	it("a revision from another device with the same length and modified time as the move's own file is kept", async () => {
@@ -333,8 +333,8 @@ describe("an id move retried after a held Slides save", () => {
 		let released = false;
 		let tornLanded: string[] | null = null;
 		const keepAside = v.store.keepAsideUnder.bind(v.store);
-		vi.spyOn(v.store, "keepAsideUnder").mockImplementation(async (from: string, to: string, own?: string) => {
-			const kept = await keepAside(from, to, own);
+		vi.spyOn(v.store, "keepAsideUnder").mockImplementation(async (from: string, to: string, own?: string, named?: Parameters<PageStore["keepAsideUnder"]>[3], copy?: boolean) => {
+			const kept = await keepAside(from, to, own, named, copy);
 			// The first round after the release that moves the old Slides file: the deck's teardown save lands just after.
 			if (released && tornLanded === null && from === oldSlides && kept.kind === "moved") {
 				await v.store.saveNow(oldSlides, torn);

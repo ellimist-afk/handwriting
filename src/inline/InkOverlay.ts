@@ -118,7 +118,7 @@ function tapWorksText(ev: PointerEvent | undefined): boolean {
 // fractional scroll offset those rects come back a hair off the camera the
 // raster was painted with, far under one device pixel, and an exact compare
 // read that as a move and redrew the whole layer: 59 of 67 still-band scroll
-// repaints on Orion, 90 percent of the paint time, with the camera printing
+// repaints on a Surface Pro, 90 percent of the paint time, with the camera printing
 // the same to two decimals. A move under a tenth of a backing pixel cannot
 // change a pixel, so it is not a move.
 //
@@ -377,7 +377,7 @@ export class InkOverlayPlugin {
 	rawLastMoveY = 0;
 	/**
 	 * The mouse's shape snap: an offer, never a correction. See SnapChip.ts
-	 * for the defect ("it's correcting into a straight line") and the ruling.
+	 * for the defect (a mouse stroke replaced by a straight line) and the ruling.
 	 * One per surface, created here and never replaced - the chip it holds is
 	 * per-offer and takes itself down.
 	 */
@@ -624,7 +624,7 @@ export class InkOverlayPlugin {
 	// Whether the reticle is showing. The element itself stays display: block
 	// from creation and is shown and hidden by opacity on its own layer, so
 	// neither edge invalidates the document (a whole-window re-raster at
-	// pen-down, measured on Orion); this field is the state a style read was.
+	// pen-down, measured on a Surface Pro); this field is the state a style read was.
 	penCursorShown = false;
 	mobileTools: MobileTools | null = null;
 	noteZoomControls: NoteZoomControls | null = null;
@@ -652,7 +652,7 @@ export class InkOverlayPlugin {
 	 * boxes stay the size they were. Without a second observer, `syncCamera`
 	 * never re-reads the content origin, `cam.x` stays at its pre-toggle
 	 * value, and every stroke paints against a stale content-relative frame:
-	 * the samuelbits drift, reproduced by Alan on 2026-09-03 the moment the
+	 * the reported drift, reproduced first-hand on 2026-09-03 the moment the
 	 * Readable line length toggle became the recipe. `handleResize` cannot
 	 * be reused here - its `unchanged` guard early-returns when canvas box
 	 * has not moved, which is exactly this case - so the callback goes
@@ -676,7 +676,7 @@ export class InkOverlayPlugin {
 	 * `editorRO`, `contentRO` and `metadataMO` fire zero times between them.
 	 * The camera then keeps its stale origin until the user scrolls or puts
 	 * the pen down - so a user who changes a setting and LOOKS sees the ink
-	 * sitting off the words, which is what samuelbits reported against the
+	 * sitting off the words, which is what was reported against the
 	 * real 1.4.9.
 	 *
 	 * WHY THE LINE'S SIZE AND NOT A CLASS. The same measurement scored the
@@ -729,7 +729,7 @@ export class InkOverlayPlugin {
 	ctrlWheelFn: ((e: WheelEvent) => void) | null = null;
 	wheelZoomRun = new WheelZoomRun();
 	/**
-	 * Alan, 2026-09-20: INFINITE CANVAS IS THE MODE, PER NOTE. True when this note is a canvas:
+	 * 2026-09-20: INFINITE CANVAS IS THE MODE, PER NOTE. True when this note is a canvas:
 	 * its own frontmatter choice if it has one, else the global setting. Cached here and re-read by
 	 * `applyCanvasMode` (mount, the global toggle, an override change), so the per-frame paths read a
 	 * field and pay nothing. With it false the note is stock Obsidian: no pinch zoom, no wheel zoom,
@@ -815,7 +815,7 @@ export class InkOverlayPlugin {
 	/**
 	 * Lowest scale pinch, the zoom buttons and commitCameraScale may reach:
 	 * MIN_PINCH_SCALE. Only Fit commits below it. Below it zoom-out is locked
-	 * (Alan 2026-09-14): a pinch, a button or a commit may zoom in from the
+	 * (2026-09-14): a pinch, a button or a commit may zoom in from the
 	 * current scale but not back out, until a committed scale reaches the floor.
 	 */
 	zoomFloor = MIN_PINCH_SCALE;
@@ -932,7 +932,7 @@ export class InkOverlayPlugin {
 	 * scales (the scale has held when the newest is within PAN_DRAG_FRAME_EPS of the oldest), and `lastPan`
 	 * the pan the last frame committed. A drag after a real zoom used to escape the band for the rest of the gesture (the gate
 	 * compared against the gesture's START scale, and a pinch in the middle of the pane then a drag to
-	 * the bottom right walked the page out as if Infinite Canvas were on - Alan, device, 2026-09-19). Now
+	 * the bottom right walked the page out as if Infinite Canvas were on - on device, 2026-09-19). Now
 	 * the band engages once the scale has held over the window, and it engages WITHOUT A JUMP: it never
 	 * pulls the page back in, it only refuses further outward travel, so a page a zoom left past its room
 	 * stops where it stands and the lift's ease brings it home.
@@ -1316,7 +1316,7 @@ export class InkOverlayPlugin {
 	 * Ours means Infinite Canvas is on. See the gate below.
 	 */
 	wheelZoom(e: WheelEvent): void {
-		// Alan: THE MODE IS THE GATE, not a setting of its own.
+		// THE MODE IS THE GATE, not a setting of its own.
 		// With Infinite Canvas off this listener does nothing at all - the event
 		// is not prevented and Obsidian's quick font size nudge works as it does
 		// today. Canvas on is the mode where a note is a surface you move around
@@ -1381,7 +1381,7 @@ export class InkOverlayPlugin {
 		// as the router ends a finger pinch, or the timer ends it later under the stroke and the page
 		// jumps mid-stroke. First, so a give the end starts is paused by the line below.
 		this.endWheelZoomRun();
-		// Alan, "fix it": a pen landing on a zoom still easing PAUSES the ease where it stands - nothing
+		// A pen landing on a zoom still easing PAUSES the ease where it stands - nothing
 		// moves under the pen, the stroke is mapped through the live preview - and pen-up resumes it to the cap.
 		if (this.pinchGive) this.pausePinchGive();
 		// No sample is mapped through a bounce: the page goes to its rest before the contact is read.
@@ -1529,7 +1529,7 @@ export class InkOverlayPlugin {
 	 * the narrower layout box and the scale cancelled out - but the moment
 	 * zoom became a pure transform, `right: 8px` started meaning "the right
 	 * edge of a box painted k times too wide", and the toolbar flew off the
-	 * screen (alan, 1.3.2, hardware).
+	 * screen (1.3.2, hardware).
 	 *
 	 * The parent is the editor's own container, which never scales, so the
 	 * strip stays put and stays its own size at any magnification - which is

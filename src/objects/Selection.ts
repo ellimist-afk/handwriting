@@ -90,8 +90,8 @@ function polygonCrossesSegment(poly: readonly Point2[], a: Point2, b: Point2): b
  * A stroke needs a MAJORITY of its ink, by length, inside to be selected. The old
  * rule was any-touch: one sample inside, or the lasso line merely crossing
  * the stroke, took the whole thing - so circling a word while clipping the
- * neighbour's descender grabbed the neighbour too (orion 2026-08-26,
- * "keeps picking up other stuff"). More than half is the honest threshold: what you
+ * neighbour's descender grabbed the neighbour too (Surface Pro, 2026-08-26:
+ * the lasso kept picking up other strokes). More than half is the honest threshold: what you
  * circled comes, what you grazed stays. Length, not sample count: a pen
  * writes slowly where it starts, so a long line can begin with a dense run of
  * samples that says nothing about how much of the line was circled.

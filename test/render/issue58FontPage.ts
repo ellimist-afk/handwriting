@@ -413,6 +413,8 @@ function read(phase: string): Record<string, unknown> {
 		inkX: ink ? ink.x : null, inkY: ink ? ink.y : null, inkBox: ink ? [ink.left, ink.top, ink.right, ink.bottom] : null,
 		textX, textY, phraseLine: phrasePos() < 0 ? null : view.state.doc.lineAt(phrasePos()).number,
 		offX: ink && textX !== null ? ink.x - textX : null, offY: ink && textY !== null ? ink.y - textY : null,
+		// The ink's own x in the column (from the content's left) and the phrase's width, css px.
+		inkColX: ink ? ink.x - view.contentDOM.getBoundingClientRect().left : null, textW: pr ? pr.width : null,
 		under: ink ? rowAt(ink.y) : null, own: textY === null ? null : rowAt(textY),
 		anchorLine: a ? a.line : null, anchorW: a ? a.width : null, anchorFont: a ? a.fontPx : null, anchorTop: a ? a.top : null,
 		dy, bboxY: first ? first.bbox.y : null, bboxX: first ? first.bbox.x : null,

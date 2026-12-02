@@ -140,9 +140,9 @@ function releasePaintedCursorEls(): void {
 		// raised the pen toolbar in auto mode for a pointer that was never a
 		// pen (1.4.6-design.md 5m/AF5)" - so the mark was refused to every
 		// mouse, and the note surface raised the strip for one while this
-		// surface would not. AF5 SUPERSEDED BY ALAN, 2026-09-03, asked
-		// directly and with that sentence quoted back to him: "with mouse ink
-		// armed, yes a hovering mouse should bring toolbar out". The half of
+		// surface would not. AF5 SUPERSEDED 2026-09-03, asked directly with
+		// that sentence quoted back: with mouse ink armed, a hovering mouse
+		// brings the toolbar out. The half of
 		// AF5 that stands is the UNARMED mouse, which still raises nothing -
 		// what it did not separate out was a mouse whose owner had turned
 		// mouse ink on deliberately, and that mouse is asking for the tools.
@@ -194,7 +194,7 @@ function releasePaintedCursorEls(): void {
 		// So a MOUSE erasing, lassoing or panning arrived here looking
 		// exactly like a pen, inherited the watchdog it is meant to be exempt
 		// from, and had its ring taken away by any stall over a second while
-		// the button was held (alan, hardware, 2026-09-04, mouse ink armed).
+		// the button was held (hardware, 2026-09-04, mouse ink armed).
 		// There were FOUR of them; the pan's is gone, and its gesture now
 		// reaches the reticle exactly twice, at each end of the drag.
 		// `mouseStroke` is what penDown already wrote down about the pointer
@@ -210,8 +210,8 @@ function releasePaintedCursorEls(): void {
 		const mousePointer =
 			pointerType === "mouse" || (pointerType === undefined && this.mouseStroke);
 		// A HAND IS ON THE GLASS: THE MOUSE PAINTS NOTHING. The ruling,
-		// alan, 1.4.12: "hide the mouse reticle when a finger or pen is
-		// active". With mouse ink armed a parked mouse is still HOVERING,
+		// 1.4.12: the mouse reticle hides while a finger or pen is active.
+		// With mouse ink armed a parked mouse is still HOVERING,
 		// so without this its ring sits wherever the pointer was last left
 		// the whole time a finger flings the page or the pen writes.
 		//

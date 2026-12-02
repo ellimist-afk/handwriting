@@ -5019,7 +5019,7 @@ describe("main.ts's slides host writes through the store, with the page writer (
 	it("routes load, schedule and save through this.store and passes a newPageWriter", () => {
 		const src = slidesHostSource();
 		expect(src).toContain('const writer = newPageWriter("slides");');
-		expect(src).toContain("loadSidecar: (sidecarId) => this.store.load(sidecarId),");
+		expect(src).toContain("loadSidecar: (sidecarId, options) => this.store.load(sidecarId, options),");
 		// Both writers, and both carrying the writer: the store is what holds
 		// the debounce, the conflict guard and the atomic replace, and a direct
 		// adapter write from here would have none of them.

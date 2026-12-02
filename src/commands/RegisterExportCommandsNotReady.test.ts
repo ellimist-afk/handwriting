@@ -277,7 +277,7 @@ describe("a PDF whose ink is ready, or not yet identified: as before", () => {
 
 	it("control: the cells' not-ready words are the shipped lines", () => {
 		const crlf = (s: string): string => s.replace(/\r\n/g, "\n");
-		expect(crlf(penPathSource)).toContain(`this.notify(${JSON.stringify(FLATTEN_NOT_READY)});`);
-		expect(crlf(deleteAllSource)).toContain(`const PDF_INK_NOT_READY = ${JSON.stringify(DELETE_NOT_READY)};`);
+		expect(crlf(penPathSource)).toContain(`this.notify(tl(${JSON.stringify(FLATTEN_NOT_READY)}));`);
+		expect(crlf(deleteAllSource)).toContain(`const PDF_INK_NOT_READY = tl(${JSON.stringify(DELETE_NOT_READY)});`);
 	});
 });

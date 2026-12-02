@@ -202,7 +202,7 @@ export interface ParseResult {
 	 * as an interrupted save - a different event with a different cause.
 	 *
 	 * THE TWO EVENTS CANNOT SHARE A MESSAGE, which is what forces this field.
-	 * Alan ruled the restore's own sentence on 2026-09-09 ("Handwriting
+	 * The restore's own sentence was ruled on 2026-09-09 ("Handwriting
 	 * restored the ink on ... from trash"), and that sentence is FALSE for the
 	 * corrupt-file promotion exactly as "from an interrupted save" was false
 	 * for the restore. One flag cannot carry both.

@@ -20,8 +20,8 @@ declare module "./InlinePenRouter" {
 	 * it. The blur half of `endPenStroke`, and `abandonActiveStroke`'s
 	 * opposite number.
 	 *
-	 * The owner's ruling (2026-09-04, "alt tab mid stroke - sure make it
-	 * consistent"): a window blur mid-stroke commits what was drawn instead of
+	 * The ruling (2026-09-04, an alt-tab mid-stroke behaves the same as
+	 * everywhere else): a window blur mid-stroke commits what was drawn instead of
 	 * dropping it, which is what `docs/manual.md` already promises for the pdf
 	 * viewer rebuilding under the pen - "the stroke commits what was drawn
 	 * instead of vanishing; only the gesture ends".

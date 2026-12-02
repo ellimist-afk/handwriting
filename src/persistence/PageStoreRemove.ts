@@ -152,7 +152,8 @@ const landedMoves = new WeakSet<() => Promise<void>>();
 		// the last write - so below it is what gets recycled, not the disk
 		// file.
 		const queued = this.pending.get(pageId);
-		if (queued !== undefined) this.removedWithQueued.set(pageId, this.removals.get(pageId) ?? 0);
+		// A newer state: queued, or a batch already consumed that waits behind the running write.
+		if (queued !== undefined || (this.inFlight.get(pageId)?.length ?? 0) > 1) this.removedWithQueued.set(pageId, this.removals.get(pageId) ?? 0);
 		const queuedCovers = this.pendingCovers.get(pageId);
 		const carrierWritten = this.carriersWritten.get(pageId);
 		this.pending.delete(pageId);
@@ -303,7 +304,11 @@ const landedMoves = new WeakSet<() => Promise<void>>();
 							// have. Otherwise it stays under -flush.
 							const base = tmpOpens ?? liveMoved;
 							const opens = queued === undefined && base !== undefined && carrierSucceeds(parsed, base, pageId);
-							await adapter.write(await this.freeTrashPath(pageId, home, opens ? undefined : "flush"), serializePage(parsed.page));
+							const to = await this.freeTrashPath(pageId, home, opens ? undefined : "flush");
+							await adapter.write(to, serializePage(parsed.page));
+							// On the device before the moved carrier, its only other copy, goes (flushToDisk).
+							const flushed = this.flushToDisk(to);
+							if (flushed) await flushed;
 							await dropJudged(dest);
 						}
 					}
@@ -422,7 +427,11 @@ const landedMoves = new WeakSet<() => Promise<void>>();
 						// the page it came from stay in one folder.
 						const home = folderOf(final);
 						await ensureFolder(adapter, this.trashDirIn(home));
-						await adapter.write(await this.freeTrashPath(pageId, home), serializePage(queued));
+						const to = await this.freeTrashPath(pageId, home);
+						await adapter.write(to, serializePage(queued));
+						// On the device before the live file is moved (flushToDisk).
+						const flushed = this.flushToDisk(to);
+						if (flushed) await flushed;
 					}
 					queuedLetGo = true;
 					await moveLive(final);

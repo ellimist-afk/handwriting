@@ -15,6 +15,7 @@ import { noteSnipViewport } from "../pdf/PageMap";
 import { type DeleteSelectionOutcome, removeSelectedInlineStrokes } from "./InlineSelectionDelete";
 import { visualToNote } from "./ZoomScale";
 import { inlineInk, type CutSelectionOutcome, type InkOverlayPlugin } from "./InkOverlay";
+import { tl } from "../i18n/tl";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -150,14 +151,14 @@ export function setSnipPageSetting(read: () => unknown): void {
 	 * two commands cannot drift apart in kind.
 	 */
 	async function snipSelection(this: InkOverlayPlugin): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: string }> {
-		if (this.selection.isEmpty) return { ok: false, reason: "nothing is selected to snip" };
+		if (this.selection.isEmpty) return { ok: false, reason: tl("nothing is selected to snip") };
 		const bounds = this.selectionBounds();
-		if (!bounds) return { ok: false, reason: "nothing is selected to snip" };
+		if (!bounds) return { ok: false, reason: tl("nothing is selected to snip") };
 		const strokes = this.strokesHere();
 		const pxPerWorld = this.winRef.devicePixelRatio || 1;
 		// No page to clamp to: a note's canvas is as big as its ink, on every side, ink left of or above the origin too.
 		const vp = noteSnipViewport(bounds, 8, pxPerWorld, NOTE_SNIP_CAP_PX);
-		if (!vp) return { ok: false, reason: "the selection could not be framed" };
+		if (!vp) return { ok: false, reason: tl("the selection could not be framed") };
 		// Read once, Match theme's look at the theme included: the fill and the
 		// destination below are this one value.
 		const page = SNIP_PAGE[exportPageNow(snipPageSetting())];
@@ -166,7 +167,7 @@ export function setSnipPageSetting(read: () => unknown): void {
 			out.width = Math.max(1, Math.round((vp.x1 - vp.x0) * vp.scale));
 			out.height = Math.max(1, Math.round((vp.y1 - vp.y0) * vp.scale));
 			const ctx = out.getContext("2d");
-			if (!ctx) return { ok: false, reason: "the image could not be drawn" };
+			if (!ctx) return { ok: false, reason: tl("the image could not be drawn") };
 			// ONE value for the page and the destination, because the two
 			// must not drift: the ink is made readable against exactly the
 			// rectangle that was just painted under it.
@@ -191,7 +192,7 @@ export function setSnipPageSetting(read: () => unknown): void {
 				for (const st of strokes) if (st.tool !== "highlighter") drawStroke(ctx, cam, st, undefined, true);
 			});
 			const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
-			if (!blob) return { ok: false, reason: "the image could not be encoded" };
+			if (!blob) return { ok: false, reason: tl("the image could not be encoded") };
 			return { ok: true, bytes: new Uint8Array(await blob.arrayBuffer()) };
 		} finally {
 			out.width = 0;
@@ -242,14 +243,14 @@ export function setSnipPageSetting(read: () => unknown): void {
 		if (!path || !this.container || !this.ownsMarkdownEditorRoot()) {
 			const inTable = this.view.dom.closest(".table-cell-wrapper, .cm-table-widget") !== null;
 			new Notice(inTable
-				? "Handwriting: click outside the table to paste ink."
-				: "Handwriting: click in the note to paste ink.");
+				? tl("Handwriting: click outside the table to paste ink.")
+				: tl("Handwriting: click in the note to paste ink."));
 			return 0;
 		}
 		const strokes = pasteInk(path, inlineInk.fontRefPx(path));
 		if (strokes.length === 0) return 0;
 		// The copy left its line behind; the pasted ink remembers the line it lands on, as a new stroke does.
-		for (const s of strokes) this.lineAnchors.anchorNew(path, s);
+		this.anchorNewInk(path, strokes);
 		inlineInk.applyAdd(path, strokes);
 		inlineInk.save(path);
 		this.dispatchInk({ type: "add", path, strokes });

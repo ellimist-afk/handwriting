@@ -601,10 +601,10 @@ function watchMove(r: ReturnType<typeof rig>, copies: string[]): () => { steps: 
 		if (owner !== N) seen.push(`the id was ${owner ?? "nobody"}'s ${when}`);
 	};
 	const real = r.store.keepAsideUnder.bind(r.store);
-	vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
+	vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
 		steps++;
 		look(`as ${from} began to move`);
-		const out = await real(from, to, own, named);
+		const out = await real(from, to, own, named, copy);
 		look(`as ${from} finished moving`);
 		return out;
 	});
@@ -674,11 +674,10 @@ describe("the owner leaves the id beside one locked copy", () => {
 
 /**
  * The owner leaves the id by editing its id value beside one locked copy that drew nothing while locked. The owner's files
- * move to its new id first, so the copy's read of the old id after the lift finds no file. What the copy shows is then
- * saved under the old id, once: reopened, it shows the same page. Only this session's own move of the old id's file does
- * that, for the lift that move led to (a clear that waits behind that lift's read included). A read that finds no file at
- * any other lift writes nothing, as before (a missing file may be a sync's, mid-replace), a read that threw writes nothing,
- * and a copy that shows no stroke writes nothing.
+ * are copied to its new id and the old id's file stays under its name as it was, so the copy's read of the old id after
+ * the lift finds it: the copy shows that page, and nothing is saved under the old id. A read that finds no file writes
+ * nothing (a missing file may be a sync's, mid-replace), a read that threw writes nothing, and a copy that shows no
+ * stroke writes nothing.
  */
 describe("the owner leaves the id beside one locked copy that drew nothing", () => {
 	const savesOf = (r: ReturnType<typeof rig>, id: string): number => r.saves.filter((s) => s === id).length;
@@ -689,9 +688,10 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		await r.drain();
 	};
 
-	it("the owner's id value edited, its ink loaded: the shared stroke the copy shows is saved under the old id, once", async () => {
+	it("the owner's id value edited, its ink loaded: the copy shows the shared stroke from the old id's file, which stays, and nothing is saved under the old id", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
+		const before = r.fake.files.get(FILE);
 		const moves = watchMove(r, [C]);
 
 		await leaves(r);
@@ -702,25 +702,27 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		expect.soft(r.plugin.pageIds.owner(X), "the copy left alone does not own the id").toBe(C);
 		expect.soft(r.told(), "the lift is not told once").toBe(1);
 		expect.soft(ids(inlineInk.strokes(C)), "the copy does not show the shared stroke").toEqual(["p0"]);
-		expect.soft(r.onDisk(), "the stroke the copy shows is in no file under its id: reopened, the copy is blank").toEqual(["p0"]);
-		expect.soft(savesOf(r, X), "the copy's page is not saved under its id once").toBe(1);
-		// Once: nothing more is written under the id until the copy changes its ink.
+		expect.soft(r.onDisk(), "the old id's file does not hold the stroke the copy shows: reopened, the copy is blank").toEqual(["p0"]);
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
+		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
+		// Nothing is written under the id until the copy changes its ink.
 		await r.drain();
-		expect.soft(savesOf(r, X), "the copy saved again with nothing changed").toBe(1);
+		expect.soft(savesOf(r, X), "the copy saved under the old id a grace later with nothing changed").toBe(0);
 	});
 
-	it("the owner's id value edited, the first round left part done: the move ends a grace later and the copy's page is saved under the old id, once", async () => {
+	it("the owner's id value edited, the first round left part done: the follow ends a grace later, the copy shows the old id's file, which stays, and nothing is saved under it", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
-		// The first round moves the inline file, then finds the Slides file held: it tries again a grace later, when the old
-		// id has no inline file left to move.
+		const before = r.fake.files.get(FILE);
+		// The first round copies the inline file, then finds the Slides file held: it tries again a grace later, the old
+		// id's inline file still under its name.
 		const real = r.store.keepAsideUnder.bind(r.store);
 		const rounds: string[] = [];
-		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
+		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
 			const first = !rounds.some((f) => f !== X);
 			rounds.push(from);
 			if (from !== X && first) return { kind: "held" };
-			return real(from, to, own, named);
+			return real(from, to, own, named, copy);
 		});
 
 		await leaves(r);
@@ -730,8 +732,9 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy left alone on the id is still locked").toBe(false);
 		expect.soft(r.plugin.pageIds.owner(X), "the copy left alone does not own the id").toBe(C);
 		expect.soft(ids(inlineInk.strokes(C)), "the copy does not show the shared stroke").toEqual(["p0"]);
-		expect.soft(r.onDisk(), "the stroke the copy shows is in no file under its id: reopened, the copy is blank").toEqual(["p0"]);
-		expect.soft(savesOf(r, X), "the copy's page is not saved under its id once").toBe(1);
+		expect.soft(r.onDisk(), "the old id's file does not hold the stroke the copy shows: reopened, the copy is blank").toEqual(["p0"]);
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
+		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
 	});
 
 	it("the old id's file gone before the owner's id value is edited: the move takes nothing, and nothing is written under the old id", async () => {
@@ -767,6 +770,7 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 	it("the owner's id value edited, the copy's read of the old id throws: nothing is written under it and no lift is told", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
+		const before = r.fake.files.get(FILE);
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const real = r.store.load.bind(r.store);
 		vi.spyOn(r.store, "load").mockImplementation(async (id, options) => {
@@ -777,18 +781,19 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		await leaves(r);
 
 		expect.soft(editedFileIds(r), "precondition: the owner's ink went with it to its new id").toEqual(["p0"]);
-		expect.soft(r.onDisk(), "a file under the old id was written after a read that threw").toBeNull();
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was after a read that threw").toBe(before);
 		expect.soft(savesOf(r, X), "the copy saved under the old id after a read that threw").toBe(0);
 		expect.soft(r.told(), "a lift was told after a read that threw").toBe(0);
 	});
 
-	it("the owner's id value edited, the new id already holding a file: the old id's file is set beside it, and the copy's page is saved under the old id, once", async () => {
+	it("the owner's id value edited, the new id already holding a file: a copy of the old id's file is set beside it, the old file stays, and nothing is saved under the old id", async () => {
 		const r = rig([N, C]);
 		const there = emptyPage(Y);
 		there.surface = "inline";
 		there.strokes = [stroke("y0", 40)];
 		r.fake.files.set(`.handwriting/${Y}.json`, serializePage(there));
 		await ownerAndLockedCopy(r, true, false);
+		const before = r.fake.files.get(FILE);
 
 		await leaves(r);
 
@@ -796,8 +801,9 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		expect.soft(inkFileIds(r), "the owner's ink is in no ink file").toContain("p0");
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy left alone on the id is still locked").toBe(false);
 		expect.soft(ids(inlineInk.strokes(C)), "the copy does not show the shared stroke").toEqual(["p0"]);
-		expect.soft(r.onDisk(), "the stroke the copy shows is in no file under its id: reopened, the copy is blank").toEqual(["p0"]);
-		expect.soft(savesOf(r, X), "the copy's page is not saved under its id once").toBe(1);
+		expect.soft(r.onDisk(), "the old id's file does not hold the stroke the copy shows: reopened, the copy is blank").toEqual(["p0"]);
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
+		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
 	});
 
 	it("the owner's id value edited, the shared page holding no stroke: the copy shows nothing and nothing is written under the old id", async () => {
@@ -811,19 +817,21 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy left alone on the id is still locked").toBe(false);
 		expect.soft(ids(inlineInk.strokes(C)), "precondition: the copy shows a stroke").toEqual([]);
-		expect.soft(r.onDisk(), "a file under the old id was written for a copy that shows nothing").toBeNull();
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was, for a copy that shows nothing").toBe(serializePage(bare));
 		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing to show").toBe(0);
 	});
 
-	it("after the copy's page is saved under the old id, it is locked again, the file removed outside, and the lock cleared: nothing is written", async () => {
+	it("after the copy reads the old id's file, which stays, it is locked again, the file removed outside, and the lock cleared: nothing is written", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
+		const before = r.fake.files.get(FILE);
 		await leaves(r);
-		expect.soft(r.onDisk(), "the stroke the copy shows is in no file under its id: reopened, the copy is blank").toEqual(["p0"]);
-		expect.soft(savesOf(r, X), "the copy's page is not saved under its id once").toBe(1);
+		expect.soft(r.onDisk(), "the old id's file does not hold the stroke the copy shows: reopened, the copy is blank").toEqual(["p0"]);
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
+		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
 
 		// A third note heard on the id locks the copy again; the file goes by another hand (a sync mid-replace); the third
-		// note leaves the id and the lock clears. No move of this session took the file this time.
+		// note leaves the id and the lock clears. No step of this session took the file.
 		inlineInk.markDuplicateLocked(C, D);
 		r.fake.files.delete(FILE);
 		inlineInk.clearDuplicateLock(C);
@@ -831,12 +839,13 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy is still locked").toBe(false);
 		expect.soft(r.onDisk(), "a file under the old id was written at a later lift no move of this session made").toBeNull();
-		expect.soft(savesOf(r, X), "the copy saved under the old id at a later lift").toBe(1);
+		expect.soft(savesOf(r, X), "the copy saved under the old id at a later lift").toBe(0);
 	});
 
-	it("the owner's id value edited, the copy locked again and cleared again while its read of the old id is under way: its page is saved under the old id once that clear reads", async () => {
+	it("the owner's id value edited, the copy locked again and cleared again while its read of the old id is under way: once that clear reads, the copy shows the old id's file, which stays, and nothing is saved under it", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
+		const before = r.fake.files.get(FILE);
 		const real = r.store.load.bind(r.store);
 		let release: () => void = () => undefined;
 		let reads = 0;
@@ -856,8 +865,9 @@ describe("the owner leaves the id beside one locked copy that drew nothing", () 
 		expect.soft(reads, "precondition: the waiting clear did not read the old id again").toBe(2);
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy left alone on the id is still locked").toBe(false);
 		expect.soft(ids(inlineInk.strokes(C)), "the copy does not show the shared stroke").toEqual(["p0"]);
-		expect.soft(r.onDisk(), "the stroke the copy shows is in no file under its id: reopened, the copy is blank").toEqual(["p0"]);
-		expect.soft(savesOf(r, X), "the copy's page is not saved under its id once").toBe(1);
+		expect.soft(r.onDisk(), "the old id's file does not hold the stroke the copy shows: reopened, the copy is blank").toEqual(["p0"]);
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
+		expect.soft(savesOf(r, X), "the copy saved under the old id with nothing changed").toBe(0);
 	});
 });
 
@@ -1000,13 +1010,13 @@ describe.each([true, false])("a locked owner edits its id value beside one locke
 });
 
 /**
- * The copy that drew nothing is saved under the old id only when this session's own move of the owner's files took the
- * id's inline file away and the copy's read then found none. Any other lift whose read finds no file writes nothing, and
- * a read that finds a file takes it: a move whose inline step found no file (only the Slides file moved); a file that
- * landed under the old id from outside before the copy's read; a later lift, not made by a move, whose read is under way
- * when the copy is locked and cleared again, with the file removed outside.
+ * The copy that drew nothing, left on the old id, writes nothing there at any lift: the owner's files are copied, not
+ * taken, so no step of this session leaves the old id without its file. A lift whose read finds no file writes nothing,
+ * and a read that finds a file takes it: a follow whose inline step found no file (only the Slides file went); a file
+ * under the old id replaced from outside before the copy's read; a later lift whose read is under way when the copy is
+ * locked and cleared again, with the file removed outside.
  */
-describe("the copy that drew nothing, left on the old id: written only after a move here took the file", () => {
+describe("the copy that drew nothing, left on the old id: it writes nothing there at any lift", () => {
 	const savesOf = (r: ReturnType<typeof rig>, id: string): number => r.saves.filter((s) => s === id).length;
 	const leaves = async (r: ReturnType<typeof rig>): Promise<void> => {
 		r.setId(N, Y);
@@ -1025,8 +1035,8 @@ describe("the copy that drew nothing, left on the old id: written only after a m
 		r.fake.files.delete(FILE);
 		const real = r.store.keepAsideUnder.bind(r.store);
 		const kinds: string[] = [];
-		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
-			const out = await real(from, to, own, named);
+		vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
+			const out = await real(from, to, own, named, copy);
 			kinds.push(`${from}:${out.kind}`);
 			return out;
 		});
@@ -1048,7 +1058,7 @@ describe("the copy that drew nothing, left on the old id: written only after a m
 		const real = r.store.load.bind(r.store);
 		let put = 0;
 		vi.spyOn(r.store, "load").mockImplementation(async (id, options) => {
-			if (id === X && put === 0 && !r.fake.files.has(FILE)) {
+			if (id === X && put === 0) {
 				put++;
 				r.fake.files.set(FILE, serializePage(landed));
 			}
@@ -1057,7 +1067,7 @@ describe("the copy that drew nothing, left on the old id: written only after a m
 
 		await leaves(r);
 
-		expect(put, "precondition: the file did not land before the copy's read").toBe(1);
+		expect(put, "precondition: the file was not replaced before the copy's read").toBe(1);
 		expect.soft(editedFileIds(r), "precondition: the owner's ink went with it").toEqual(["p0"]);
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy is still locked").toBe(false);
 		expect.soft(ids(inlineInk.strokes(C)), "the copy does not show the landed file").toEqual(["p0", "z9"]);
@@ -1065,11 +1075,11 @@ describe("the copy that drew nothing, left on the old id: written only after a m
 		expect.soft(savesOf(r, X), "the copy wrote under the old id though its read found a file").toBe(0);
 	});
 
-	it("after the copy's page is saved, a later lift reading, the copy locked and cleared again, the file removed outside: nothing more is written", async () => {
+	it("after the copy reads the old id's file, a later lift reading, the copy locked and cleared again, the file removed outside: nothing is written", async () => {
 		const r = rig([N, C]);
 		await ownerAndLockedCopy(r, true, false);
 		await leaves(r);
-		expect(savesOf(r, X), "precondition: the copy's page was not saved once").toBe(1);
+		expect(savesOf(r, X), "precondition: the copy saved under the old id with nothing changed").toBe(0);
 		const real = r.store.load.bind(r.store);
 		let release: () => void = () => undefined;
 		let reads = 0;
@@ -1090,6 +1100,6 @@ describe("the copy that drew nothing, left on the old id: written only after a m
 		expect.soft(reads, "precondition: the waiting lift did not read again").toBe(2);
 		expect.soft(inlineInk.isDuplicateLocked(C), "the copy is still locked").toBe(false);
 		expect.soft(r.onDisk(), "a file under the old id was written at a later lift no move of this session made").toBeNull();
-		expect.soft(savesOf(r, X), "the copy saved again under the old id").toBe(1);
+		expect.soft(savesOf(r, X), "the copy saved under the old id at a later lift").toBe(0);
 	});
 });

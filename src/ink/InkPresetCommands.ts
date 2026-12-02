@@ -3,9 +3,8 @@
  * eight that wear a preset and eight that save one.
  *
  * WHY COMMANDS AT ALL, when the chips are two taps away in the nib's pop: the
- * request that started this feature was for SPEED ("so i can really quickly
- * change to like a thick red pen"), and the owner's public interim answer was
- * hotkeys for colour and size. A preset command is the one-key version of
+ * request that started this feature was for SPEED (a quick change to a thick
+ * red pen), and the public interim answer was hotkeys for colour and size. A preset command is the one-key version of
  * that advice - "Pen preset 2" is a single chord for a pair that used to cost
  * two commands and a guess at which size step you were on.
  *
@@ -29,6 +28,7 @@
 import { InkTool } from "./Stroke";
 import { MAX_PRESETS_PER_TOOL } from "./InkPresets";
 import { applyInkPreset, starInkPreset } from "./InkPresets";
+import { tl } from "../i18n/tl";
 
 /** One palette entry, and the action behind it. */
 export interface PresetCommand {
@@ -42,7 +42,7 @@ export interface PresetCommand {
 	kind: "apply" | "save";
 }
 
-const TOOL_WORD: Record<InkTool, string> = { pen: "Pen", highlighter: "Highlighter" };
+const TOOL_WORD: Record<InkTool, string> = { pen: tl("Pen"), highlighter: tl("Highlighter") };
 
 /**
  * The sixteen, in the order they register: both of one tool's groups before
@@ -61,7 +61,7 @@ export const PRESET_COMMANDS: ReadonlyArray<PresetCommand> = (
 		...slots.map(
 			(index): PresetCommand => ({
 				id: `ink-preset-${tool}-${index + 1}`,
-				name: `${TOOL_WORD[tool]} preset ${index + 1}`,
+				name: tl("{TOOL_WORD} preset {index}", { TOOL_WORD: TOOL_WORD[tool], index: index + 1 }),
 				tool,
 				index,
 				kind: "apply",
@@ -70,7 +70,7 @@ export const PRESET_COMMANDS: ReadonlyArray<PresetCommand> = (
 		...slots.map(
 			(index): PresetCommand => ({
 				id: `ink-preset-save-${tool}-${index + 1}`,
-				name: `Save current ${tool} as preset ${index + 1}`,
+				name: tl("Save current {tool} as preset {index}", { tool, index: index + 1 }),
 				tool,
 				index,
 				kind: "save",

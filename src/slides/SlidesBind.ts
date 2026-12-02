@@ -190,8 +190,7 @@ declare module "./SlidesInkSurface" {
 	 * none` plus a subtree rule forcing it on every descendant, armed on every
 	 * presentation and conditional on nothing - so pinch, swipe and section
 	 * scrolling were gone for every user, including one who has never owned a
-	 * stylus. Alan, 2026-09-08: "oh hell nah that's not ok" / "it must work
-	 * seamlessly".
+	 * stylus. Ruled not acceptable, 2026-09-08: it must work seamlessly.
 	 *
 	 * WHY A `touch-action` ANSWER CANNOT BE SEAMLESS. Measured on Chromium
 	 * 151: `touch-action` is LATCHED AT CONTACT. Set after the

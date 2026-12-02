@@ -30,8 +30,8 @@
  * not writing.
  *
  * ONE NOTICE, REWRITTEN IN PLACE. Presets are exactly the spammable shape the
- * keyboard toggle's stacked toast was (Alan, 2026-09-05: "when spamming the
- * toast for keyboard doesnt have the current state last") - four chips a
+ * keyboard toggle's stacked toast was (2026-09-05: pressed fast, its stacked
+ * toasts did not end on the current state) - four chips a
  * thumb's width apart, and four hotkeys beside them. So the presets own one
  * Notice and rewrite it, the rule `ownedNotice` gave the six toggles.
  *
@@ -78,6 +78,7 @@ import {
 } from "../inline/InkOverlay";
 import { markPenSeen } from "../inline/PenToolsMode";
 import { ownedNoticeHiders } from "../OwnedNotices";
+import { tl } from "../i18n/tl";
 
 /**
  * What the plugin lends this module: the persisted list and a way to write
@@ -178,7 +179,7 @@ export function installInkPresetActions(store: InkPresetStore): void {
 				// A command for an empty slot reports rather than guessing at
 				// a neighbouring preset - the same rule the per-colour
 				// commands follow for a name the active tool's palette lacks.
-				sayPreset(`Handwriting: ${tool} preset ${index + 1} is empty.`);
+				sayPreset(tl("Handwriting: {tool} preset {index} is empty.", { tool, index: index + 1 }));
 				return;
 			}
 			pickUpNibFor(tool);
@@ -206,7 +207,7 @@ export function installInkPresetActions(store: InkPresetStore): void {
 			write(removePreset(store.list(), tool, index));
 			// Silent when the slot was already empty: a long-press that
 			// landed on nothing has no news in it.
-			if (gone) sayPreset(`Handwriting: removed ${presetLabel(gone)}`);
+			if (gone) sayPreset(tl("Handwriting: removed {presetLabel}", { presetLabel: presetLabel(gone) }));
 		},
 	});
 }

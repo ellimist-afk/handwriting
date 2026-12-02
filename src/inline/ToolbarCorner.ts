@@ -1,3 +1,4 @@
+import { tl } from "../i18n/tl";
 /**
  * Which anchor the floating pen strip parks at.
  *
@@ -43,7 +44,7 @@ export interface ToolbarAnchorPosition {
 
 /**
  * The name the UI uses now. The TYPE keeps its old name so that every import
- * across the plugin stays put; what Alan sees is "placement", and this alias
+ * across the plugin stays put; what the UI shows is "placement", and this alias
  * is how the two vocabularies meet without a rename that would touch a dozen
  * files for no behaviour.
  */
@@ -70,15 +71,15 @@ export const DEFAULT_TOOLBAR_CORNER: ToolbarCorner = "top-right";
 
 /** Human labels for the settings dropdown, in the order offered. */
 export const TOOLBAR_CORNER_LABELS: ReadonlyArray<{ value: ToolbarCorner; label: string }> = [
-	{ value: "top-right", label: "Top right" },
-	{ value: "top-left", label: "Top left" },
-	{ value: "top-center", label: "Top middle" },
-	{ value: "middle-right", label: "Middle right" },
-	{ value: "middle-left", label: "Middle left" },
-	{ value: "middle-center", label: "Middle center" },
-	{ value: "bottom-right", label: "Bottom right" },
-	{ value: "bottom-left", label: "Bottom left" },
-	{ value: "bottom-center", label: "Bottom middle" },
+	{ value: "top-right", label: tl("Top right") },
+	{ value: "top-left", label: tl("Top left") },
+	{ value: "top-center", label: tl("Top middle") },
+	{ value: "middle-right", label: tl("Middle right") },
+	{ value: "middle-left", label: tl("Middle left") },
+	{ value: "middle-center", label: tl("Middle center") },
+	{ value: "bottom-right", label: tl("Bottom right") },
+	{ value: "bottom-left", label: tl("Bottom left") },
+	{ value: "bottom-center", label: tl("Bottom middle") },
 ];
 
 /**

@@ -24,7 +24,7 @@ declare module "./MobileTools" {
 	 * anywhere, and on release it flies to the nearest of the nine placements
 	 * and writes that placement to settings.
 	 *
-	 * ONLY THE HANDLES ARE DRAGGABLE, and that is the whole design. Alan's
+	 * ONLY THE HANDLES ARE DRAGGABLE, and that is the whole design. The
 	 * convention here is Apple's pencil palette, where the palette itself is
 	 * draggable because it has no buttons to confuse a drag with; this strip
 	 * is thirteen buttons, and a drag that could start on one of them would

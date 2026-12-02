@@ -26,7 +26,7 @@
  *          HW_AB_R9_ROUNDS (default 35) paired rounds, groups less no groups, each round both heavy arms back to back on
  *          fresh pages, the order swapped every other round after the first three; every other hover and drag phase's
  *          within 2 ms; the release's within 2 ms or within 0.5 us per moved stroke; those phases' p95 per arm the median
- *          of the first three runs.
+ *          of the first three runs. Hover-still is judged as its first frame and its later frames' p95, each within 2 ms.
  *   row 9 guards  row 9's scene once, counts only: in the hover-after frame its p95 picks, the shown list handed out 3
  *          times in both arms (by caller; work outside the frame reported apart), and the shown copies' points built and
  *          the copies handed out as at 8b57a999. Runs last.
@@ -1754,6 +1754,38 @@ const ROW9_HOVER_AFTER = ROW9_ALONE ? { ms: 3.5, run: "row 9 run alone" } : { ms
 // first on every other one. Odd, so the median is one round's delta.
 const R9_ROUNDS = Math.max(3, Number(process.env.HW_AB_R9_ROUNDS ?? "35"));
 const R9_ADDED = PLANT === "hover-after-3ms";
+const midOf = (xs: number[]) => xs.slice().sort((a, b) => a - b)[(xs.length - 1) >> 1]!;
+// The old hover-still score (p95 of all its frames per arm), logged by the array cells only.
+const stillOld = (g: number[][], n: number[][]) => r2(midOf(g.map((ms) => r2(q(ms, 0.95)))) - midOf(n.map((ms) => r2(q(ms, 0.95)))));
+/** Row 9's hover-still score from each run's hover-still frame ms per arm: groups less no groups, with its parts. */
+function stillScore(g: number[][], n: number[][]) {
+	const part = (f: (ms: number[]) => number) => { const a = midOf(g.map((ms) => r2(f(ms)))), b = midOf(n.map((ms) => r2(f(ms)))); return { groups: a, nogroups: b, delta: r2(a - b) }; };
+	const first = part((ms) => ms[0] ?? NaN), rest = part((ms) => q(ms.slice(1), 0.95));
+	return { first, rest, delta: Math.max(first.delta, rest.delta) };
+}
+// Row 9's hover-still score on arrays, no browser; left out of the HW_ATTACH_BUDGETS=1 run.
+if (!ENABLED) {
+	// A recorded row 9 run's hover-still frame ms per arm: groups 19 frames, no groups 20.
+	const G19 = [10.3, 0.2, 0.0, 0.1, 0.1, 0.1, 0.2, 0.0, 0.1, 0.1, 0.1, 0.1, 0.1, 0.0, 0.0, 0.0, 0.1, 0.2, 0.0];
+	const N20 = [10.4, 0.1, 0.1, 0.1, 0.1, 0.2, 0.1, 0.1, 0.0, 0.0, 0.1, 0.1, 0.1, 0.0, 0.0, 0.1, 0.0, 0.1, 0.0, 0.1];
+	const plus = (ms: number[], add: (i: number) => number) => ms.map((x, i) => r2(x + add(i)));
+	const passes = (name: string, g: number[], n: number[]) => {
+		const s = stillScore([g, g, g], [n, n, n]), ok = s.delta <= 2;
+		console.log("ROW9-STILL " + JSON.stringify({ case: name, items: [g.length, n.length], old: stillOld([g, g, g], [n, n, n]), oldPass: stillOld([g, g, g], [n, n, n]) <= 2, new: s, pass: ok }));
+		return ok; };
+	// Each frame set at groups 19 or 20 items against no groups 19 or 20 items (one more 0.1 ms frame, or its last left out).
+	const grid = (name: string, g19: number[], extra: number) => [[g19, "g19"], [[...g19, extra], "g20"]].flatMap(([g, gn]) =>
+		[[N20.slice(0, -1), "n19"], [N20, "n20"]].map(([n, nn]) => passes(`${name} ${gn} ${nn}`, g as number[], n as number[])));
+	it("row 9 hover-still arrays: a recorded run's frames, groups 19 against no groups 20, pass", () => {
+		expect(passes("recorded", G19, N20)).toBe(true); });
+	it("row 9 hover-still arrays: 3 ms more on every groups frame fails", () => {
+		expect(passes("all+3", plus(G19, () => 3), N20)).toBe(false); });
+	it("row 9 hover-still arrays: 3 ms more on the groups first frame alone fails", () => {
+		expect(passes("first+3", plus(G19, (i) => (i === 0 ? 3 : 0)), N20)).toBe(false); });
+	it("row 9 hover-still arrays: the same frames at 19 or 20 items give one verdict", () => {
+		expect([grid("recorded", G19, 0.1), grid("all+3", plus(G19, () => 3), 3.1), grid("first+3", plus(G19, (i) => (i === 0 ? 3 : 0)), 0.1)])
+			.toEqual([[true, true, true, true], [false, false, false, false], [false, false, false, false]]); });
+}
 /** One two-arm round of row 9's scene: the heavy arms in this order, each on a fresh page, with arms()'s premises. */
 async function row9Pair(list: unknown[], order: readonly ("groups" | "nogroups")[]) {
 	const out: Record<string, { mounted: any; r: any }> = {};
@@ -1785,6 +1817,10 @@ gated("row9")(`row 9: Insert Space with 20 groups and a held group keeps hover-s
 	const p95 = Object.fromEntries(ARMS.map((a) => [a, Object.fromEntries(SPACE_PHASES.map((ph) => [ph, med3(each.map((e) => e[a]![ph]!))]))])) as Record<string, Record<string, number>>;
 	const deltas = Object.fromEntries(SPACE_PHASES.map((ph) => [ph, r2(p95.groups![ph]! - p95.nogroups![ph]!)]));
 	const spread = Object.fromEntries(SPACE_PHASES.map((ph) => [ph, each.map((e) => r2(e.groups![ph]! - e.nogroups![ph]!))]));
+	// Hover-still's delta from its first frame and its later frames, the three runs.
+	const stillMs = (r: any) => frameWork(r.frames, r.events).filter((f) => f.phase === "hover-still").map((f) => f.ms);
+	const hoverStill = stillScore(runs.map((o) => stillMs(o.groups!.r)), runs.map((o) => stillMs(o.nogroups!.r)));
+	deltas["hover-still"] = hoverStill.delta;
 	// Hover-after's rounds: per round, which arm went first, each arm's hover-after p95 and first hover-after frame (ms), and
 	// the frames given 3.0 ms more (hover-after-3ms only; null without it).
 	const haFirst = (r: any) => { const f = (r.frames as any[]).find((x) => x.phase === "hover-after"); return f ? r2(f.rafMs) : null; };
@@ -1821,7 +1857,7 @@ gated("row9")(`row 9: Insert Space with 20 groups and a held group keeps hover-s
 	const storeMove = Object.fromEntries(["groups", "nogroups"].map((a) => [a, { ms: med3(runs.map((o) => relMs(o, a, "in:store.moveStrokes"))), calls: (out[a]!.r as any).moveStats }]));
 	// Per run, the release delta, the index bucket ms and the list build ms (groups arm, then no groups).
 	const perRun = runs.map((o, i) => ({ release: spread.release![i], bucket: [relMs(o, "groups", "in:index.bucket"), relMs(o, "nogroups", "in:index.bucket")], list: [relMs(o, "groups", "in:noteStrokes"), relMs(o, "nogroups", "in:noteStrokes")], visited: o.groups!.r.cut?.release?.["sf:visited"] ?? null, fullReads: o.groups!.r.cut?.release?.["sf:fullReads"] ?? null, corrected: o.groups!.r.correctedCount }));
-	const summary = { cell: "row9", p95, deltas, spread, hoverAfter, perRun, list: { runs: listRuns, delta: listDelta }, indexSplit, perMovedUs, anchoredCount: g.anchoredCount, correctedCount: g.correctedCount, followMoved: { ms: fmMs, pairs: fmPairs, parts: fmParts, fromZeroUsPerMember: fromZeroUs }, storeMove, selUI: { runs: selRuns, delta: selDelta }, moving: { groups: g.moving, nogroups: (out.nogroups!.r as any).moving }, groupsMoved: g.groupsMoved, docChanged: g.docChanged,
+	const summary = { cell: "row9", p95, deltas, spread, hoverStill, hoverAfter, perRun, list: { runs: listRuns, delta: listDelta }, indexSplit, perMovedUs, anchoredCount: g.anchoredCount, correctedCount: g.correctedCount, followMoved: { ms: fmMs, pairs: fmPairs, parts: fmParts, fromZeroUsPerMember: fromZeroUs }, storeMove, selUI: { runs: selRuns, delta: selDelta }, moving: { groups: g.moving, nogroups: (out.nogroups!.r as any).moving }, groupsMoved: g.groupsMoved, docChanged: g.docChanged,
 		heldStatus: out.groups!.mounted.offsets.at(-1),
 		// Who wrote spaceRows, and whether spaceDown and spaceUp ran, groups arm.
 		rowsLog: g.rowsLog, spaceCalls: { down: g.spaceDown, up: g.spaceUp }, shifts: { groups: g.shifts, nogroups: (out.nogroups!.r as any).shifts },
@@ -1867,7 +1903,7 @@ gated("row9")(`row 9: Insert Space with 20 groups and a held group keeps hover-s
 	expect(listDelta <= 1,
 		`release: list build within 1 ms of no groups (median of 3) ${JSON.stringify({ visited: rc["sf:visited"], fullReads: rc["sf:fullReads"], lookups: rc["sf:lookups"], members: g.memberCount, corrected: g.correctedCount, anchored: g.anchoredCount, list: listRuns, indexSplit, perRun, who: Object.fromEntries(Object.entries(rc).filter(([k]) => k.startsWith("un:"))) })}`).toBe(true);
 	// The release passes at <= 2 ms, or else at <= 0.5 us per moved stroke over no groups (median of 3).
-	expect(SPACE_PHASES.filter((ph) => !(deltas[ph]! <= (ph === "hover-after" ? ROW9_HOVER_AFTER.ms : 2) || (ph === "release" && perMovedUs !== null && perMovedUs <= 0.5))), `phases over their delta (hover-after: ${ROW9_HOVER_AFTER.ms} ms, ${ROW9_HOVER_AFTER.run}; the rest: 2 ms; release: or over 0.5 us per moved stroke) ${JSON.stringify(summary)}`).toEqual([]);
+	expect(SPACE_PHASES.filter((ph) => !(deltas[ph]! <= (ph === "hover-after" ? ROW9_HOVER_AFTER.ms : 2) || (ph === "release" && perMovedUs !== null && perMovedUs <= 0.5))), `phases over their delta (hover-after: ${ROW9_HOVER_AFTER.ms} ms, ${ROW9_HOVER_AFTER.run}; hover-still: its first frame and its later frames' p95; the rest: 2 ms; release: or over 0.5 us per moved stroke) ${JSON.stringify(summary)}`).toEqual([]);
 }, 2_700_000);
 
 gated("scrub")("(g): an eraser scrub over the groups keeps EraserScrubLag's claim (8 ms, no repaint of everything) and its frame p95 within 2 ms of no groups", async () => {

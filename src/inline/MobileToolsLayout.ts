@@ -59,8 +59,8 @@ declare module "./MobileTools" {
 		// row a fit, the row overflowed by those 8px, `flex-wrap: wrap` took
 		// the last button, and the next demotion put it back. Together with
 		// the 24px the dividers' margins used to hide (see their rule in
-		// styles.css) that is the whole of "it also still flickers when
-		// narrowing the window with window slider" (alan, 2026-09-06). Dragging
+		// styles.css) that is the whole of the flicker that remained while
+		// narrowing the window with its slider (2026-09-06). Dragging
 		// one pane from 520px to 116px, two pixels a frame, the strip dropped
 		// from two rows back to one FOUR times - at 460, 426, 392 and 358 -
 		// each of them a line of toolbar appearing and vanishing under the
@@ -89,8 +89,8 @@ declare module "./MobileTools" {
 		// looks right. What does not settle is anything that reads the plan
 		// BETWEEN the two passes - the settings preview's fold line, which is
 		// drawn from `foldedIds` the moment `applyFoldOrder` returns and never
-		// again. That is the whole of "i narrowed the window and it didnt
-		// update the more line" (alan, 2026-09-05).
+		// again. That is the whole of the More line not updating when the
+		// window was narrowed (2026-09-05).
 		//
 		// The toggles are written and read back inside one synchronous block,
 		// so the engine never paints the forced state, and this stays ONE
@@ -308,7 +308,7 @@ declare module "./MobileTools" {
 		// The one that is ON SCREEN. Collapsed, the pill is what sits in the
 		// corner and the strip is `display: none` with a zero box - measuring
 		// the strip then would report no overlap and leave the pill on the
-		// dots, which is the exact state Alan was in when he found this (a
+		// dots, which is the exact state this was found in (a
 		// collapsed strip is what a phone leaves up while writing).
 		const box = this.el.classList.contains("is-collapsed") ? this.pill : this.el;
 		const dodge = stripClearance({

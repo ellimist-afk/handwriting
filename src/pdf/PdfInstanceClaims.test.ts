@@ -22,6 +22,7 @@ import { createFreshFile } from "../export/CreateFreshFile";
 import { inkToExportPdf, inkToPdf } from "../ink/InkPdf";
 import { bytesOf } from "./PdfSyntax";
 import { isMarkdownPath, stripMarkdownExtension } from "../util/MarkdownPath";
+import { tl } from "../i18n/tl";
 import { document } from "../../test/pdf-fixture";
 
 /**
@@ -63,6 +64,7 @@ const registerExportPdf = new Function(
 	"createFreshFile",
 	"runDetached",
 	"Notice",
+	"tl",
 	transformSync(source.slice(exportAt, exportStop + "\n\t\t});".length), { loader: "ts", target: "es2022" }).code
 );
 
@@ -405,7 +407,8 @@ it("the plugin's own writes - flatten, snip, export - leave an open pane's docum
 			stripMarkdownExtension,
 			createFreshFile,
 			(work: Promise<unknown>) => s.detached.push(work),
-			Notice
+			Notice,
+			tl
 		);
 		exportPdf!.checkCallback(false);
 		await Promise.all(s.detached);

@@ -152,7 +152,7 @@ function fakePlugin(raw: unknown, failWrite = false): Harness {
 	// The seams loadSettings fills in passing.
 	plugin.store = { useInkFolder: () => {}, load: () => null, schedule: () => {} };
 	plugin.pdfStore = { attachHost: () => {} };
-	plugin.app = { workspace: { onLayoutReady: () => {} } };
+	plugin.app = { workspace: { onLayoutReady: () => {} }, vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } } };
 	plugin.applyPaperTo = (): void => {};
 	// applyBooxMode is deliberately NOT shadowed: its transition reset is under test.
 	return plugin as unknown as Harness;

@@ -5,9 +5,11 @@
 import { setIcon } from "obsidian";
 import { markMousePutDown, markToolPicked } from "./MouseInk";
 import { penInkEnabled, setPenInk } from "./PenInk";
+import { penHardwareEverSeen } from "./PenToolsMode";
 import { BUTTONS, mouseDrawsHere, PEN_INK_TOGGLE } from "./MobileToolsButtons";
 import { installMethods } from "./InstallMethods";
 import { eraserEdge, type MobileToolsHost, type MobileToolsOptions, type MobileTools } from "./MobileTools";
+import { tl } from "../i18n/tl";
 
 declare module "./MobileTools" {
 	interface MobileTools {
@@ -51,9 +53,9 @@ declare module "./MobileTools" {
 						: spec.commandId === "handwriting:inline-tool-highlighter"
 							? "highlighter"
 							: null;
-				// THE LIT predicate, not the active one (alan, 2026-09-03: "plain
-				// mouse without mouse ink armed should not open the slider
-				// popout, correct?" - he is right). `isActive` means "the
+				// THE LIT predicate, not the active one (2026-09-03: a plain
+				// mouse without mouse ink armed must not open the slider
+				// popout). `isActive` means "the
 				// NOMINAL tool" and deliberately ignores mouse ink, so a plain
 				// mouse with ink off used to hover the Pen button and be handed
 				// a size slider for a tool that cannot lay down a stroke. Same
@@ -177,6 +179,17 @@ declare module "./MobileTools" {
 					spec.commandId === "handwriting:inline-tool-lasso" ||
 					spec.commandId === "handwriting:inline-tool-space" ||
 					spec.commandId === "handwriting:inline-tool-pan";
+				// A nib tap over a lasso selection, unless that nib's pop is showing (the paint's own rule).
+				const popShowing =
+					!this.host.eraserOn() &&
+					this.openInkSlider === nib &&
+					(this.host.activeTool() === nib || this.lassoPop === nib);
+				const lassoRoute =
+					nib !== null &&
+					!popShowing &&
+					this.host.lassoOn() &&
+					(this.host.strokeSelected?.() ?? false);
+				if (nib) this.lassoPop = null;
 				// `mouseDrawsHere`, not `mouseInkOn()`: on a pen-less device the
 				// mouse draws because a tool is PICKED, with nothing armed, so
 				// the old guard left that user's lit button unable to put
@@ -205,6 +218,11 @@ declare module "./MobileTools" {
 						this.eraserPopClosed = false;
 						this.eraserPopFromHover = false;
 					}
+				} else if (lassoRoute) {
+					// Opens that pen's pop and runs no command, so the lasso and the selection stay.
+					this.openInkSlider = nib;
+					this.lassoPop = nib;
+					this.sliderFromHover = false;
 				} else if (
 					nib &&
 					ptr === "touch" &&
@@ -228,8 +246,8 @@ declare module "./MobileTools" {
 					// (false)`, which both surfaces wired to the LOUD toggle
 					// command - so putting the nib down wrote `mouseInk: false`
 					// to data.json, and picking it back up wrote `true`. That
-					// is the fourth path the "dont persist a quiet arm" ruling
-					// (alan, 2026-09-04) was about and the one it missed: the
+					// is the fourth path the rule against persisting a quiet arm
+					// (2026-09-04) was about and the one it missed: the
 					// two edges below are the same session-only edges the four
 					// tip tools take, and the rule is now written once for all
 					// six buttons. Someone who turned the mode on BY NAME still
@@ -245,12 +263,12 @@ declare module "./MobileTools" {
 					// for the same reason the tip tools' put-down is - the
 					// light says "something can ink with this", the mouse just
 					// stopped being that something, and a mouse user has no
-					// hardware for the flag to be true about (alan, 2026-09-03:
-					// off "at any point").
+					// hardware for the flag to be true about (2026-09-03: it may
+					// go off at any point).
 					this.host.disarmMouseInkQuietly();
 					// The words the loud command's off branch used, said here
 					// because there is no exec on this branch to say them.
-					this.host.toast("Handwriting: cursor");
+					this.host.toast(tl("Handwriting: cursor"));
 					this.openInkSlider = null;
 				} else if (nib && spec.isActive?.(this.host) && ptr === "mouse") {
 					// Cold or warm: clicking the ACTIVE tool with a mouse is
@@ -259,19 +277,19 @@ declare module "./MobileTools" {
 					// the mouse back - the branch above. The toggle's own toast
 					// names the tool picked up.
 					//
-					// This pair is Alan's rule for every mouse-without-a-pen
+					// This pair is the rule for every mouse-without-a-pen
 					// branch here, not just this one - the eraser's
-					// ptr !== "mouse" guard below reads the same way. His
-					// words, in order (alan, 2026-09-02): "yes tapping a tool
-					// should turn it off", then "yes for mouse users without
-					// a pen" - the second sentence scopes the first. Tapping
+					// ptr !== "mouse" guard below reads the same way. It
+					// came in two parts, in order (2026-09-02): tapping a tool
+					// turns it off, then that this is for mouse users without
+					// a pen - the second part scopes the first. Tapping
 					// an active tool turns it off for a mouse without a pen;
 					// pen and touch keep what they have. A mouse has nothing
 					// to put the tool DOWN to; a pen does - putting a tool
 					// down means picking the nib back up, and the nib buttons
 					// already do that, which is why re-tapping a nib was
-					// never allowed to deselect it (alan, 2026-08-31: "the
-					// nib buttons pick, they never put down"). Lasso,
+					// never allowed to deselect it (2026-08-31: the nib
+					// buttons pick, they never put down). Lasso,
 					// insert-space and pan need no branch of their own: for a
 					// mouse their command is still a plain toggle
 					// (toggleTipMode in TipMode.ts), so tapping the active
@@ -291,14 +309,13 @@ declare module "./MobileTools" {
 					// strip's Pen button would arm the mouse while the tool
 					// stayed unpicked, which is the same disagreement between
 					// the light and the draw that the whole rule exists to
-					// forbid. Harmless on a device that has seen a pen:
-					// nothing there reads the flag.
+					// forbid. On a device that has seen a pen, the pick also lights the nib.
 					markToolPicked();
 					// `isActive` for a nib is `tipInks(h) && activeTool() ===
 					// nib`, so no tip mode is on and the loud command's own
 					// `tip` expression can only have come out as this nib -
 					// the same words it would have shown.
-					this.host.toast(`Handwriting: ${nib}`);
+					this.host.toast(tl("Handwriting: {nib}", { nib }));
 					this.openInkSlider = nib;
 					this.sliderFromHover = false;
 				} else if (nib && spec.isActive?.(this.host) && ptr === "touch") {
@@ -306,6 +323,7 @@ declare module "./MobileTools" {
 					// This lit branch executes no command, so explicitly reach the
 					// same eligibility-scoped preparation as a real nib pick.
 					this.host.prepareFingerInk?.();
+					if (penHardwareEverSeen()) markToolPicked();
 					this.openInkSlider = this.openInkSlider === nib ? null : nib;
 					this.sliderFromHover = false;
 				} else if (nib && spec.isActive?.(this.host)) {
@@ -314,7 +332,7 @@ declare module "./MobileTools" {
 					// the slider; a toggle here would flash it shut under the
 					// nib. The tap just makes sure it is open. Re-tapping the
 					// tool you already hold RESELECTS it - a deselect-to-pen
-					// was tried and unwanted (alan, 2026-08-31): the nib
+					// was tried and unwanted (2026-08-31): the nib
 					// buttons pick, they never put down.
 					this.openInkSlider = nib;
 				} else if (
@@ -330,9 +348,9 @@ declare module "./MobileTools" {
 					// fell to the generic exec() below on every press and the
 					// only way back to the pop once AH's pen-contact close had
 					// hidden it was two taps through the OFF->ON edge
-					// eraserPopClosed clears on, below (alan, 2026-09-02,
+					// eraserPopClosed clears on, below (2026-09-02,
 					// design doc 5p). A mouse keeps switching the tool off
-					// instead ("mouse sould disable", alan, ~19:52): a mouse
+					// instead (same day, ~19:52): a mouse
 					// only draws because its owner has no pen, so for them the
 					// eraser button IS the mode, exactly the reasoning the
 					// nibs' ptr === "mouse" branches give above - it falls
@@ -399,9 +417,9 @@ declare module "./MobileTools" {
 						// The exec's toast names the nib the tip fell back to,
 						// which is correct for a pen or touch tap actually
 						// picking that nib and false here - a mouse put-down
-						// picked nothing, it got its cursor back (alan,
-						// hardware finding 2026-09-03: "it says highlighter
-						// after doing it"). `consumeMousePutDown` reads this
+						// picked nothing, it got its cursor back (hardware
+						// finding 2026-09-03: the toast said highlighter
+						// after the put-down). `consumeMousePutDown` reads this
 						// while composing that Notice and substitutes the
 						// words the loud mouse-ink-toggle command already
 						// uses for "off" - matching, not inventing. See
@@ -434,11 +452,11 @@ declare module "./MobileTools" {
 					}
 					if (claimsTip && !wasActive && ptr === "mouse" && !this.host.mouseInkOn()) {
 						// Quietly: the exec above already toasted the tool.
-						// One click, one toast (alan, 2026-08-31).
+						// One click, one toast (2026-08-31).
 						this.host.armMouseInkQuietly();
 					} else if (puttingDown) {
-						// PUTTING IT DOWN, the mirror of the arm above (alan,
-						// 2026-09-03). The two nibs already did this - their own
+						// PUTTING IT DOWN, the mirror of the arm above
+						// (2026-09-03). The two nibs already did this - their own
 						// branches near the top - but through the loud toggle
 						// command, which toasted right and wrote data.json with
 						// it; they take this same quiet edge since 1.4.10 and
@@ -451,8 +469,8 @@ declare module "./MobileTools" {
 						// putting anything down: the pointer is still claimed
 						// and still cannot select text, so the only way back to
 						// the cursor was to click a button you were not using.
-						// His words: "much more consistent for them all to be
-						// dropped and revert back to mouse cursor".
+						// The rule now: all four put the tool down the same way
+						// and go back to the mouse cursor.
 						//
 						// The `exec` above has already toggled the tool off, so
 						// this only has to release the pointer. Quiet, and for
@@ -463,8 +481,8 @@ declare module "./MobileTools" {
 						// MOUSE ONLY, and the guard is what keeps it that way.
 						// A pen's resting state is the nib, so returning there
 						// IS its put-down and nothing about pen or touch should
-						// move; he asked for the two to stay as they are while
-						// he thinks the flow through. The nibs never reach here
+						// move; the two stay as they are until that flow is
+						// thought through. The nibs never reach here
 						// with a mouse - their branches catch that case first -
 						// so this is exactly the four tools.
 						this.host.disarmMouseInkQuietly();

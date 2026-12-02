@@ -6,7 +6,7 @@ import type { TipMode } from "./TipMode";
  * A reticle has to be findable before it can be useful, and small enough to
  * aim with. A pen nib is about 2px. A 6px floor put a 4px speck under the tip
  * where the hand hides it, which read as "the cursor does not work"; 12 was
- * the correction and overshot, reading as a blob on Orion.
+ * the correction and overshot, reading as a blob on a Surface Pro.
  *
  * The floor is not the whole footprint: styles.css rings the reticle with a
  * 1.5px shadow OUTSIDE the border box, so what lands on screen is this plus 3.
@@ -43,8 +43,8 @@ export const PAN_DRAG_CLASS = "handwriting-pan-drag";
  * Is the reticle painted at all, given what the tip IS and whether it is
  * dragging?
  *
- * Alan, 2026-09-05, hardware: "pan reticle allows you to like fling it away
- * from the point of pan and it flickers". The mechanism is coordinates, not
+ * 2026-09-05, hardware: the pan reticle could be flung away from the point
+ * of pan, and it flickered. The mechanism is coordinates, not
  * painting. `InlinePenRouter` maps a client point into overlay space through a
  * rect it caches at pen-down and deliberately FREEZES for the length of a
  * claimed contact - the stroke pipeline's forward and inverse transforms have
@@ -56,7 +56,7 @@ export const PAN_DRAG_CLASS = "handwriting-pan-drag";
  * every frame - flung, and flickering as the sample-driven paint and the
  * scroll-driven repaint alternate.
  *
- * The rule (1.4.12; Alan's to overturn on screen): a pan drag
+ * The rule (1.4.12; open to being overturned on screen): a pan drag
  * paints no reticle. There is no correct place to put one - the tip is holding
  * the page, the page is what moved, and a marker that has to be right about a
  * coordinate nobody can compute is worse than no marker at all. The grabbing

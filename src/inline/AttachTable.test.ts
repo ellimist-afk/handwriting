@@ -2905,6 +2905,8 @@ function domOf(el: FEl): FEl {
 		removeProperty: { value: (p: string) => { delete style[camel(p)]; }, configurable: true },
 		setProperty: { value: (p: string, v: string) => { style[camel(p)] = v; }, configurable: true },
 		getPropertyValue: { value: (p: string) => String(style[camel(p)] ?? ""), configurable: true },
+		// No priority kept: these cells read values only.
+		getPropertyPriority: { value: () => "", configurable: true },
 	});
 	const names = () => el.className.split(/\s+/).filter(Boolean);
 	Object.defineProperty(el, "classList", {

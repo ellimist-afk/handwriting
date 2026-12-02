@@ -13,7 +13,8 @@ import { emptyPage, parsePage, type PageData } from "../model/PageData";
 import { InkFolderListingFailed } from "../persistence/InkFolder";
 import { calibrationStrokes } from "./PdfCalibration";
 import { readPdfHead, type HeadSource, type RangedHandle } from "./PdfHead";
-import { chooseInstance, familiesToReadForOpen, familyOf, mayPairOnOpen, pdfInkIdFromHead, type FreshPaths, type InstanceClaim, type WaitingDeletion } from "./PdfIdentity";
+import { chooseInstance, familiesToReadForOpen, familyOf, followsAfterWait, mayPairOnOpen, nextInstanceId, pdfInkIdFromHead, type FreshPaths, type InstanceClaim, type WaitingDeletion } from "./PdfIdentity";
+import { takeBack, type TakeBackPlaces, type TakeBackSession } from "./PdfTakeBack";
 import { setViewTurnSource } from "./PdfInkBand";
 import { PdfInkController } from "./PdfInkController";
 import { holdHistory, releaseHistory } from "./PdfInkCommit";
@@ -22,6 +23,7 @@ import type { LeaveTie, PdfDeleteContext } from "./PdfInkStore";
 import { readViewTurn } from "./PdfViewerProbe";
 import { runDetached } from "../util/Detached";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -74,6 +76,14 @@ declare module "../main" {
 		pdfLeaving?(id: string): boolean;
 		/** Whether a leave run moved ink `id`'s file to the trash in this session (pairedInkLeaves). */
 		pdfLeftForTrash?(id: string): boolean;
+		// A fresh blank's take-back at its open (PdfTakeBack): the id to open on, set on the open's `hold` before it ends.
+		pdfTakeBackOnOpen?(root: HTMLElement, path: string, family: string, fresh: string, candidates: readonly InstanceClaim[], current: () => boolean, hold: { id: string; path: string }, byteLength?: number): Promise<{ id: string; taken: boolean; from?: readonly string[] } | undefined>;
+		// A take-back of `path` running now, for an open of that path to wait on.
+		pdfTakeBackWait?(path: string): Promise<string[]> | undefined;
+		// Pane `root`'s open of `path` hears each take-back of that path that ends from now on; null: it hears no more.
+		pdfHearTakeBacks?(root: HTMLElement, path: string | null): void;
+		// The ids that open heard since it last asked, less those that left for the trash since.
+		pdfHeardTakeBacks?(root: HTMLElement, path: string): string[];
 	}
 }
 
@@ -92,8 +102,8 @@ const PDF_OWED_LEAVES_KEY = "handwriting-pdf-owed-leaves";
  * between writes reads a document that never existed.
  */
 const PDF_MODIFY_SETTLE_MS = 1_000;
-const CARRIED_NOTICE = "Handwriting: this PDF changed on disk. Your ink was carried over to its new version.";
-const KEPT_NOTICE = "Handwriting: this PDF changed on disk. Ink drawn before the change is kept in its old ink file; new ink goes to a new one.";
+const CARRIED_NOTICE = tl("Handwriting: this PDF changed on disk. Your ink was carried over to its new version.");
+const KEPT_NOTICE = tl("Handwriting: this PDF changed on disk. Ink drawn before the change is kept in its old ink file; new ink goes to a new one.");
 /** Per plugin, per new ink id: the ids of every stroke carried into it from an older version (carryInk). */
 const carriedInto = new WeakMap<HandwritingPlugin, Map<string, Set<string>>>();
 /**
@@ -378,11 +388,7 @@ function owedInksAt(plugin: HandwritingPlugin, path: string, family: string): st
 	return ids.filter((id) => familyOf(id) === family);
 }
 
-/**
- * Another PDF in the vault than `file` is the document `family` names. Only those whose size, as the vault last saw it,
- * is `byteLength` (or is not known) are read and hashed, as an open hashes them, stopping at the first that is. One that
- * cannot be read counts as one: nothing rules it out. Read only by an open whose ink folder would not list.
- */
+/** Whether another vault PDF than `file`, of size `byteLength` or unknown, is the document `family` names; one not read counts. */
 async function copyInVault(plugin: HandwritingPlugin, file: TFile, family: string, byteLength: number): Promise<boolean> {
 	for (const other of plugin.app.vault.getFiles()) {
 		if (other.extension !== "pdf" || other.path === file.path) continue;
@@ -424,6 +430,12 @@ function saveOwedLeaves(plugin: HandwritingPlugin): void {
 /** The owed leave of `id` off `path` for `from`, or undefined. */
 function owedLeaveOf(plugin: HandwritingPlugin, id: string, path: string, from: string): OwedLeave | undefined {
 	return leaveWhenLetGo.get(plugin)?.get(id)?.find((o) => o.path === path && o.from === from);
+}
+
+/** Whether found ink `id`'s leave run going now (releasePdfId) moves its claim off `name` itself (wasName). */
+function leaveRunMoves(plugin: HandwritingPlugin, id: string, name: string): boolean {
+	if (plugin.pdfLeaving?.(id) !== true) return false;
+	return (leaveWhenLetGo.get(plugin)?.get(id) ?? []).some((o) => o.path === name || o.was?.includes(name) === true);
 }
 
 /** The leave of `id` off `path` for `from` is owed no more: it ran, or there is nothing left for it to do. */
@@ -584,6 +596,105 @@ function waitedForLayout(plugin: HandwritingPlugin, id: string): boolean {
 		for (const each of waiting) plugin.releasePdfId(each);
 	});
 	return true;
+}
+
+// The ink folders, their trash and the live names, as the store keeps them (PdfTakeBack).
+function takeBackPlaces(plugin: HandwritingPlugin): TakeBackPlaces {
+	return { folders: plugin.store.inkFolders(), trashDirIn: (f) => plugin.store.trashDirIn(f), pathIn: (f, id) => plugin.store.pathIn(f, id) };
+}
+
+// What blocks a take-back for pane `root` at `path` with fresh id `fresh`: another pane on the path with an id, an
+// opening, or an identification again after a change, another pane on either id, a claim of the id at another path, or
+// a leave of it this session.
+function takeBackSession(
+	plugin: HandwritingPlugin,
+	root: HTMLElement,
+	path: string,
+	fresh: string,
+	ready: () => boolean,
+	family: string,
+	ends: (() => void)[],
+	byteLength?: number
+): TakeBackSession {
+	const resolving = (plugin.pdfResolving ??= new Map<HTMLElement, { id: string; path: string }>());
+	const mine = new Set<HTMLElement>([root]);
+	// The opened file, taken before any await: it stays the same file through a rename.
+	const opened = plugin.app.vault.getFileByPath(path);
+	return {
+		held: (id) =>
+			[...plugin.pdfFiles].some(([r, at]) => r !== root && at === path && (plugin.pdfIds.has(r) || identifying.get(r)?.opening === false)) ||
+			[...plugin.pdfIds].some(([r, i]) => r !== root && (i === id || i === fresh)) ||
+			[...resolving].some(([r, v]) => !mine.has(r) && (v.id === id || v.id === fresh || (plugin.pdfFiles.get(r) ?? v.path) === path)) ||
+			plugin.pdfStore.claimedInstances((i) => i === id).some((c) => c.paths.some((p) => p !== path)),
+		leftThisSession: (id) => plugin.pdfLeftForTrash?.(id) === true || plugin.pdfLeaving?.(id) === true,
+		// Held past the take-back's own end: let go by `ends`, once the open's hold has the id given.
+		reserve: (id) => {
+			const key = {} as HTMLElement;
+			const entry = { id, path };
+			mine.add(key);
+			resolving.set(key, entry);
+			ends.push(() => {
+				if (resolving.get(key) === entry) resolving.delete(key);
+				mine.delete(key);
+			});
+			return () => {};
+		},
+		ready,
+		newNameFor: (id, claims) =>
+			followsAfterWait(
+				id,
+				claims,
+				plugin.pdfFiles.get(root) ?? path,
+				(p) => plugin.app.vault.getFileByPath(p) !== null,
+				plugin.pdfStore.endedDeletions(),
+				(p) => plugin.pdfStore.deletionAt(p) !== undefined
+			),
+		// A vault PDF that may be a copy and was not looked at, or changed since: counts as one.
+		copies: async () => {
+			if (!opened || byteLength === undefined) return () => true;
+			const statOf = (f: TFile) => (f as { stat?: { size?: number; mtime?: number } }).stat;
+			const mayBe = (f: TFile) => {
+				const size = statOf(f)?.size;
+				return f.extension === "pdf" && f !== opened && (typeof size !== "number" || size === byteLength);
+			};
+			const seen = new Map<TFile, number | undefined>();
+			for (const f of plugin.app.vault.getFiles()) if (mayBe(f)) seen.set(f, statOf(f)?.mtime);
+			if (await copyInVault(plugin, opened, family, byteLength)) return () => true;
+			return () => plugin.app.vault.getFiles().some((f) => mayBe(f) && (!seen.has(f) || seen.get(f) !== statOf(f)?.mtime));
+		},
+	};
+}
+
+/** Per plugin: the take-backs running now, by path, to the ids they took back; an open of that path waits for them (pdfTakeBackWait). */
+const takingBack = new WeakMap<HandwritingPlugin, Map<string, Promise<string[]>>>();
+
+/** By pane: the path its open listed ink for, and the ids the take-backs of that path that ended since took back. */
+const hearingTakeBacks = new WeakMap<HTMLElement, { path: string; ids: string[] }>();
+
+// Marks a take-back for `path` as running until the returned call, which names the id it took back, if any.
+function takeBackRuns(plugin: HandwritingPlugin, path: string): (taken?: string) => void {
+	let byPath = takingBack.get(plugin);
+	if (!byPath) takingBack.set(plugin, (byPath = new Map<string, Promise<string[]>>()));
+	let end: (ids: string[]) => void = () => {};
+	const mine = new Promise<string[]>((done) => (end = done));
+	const before = byPath.get(path);
+	const all = before ? Promise.all([before, mine]).then(([a, b]) => [...a, ...b]) : mine;
+	byPath.set(path, all);
+	return (taken) => {
+		end(taken === undefined ? [] : [taken]);
+		if (byPath.get(path) === all) byPath.delete(path);
+		if (taken === undefined) return;
+		for (const [root, at] of plugin.pdfFiles) {
+			const heard = hearingTakeBacks.get(root);
+			if (at === path && heard?.path === path) heard.ids.push(taken);
+		}
+	};
+}
+
+// Every id of `family` an open must not take as fresh: its candidates, the session's claims and openings, and `live`.
+function takenIds(plugin: HandwritingPlugin, root: HTMLElement, family: string, candidates: readonly InstanceClaim[], live: string): string[] {
+	const opening = [...(plugin.pdfResolving ?? [])].filter(([r, v]) => r !== root && familyOf(v.id) === family).map(([, v]) => v.id);
+	return [...candidates.map((c) => c.id), ...plugin.pdfStore.claimedInstances((i) => familyOf(i) === family).map((c) => c.id), ...opening, live];
 }
 
 /** Per plugin: the claim moves of owed leaves, in rename order; how many wait or run; the ids to let go after the last. */
@@ -822,9 +933,9 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 				// becomes active - all three of which run this sync - so a
 				// bare `!==` read that transient as a document switch and
 				// forgot the id, the history AND the selection under a user
-				// who had done nothing but lasso some ink: "lasso'd it,
-				// trashcan lit up, hit delete, trashcan and undo dimed, but
-				// nothing deleted" (Alan, 2026-09-02). forgetHistory is the
+				// who had done nothing but lasso some ink: the trash can lit,
+				// delete dimmed the trash can and undo, and nothing was
+				// deleted (2026-09-02). forgetHistory is the
 				// only thing that empties the ring and the selection together,
 				// which is why both lights went out at once.
 				//
@@ -856,7 +967,7 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 					existing.forgetHistory();
 					releaseHistory(existing);
 					runDetached(this.resolvePdfId(leaf, root, existing), "identify a pdf for ink", () =>
-						new Notice("Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries.")
+						new Notice(tl("Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries."))
 					);
 				}
 				continue;
@@ -1018,13 +1129,18 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			);
 			// The viewer's page turn, read off the leaf live at every paint.
 			setViewTurnSource(controller, () => readViewTurn(leaf.view, root));
+			// Read only: the kept-aside tool of the file as last read, for a recolour to leave alone.
+			controller.unknownTool = (sid) => {
+				const id = this.pdfIds.get(root);
+				return id !== undefined && this.pdfStore.carrySource(id)?.unknownByObject?.[sid]?.tool !== undefined;
+			};
 			controller.mount();
 			this.pdfInk.set(root, controller);
 			// The tab dragged to another window, or back: Obsidian moves this same root there and calls with the
 			// window it went to, and the controller follows it (follow). The watch ends with the controller.
 			if ("onWindowMigrated" in root) controller.disposers.push(root.onWindowMigrated((to) => controller.follow(to)));
 			runDetached(this.resolvePdfId(leaf, root, controller), "identify a pdf for ink", () =>
-				new Notice("Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries.")
+				new Notice(tl("Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries."))
 			);
 		}
 		for (const [root, controller] of [...this.pdfInk]) {
@@ -1319,7 +1435,7 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			controller.forgetHistory();
 			releaseHistory(controller);
 			let resolved: Promise<void> = this.resolvePdfId(leaf, root, controller, opening, opening ? [...(mark?.chain ?? []), ...(mark?.fresh !== undefined ? [mark.fresh] : [])] : undefined).catch(() => {
-				new Notice("Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries.");
+				new Notice(tl("Handwriting: could not identify this PDF - ink is disabled for it. Reopening the file retries."));
 			});
 			if (keeps && was !== undefined) {
 				const kept = { id: was, token: this.pdfResolveTokens?.get(root) };
@@ -1552,10 +1668,24 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		const renamedOnto = movesOnto(this, path);
 		// The families of PDFs renamed off this path and deleted before their claim moves landed (PdfInkStore oldNames).
 		const deletedOff = new Set([...this.pdfStore.waitingOldNames().values()].flatMap((names) => names.filter((o) => o.path === path).map((o) => o.family)));
+		// The document at a path, null with no file there (claimsLessMovedOff).
+		const familyAt = (p: string) => (this.app.vault.getFileByPath(p) === null ? Promise.resolve(null) : this.pdfDeleteContext().familyForPath(p));
 		for (const id of others) {
-			const claim = await this.store.readPdfClaim(id);
+			// Whether a claim move of this ink is out as its claim is read.
+			const movingAtRead = this.pdfStore.claimMovedOff(id) !== null;
+			let claim = await this.store.readPdfClaim(id);
 			const claimsHere = (p: string) => p === path || renamedOnto.some((m) => m.oldPath === p && m.family === familyOf(id));
 			if (!claim?.paths?.some(claimsHere)) continue;
+			// A name a claim move took off it, the moved PDF standing elsewhere: that file is another document.
+			let counted = await this.pdfStore.claimsLessMovedOff(id, claim.paths, new Set(), familyAt);
+			// That move landed before the count: the claim may be read from before it, so it is read and counted again.
+			if (movingAtRead && this.pdfStore.claimMovedOff(id) === null) {
+				claim = await this.store.readPdfClaim(id);
+				if (!claim?.paths?.some(claimsHere)) continue;
+				counted = await this.pdfStore.claimsLessMovedOff(id, claim.paths, new Set(), familyAt);
+			}
+			if (!current()) return false;
+			if (!counted.some(claimsHere)) continue;
 			// A deleted PDF's claim on a path another file was renamed onto: that file is another document, not a new version.
 			if (this.pdfStore.claimTakenByRename(id, path)) continue;
 			// The claim of a PDF renamed off the path whose claim move has not landed: that PDF still lives, under its new
@@ -1718,8 +1848,11 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		let unlisted: InkFolderListingFailed | undefined;
 		let familyOnDisk = false;
 		let listed: string[];
+		const cut = new Set<string>();
+		// From before its list, this open hears each take-back of its path that ends (pdfHeardTakeBacks).
+		this.pdfHearTakeBacks?.(root, file.path);
 		try {
-			listed = await this.store.listIds(family);
+			listed = await this.store.listIds(family, cut);
 		} catch (e) {
 			if (!(e instanceof InkFolderListingFailed)) throw e;
 			unlisted = e;
@@ -1739,6 +1872,9 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			}
 			familyOnDisk = listed.includes(family);
 		}
+		// Moved PDF names counted as there before the vault is listed, and the document at a path (null: no file).
+		const unlistedNow = new Set<string>();
+		const familyAt = (p: string) => (this.app.vault.getFileByPath(p) === null ? Promise.resolve(null) : this.pdfDeleteContext().familyForPath(p));
 		for (const cid of listed.filter((i) => familyOf(i) === family)) {
 			const paths = (await this.store.readPdfPaths(cid));
 			// Found ink moving to the trash now, its leave run (releasePdfId), or moved there by one in this session: gone
@@ -1747,7 +1883,20 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			// An unreadable claim is not a legacy claimless sidecar. Choosing
 			// an instance from a partial list can give another file this ink.
 			if (paths === null) throw new Error(`could not read PDF ink claims for ${cid}`);
-			candidates.push({ id: cid, paths });
+			// A name a claim move took off it, the moved PDF standing elsewhere, is no claim on this file.
+			const counted = await this.pdfStore.claimsLessMovedOff(cid, paths, unlistedNow, familyAt);
+			if (!current()) return;
+			candidates.push({ id: cid, paths: counted });
+		}
+		// An id of this family with only a cut save counts in the choice with that save's claims, never as a waiting claim; listed only.
+		const cutSaves: InstanceClaim[] = [];
+		if (!unlisted) {
+			for (const cid of cut) {
+				if (familyOf(cid) !== family || listed.includes(cid)) continue;
+				const paths = await this.store.readCutSavePaths(cid);
+				if (paths !== null) cutSaves.push({ id: cid, paths });
+			}
+			if (!current()) return;
 		}
 		// Unlisted, ink found by name that claims no file in the vault, or no path at all, may be adopted below: the ink of
 		// a file renamed or moved while Obsidian was closed, or written before claims were kept. Any copy of the same bytes
@@ -1775,6 +1924,17 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 				if (typeof there === "string" && there !== family) otherAtOld.add(old.path);
 			}
 		}
+		// A take-back of this path running now: its pane's id is taken in below once it ends (PdfTakeBack). An id it took
+		// back claims this path, whether or not that pane stayed, and this open's list may be older than its rename.
+		const tookBack = (ids: readonly string[]): void => {
+			for (const id of ids) if (!candidates.some((c) => c.id === id)) candidates.push({ id, paths: [file.path] });
+		};
+		for (let running = this.pdfTakeBackWait?.(file.path); running; running = this.pdfTakeBackWait?.(file.path)) {
+			tookBack(await running);
+			if (!current()) return;
+		}
+		// And the id of one that ended since this open's list began, its pane gone or not.
+		tookBack(this.pdfHeardTakeBacks?.(root, file.path) ?? []);
 		// Such a name has no file for this ink: it does not exist for the choice, and waits in oldNames as a free name does.
 		const freedOld = new Set<string>();
 		// And the instances this session already handed out, whose claim may
@@ -1812,6 +1972,7 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		// elsewhere: ink claiming it is that file's (familiesRenamedOff), never a copy's to adopt. Not for the renamed
 		// file's own open, whose ink it is (renamedFromWaiting).
 		const exists = (p: string) =>
+			unlistedNow.has(p) ||
 			(this.app.vault.getFileByPath(p) !== null && !freedOld.has(p)) ||
 			(familiesRenamedOff(this, p).includes(family) && !renamedFromWaiting(this, p, file.path));
 		// An ink file another pane is opening now still counts its waiting claims, as the retirement counts them.
@@ -1837,6 +1998,12 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 				catch { families.delete(q); }
 			}
 			if (!current()) return;
+			for (let running = this.pdfTakeBackWait?.(file.path); running; running = this.pdfTakeBackWait?.(file.path)) {
+				tookBack(await running);
+				if (!current()) return;
+			}
+			// One that ended during those reads, too.
+			tookBack(this.pdfHeardTakeBacks?.(root, file.path) ?? []);
 			// Those reads await, and another pane of this family can choose meanwhile.
 			// Its choice and the session's claims are taken in again, as above, or two
 			// files given a blank instance each were given the same one.
@@ -1887,7 +2054,20 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 				if (this.app.vault.getFileByPath(old.path) === null || freedOld.has(old.path)) oldNames.set(old.path, w);
 			}
 		}
-		const choice = chooseInstance(family, file.path, candidates, exists, waiting, fresh, oldNames);
+		const all = cutSaves.length === 0 ? candidates : [
+			...candidates.map((c) => {
+				const s = cutSaves.find((x) => x.id === c.id);
+				return s ? { ...c, paths: [...new Set([...c.paths, ...s.paths])] } : c;
+			}),
+			...cutSaves.filter((s) => !candidates.some((c) => c.id === s.id)),
+		];
+		let choice = chooseInstance(family, file.path, all, exists, waiting, fresh, oldNames);
+		// In a deletion's grace, unless it is this path's ink, a cut save on a waiting path counts for nothing, its number too.
+		if (all !== candidates && waiting.size > 0 && !(choice.action === "use" && all.find((c) => c.id === choice.id)?.beforeList !== true)) {
+			const inWait = (c: InstanceClaim) => c.paths.some((p) => waiting.has(p) || oldNames.has(p));
+			const counted = [...candidates, ...cutSaves.filter((s) => !inWait(s) && !candidates.some((c) => c.id === s.id))];
+			choice = chooseInstance(family, file.path, counted, exists, waiting, fresh, oldNames);
+		}
 		// Unlisted, a choice stands only where no other copy's ink can be in play: ink that claims this path (with the ink
 		// that claims a name this file had before such a rename, counted above as claiming it and taken first), or the
 		// family's own name with no file there and nothing in this session holding it, or ink adopted because no file in the
@@ -1903,6 +2083,27 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			const blankOnFamily = choice.id === family && !familyOnDisk && chosen === undefined;
 			const unclaimed = chosen !== undefined && choice.action === "adopt" && chosen.paths.every((p) => !exists(p) && !waiting.has(p) && !oldNames.has(p));
 			if (!own && !blankOnFamily && !(unclaimed && copyHere === false)) throw unlisted;
+		}
+		// Chosen: this open hears no more take-backs, its own below included.
+		this.pdfHearTakeBacks?.(root, null);
+		// A fresh blank, the ink folder listed and no pairing by name in play: its own ink comes back from trash/ (PdfTakeBack).
+		let tookFrom: readonly string[] = [];
+		if (choice.action === "fresh" && !unlisted && !choice.heldFor?.length && !choice.pairedOver?.length) {
+			// Held from the pick across every hop of the take-back, which moves it onto the id it gives.
+			const pick = { id: choice.id, path: file.path };
+			resolving.set(root, pick);
+			let back: { id: string; taken: boolean; from?: readonly string[] } | undefined;
+			try {
+				back = await this.pdfTakeBackOnOpen?.(root, file.path, family, choice.id, all, current, pick, byteLength);
+			} finally {
+				// Let go with no await between here and the id set on the pane below.
+				if (resolving.get(root) === pick) resolving.delete(root);
+			}
+			if (!current()) return;
+			if (back?.taken) choice = { id: back.id, action: "use" };
+			else if (back) choice = { ...choice, id: back.id };
+			// Taken back under a new name: the claims it came with, each moved to this file's name at the claim below.
+			tookFrom = back?.taken ? back.from ?? [] : [];
 		}
 		// Paired by name: every deletion it paired over stays paired, at once, before this open's rename ends any of them.
 		if (choice.action !== "use" && choice.pairedOver) this.pdfStore.markPaired(choice.pairedOver);
@@ -1953,16 +2154,20 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			// claim is a no-op. Renamed since the pane opened: the handler had no id
 			// to move, or the ink file's load merged the old name back, so the claim
 			// moves here.
-			if (file.path !== started) {
-				// A late move, as at the other late moves: a deletion waiting at the old name now that was not waiting there
-				// when the rename off it was heard is a later file's, and goes on to its grace (renamePath's missed road).
-				// When the handler moved this id off the old name, it did what the rename owed the deletion there (an id
-				// that came with the file taken off it, or the deletion ended), so the repeat ends none.
+			// Adopted ink: the claim step below runs at the file's name after the last await.
+			// A late move, as at the other late moves: a deletion waiting at the old name now that was not waiting there
+			// when the rename off it was heard is a later file's, and goes on to its grace (renamePath's missed road).
+			// When the handler moved this id off the old name, it did what the rename owed the deletion there (an id
+			// that came with the file taken off it, or the deletion ended), so the repeat ends none.
+			const lateMove = (): void => {
 				const renamed = mark?.renamed?.from === started ? mark.renamed : undefined;
 				const now = this.pdfStore.deletionAt(started);
 				const missed = renamed !== undefined && (renamed.moved.has(choice.id) || (now !== undefined && now !== renamed.deletion));
+				for (const old of tookFrom) this.pdfStore.renamePath(choice.id, old, file.path, true);
 				this.pdfStore.renamePath(choice.id, started, file.path, missed);
-			} else {
+			};
+			if (file.path !== started && choice.action !== "adopt") lateMove();
+			else {
 				// Ink that keeps a deleted path for an owed leave, adopted here: each found ink of those leaves is read in
 				// first, so its claim follows (claimPath), and let go after, so the leave runs on this path. Left on the
 				// deleted path, a found ink claimed a name no file has, and a later copy of these bytes opened on it.
@@ -1972,7 +2177,11 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 					for (const f of followers) if (!showsInk(this, f)) this.releasePdfId(f);
 				};
 				if (!current()) return letGo();
-				this.pdfStore.claimPath(choice.id, file.path, freedOld);
+				for (const old of tookFrom) this.pdfStore.renamePath(choice.id, old, file.path, true);
+				// file.path read after the last await; renamed since the open, the opened-at name moves first.
+				if (file.path !== started) lateMove();
+				if (choice.action === "adopt") this.pdfStore.claimPath(choice.id, file.path, freedOld, true);
+				else this.pdfStore.claimPath(choice.id, file.path, freedOld);
 				letGo();
 			}
 			// Ink found for the path: a pane there still on a blank opened before the list was full moves to it. No such
@@ -2060,6 +2269,8 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 	 * Found by content, the way identification finds it. A rename made while
 	 * Obsidian was closed, or by another program, sends no event and is not
 	 * covered.
+	 *
+	 * Ink with a read out moves once that read lands; found ink whose leave run moves this name does not wait.
 	 *
 	 * The ink folder would not list: the move is tried again later, each wait
 	 * twice the last up to a ceiling, while the plugin is loaded. Moving only
@@ -2188,6 +2399,8 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		};
 		// Beside a pane (movePdfClaimsBesidePane): the owed leaves' inks are moveOwedClaims' to move.
 		const passOver = move.besidePane;
+		// Inks with a read out, set aside to wait, but not found ink whose leave run moves this name (leaveRunMoves).
+		const reading: string[] = [];
 		try {
 			for (const id of ids) {
 				if (passOver?.has(id)) continue;
@@ -2204,9 +2417,22 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 				// Beside a pane, a read of the ink already running (another pane's open, a leave's run) is waited out.
 				if (passOver !== undefined) {
 					if (!(await readied(this, id))) continue;
-				} else await this.pdfStore.ensureLoaded(id);
+				} else {
+					await this.pdfStore.ensureLoaded(id);
+					if (this.pdfStore.readOut(id) && !leaveRunMoves(this, id, oldPath)) {
+						reading.push(id);
+						continue;
+					}
+				}
 				// Loaded, the record's own claims are the ones to trust.
 				if (!this.unloaded && heldPaths(id)?.includes(oldPath)) this.pdfStore.renamePath(id, oldPath, file.path, later());
+			}
+			// Each waits for its own read, after the inks with none out have moved.
+			for (const id of reading) {
+				await this.pdfStore.readLanded(id);
+				if (this.unloaded) return;
+				if (this.pdfStore.claimHeldByDeletion(id, oldPath, file.path)) continue;
+				if (heldPaths(id)?.includes(oldPath)) this.pdfStore.renamePath(id, oldPath, file.path, later());
 			}
 		} finally {
 			if (!this.unloaded) for (const id of loaded) this.releasePdfId(id);
@@ -2481,6 +2707,12 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		const renamed = (): boolean => begun !== undefined && begun.path !== path;
 		let claims = this.pdfStore.claimedInstances((i) => i === from)[0]?.paths ?? (await this.store.readPdfPaths(from));
 		if (this.unloaded || renamed()) return;
+		// A claim move of either ink waited at the quit and waits again: the leave stays owed, and runs once both waits end.
+		if (this.pdfStore.restoredClaimWaits(id) || this.pdfStore.restoredClaimWaits(from)) {
+			owe();
+			this.pdfStore.releaseAfterClaimWaits(id, [id, from], (i) => this.releasePdfId(i));
+			return;
+		}
 		// No claims read: the file's own read tells which. No file: nothing keeps the path, so the leave is forgotten. A
 		// file that does not parse is never loaded here (that would tell the user it is damaged): the leave stays owed.
 		if (claims === null) {
@@ -2650,6 +2882,51 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		return leftForTrash.get(this)?.has(id) === true;
 	}
 
+	async function pdfTakeBackOnOpen(
+		this: HandwritingPlugin,
+		root: HTMLElement,
+		path: string,
+		family: string,
+		fresh: string,
+		candidates: readonly InstanceClaim[],
+		current: () => boolean,
+		hold: { id: string; path: string },
+		byteLength?: number
+	): Promise<{ id: string; taken: boolean; from?: readonly string[] } | undefined> {
+		// Before the layout nothing comes back: a tab restored at launch stays blank, its ink stays in trash/.
+		if (this.pdfStore.waitsForLayout() && !this.app.workspace.layoutReady) return undefined;
+		const done = takeBackRuns(this, path);
+		// The take-back's own holds, let go at its end, after `hold` has the id given.
+		const ends: (() => void)[] = [];
+		let taken: string | undefined;
+		try {
+			const back = await takeBack(this.app.vault.adapter, takeBackPlaces(this), takeBackSession(this, root, path, fresh, current, family, ends, byteLength), family, path);
+			if ("taken" in back) taken = back.taken;
+			if (!current()) return undefined;
+			const id = "taken" in back ? back.taken : "blocked" in back && back.live === fresh ? nextInstanceId(family, takenIds(this, root, family, candidates, fresh)) : fresh;
+			hold.id = id;
+			return { id, taken: "taken" in back, ...("taken" in back && back.from ? { from: back.from } : {}) };
+		} finally {
+			for (const end of ends) end();
+			done(taken);
+		}
+	}
+
+	function pdfTakeBackWait(this: HandwritingPlugin, path: string): Promise<string[]> | undefined {
+		return takingBack.get(this)?.get(path);
+	}
+
+	function pdfHearTakeBacks(this: HandwritingPlugin, root: HTMLElement, path: string | null): void {
+		if (path === null) hearingTakeBacks.delete(root);
+		else hearingTakeBacks.set(root, { path, ids: [] });
+	}
+
+	function pdfHeardTakeBacks(this: HandwritingPlugin, root: HTMLElement, path: string): string[] {
+		const heard = hearingTakeBacks.get(root);
+		if (heard?.path !== path) return [];
+		return heard.ids.splice(0).filter((id) => this.pdfLeaving?.(id) !== true && this.pdfLeftForTrash?.(id) !== true);
+	}
+
 	function pdfOwedFirst(this: HandwritingPlugin, path: string, root: HTMLElement, family: string, candidates: InstanceClaim[]): void {
 		const first = (id: string): void => {
 			const at = candidates.findIndex((c) => c.id === id);
@@ -2720,5 +2997,9 @@ export function installPdfClaims(proto: HandwritingPlugin): void {
 		pdfOwedFirst,
 		pdfLeaving,
 		pdfLeftForTrash,
+		pdfTakeBackOnOpen,
+		pdfTakeBackWait,
+		pdfHearTakeBacks,
+		pdfHeardTakeBacks,
 	});
 }

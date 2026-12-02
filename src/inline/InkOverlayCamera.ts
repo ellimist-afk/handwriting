@@ -81,7 +81,7 @@ declare module "./InkOverlay" {
 		// Measure the SCALE from the same rect read as the camera, every
 		// time, instead of trusting the value handleResize last cached.
 		//
-		// The cache was the bug (alan, hardware, zoom report): after a pinch
+		// The cache was the bug (hardware, zoom report): after a pinch
 		// it read 2.1730 while the editor was really scaled 1.7115 - the
 		// overlay's own 2389.26 visual over 1396 layout px, which CM's scaleX
 		// and the content element both agreed with. The pen divides by this
@@ -231,7 +231,7 @@ declare module "./InkOverlay" {
 		// sync for any reason, NOTHING repainted, and committed ink went on
 		// being drawn where the old top put it - so the eraser probed where
 		// the ink is not, found nothing, and returned silently on a page
-		// whose store is not empty (alan, relaying the owner, 1.4.11).
+		// whose store is not empty (1.4.11).
 		//
 		// AGAINST `lastPaintCam`, AND NOT AGAINST `lastSyncDocumentTop`. The
 		// document top is a SCREEN coordinate: `contentDOM
@@ -272,7 +272,7 @@ declare module "./InkOverlay" {
 		// offset; the two cancel on paper and not bit for bit, so the exact
 		// compare of the time found a new camera on every bounce frame and each repaint's
 		// own sync queued the next - a full re-raster per frame for the whole
-		// half second (Orion scroll probe, 2026-09-29). The camera still syncs
+		// half second (Surface Pro scroll probe, 2026-09-29). The camera still syncs
 		// here; the bounce's last frame syncs once more, with no bounce live,
 		// and that sync asks for the one repaint a real move owes.
 		//

@@ -22,6 +22,7 @@ import { runDetached } from "../util/Detached";
 import { ConfirmDeleteInkModal, PDF_INK_NOT_READY, pdfDeleteAllStrokes } from "../ink/DeleteAllInk";
 import type { HandwritingPlugin } from "../main";
 import type { InkStroke } from "../ink/Stroke";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -46,7 +47,7 @@ declare module "../main" {
 			// Named for what it is. "Export this note's ink as SVG" reads as a
 			// page export to anyone not thinking about the distinction, and what
 			// comes out is the drawing alone, cropped to itself, on no background.
-			name: "Export ink as SVG (drawing only)",
+			name: tl("Export ink as SVG (drawing only)"),
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				const stored = file ? inlineInk.strokes(file.path) : undefined;
@@ -57,7 +58,7 @@ declare module "../main" {
 					// Attached ink where it is shown; mapped only for the run, not for each availability check.
 					const svg = inkToSvg(this.exportedStrokes(file.path));
 					if (!svg) {
-						new Notice("Handwriting: no ink to export on this note");
+						new Notice(tl("Handwriting: no ink to export on this note"));
 						return true;
 					}
 					// Counted like the snip and the flatten: two exports are two
@@ -68,10 +69,10 @@ declare module "../main" {
 							() => this.firstFreePath((n) => (n === 1 ? `${svgBase}.svg` : `${svgBase}-${n}.svg`)),
 							(path) => this.app.vault.create(path, svg)
 						).then(({ path: out }) => {
-							new Notice(`Handwriting: exported ${out}`);
+							new Notice(tl("Handwriting: exported {out}", { out }));
 						}),
 						"export ink as svg",
-						() => new Notice("Handwriting: the SVG export could not be written")
+						() => new Notice(tl("Handwriting: the SVG export could not be written"))
 					);
 				}
 				return true;
@@ -90,7 +91,7 @@ declare module "../main" {
 		// than failure. See pdf-plan.md, P2.
 		this.addCommand({
 			id: "export-ink-pdf",
-			name: "Export ink as PDF (drawing only)",
+			name: tl("Export ink as PDF (drawing only)"),
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				const stored = file ? inlineInk.strokes(file.path) : undefined;
@@ -102,7 +103,7 @@ declare module "../main" {
 					// On the export page picked in the settings, read at each run.
 					const pdf = inkToExportPdf(this.exportedStrokes(file.path), this.settings.exportPage);
 					if (!pdf) {
-						new Notice("Handwriting: no ink to export on this note");
+						new Notice(tl("Handwriting: no ink to export on this note"));
 						return true;
 					}
 					// Beside the note, like the SVG, and counted like every
@@ -113,10 +114,10 @@ declare module "../main" {
 							() => this.firstFreePath((n) => (n === 1 ? `${pdfBase}.pdf` : `${pdfBase}-${n}.pdf`)),
 							(path) => this.app.vault.createBinary(path, bytesOf(pdf).buffer as ArrayBuffer)
 						).then(({ path: out }) => {
-							new Notice(`Handwriting: exported ${out}`);
+							new Notice(tl("Handwriting: exported {out}", { out }));
 						}),
 						"export ink as pdf",
-						() => new Notice("Handwriting: the PDF export could not be written")
+						() => new Notice(tl("Handwriting: the PDF export could not be written"))
 					);
 				}
 				return true;
@@ -129,7 +130,7 @@ declare module "../main" {
 		// with the ink drawn into the page, which anybody can open.
 		this.addCommand({
 			id: "flatten-pdf-ink",
-			name: "Flatten ink into a copy of this PDF",
+			name: tl("Flatten ink into a copy of this PDF"),
 			checkCallback: (checking) => {
 				// Listed on every pdf, the lesson the wipe command already
 				// carries: a command hidden by a has-ink gate reads as "does
@@ -140,7 +141,7 @@ declare module "../main" {
 				if (!checking) {
 					const id = this.pdfIdForPath(file.path);
 					if (!id) {
-						new Notice("Handwriting: still identifying this PDF - try again in a moment");
+						new Notice(tl("Handwriting: still identifying this PDF - try again in a moment"));
 						return true;
 					}
 					// The id comes before the ink file is read. Until a sound read lands, the store's list is only
@@ -148,17 +149,17 @@ declare module "../main" {
 					// drawn since - so a copy of it is not the PDF's ink, and "no ink" is not true either. The pen's
 					// words for the same state.
 					if (!this.pdfStore.inkReady(id)) {
-						new Notice("Handwriting: this PDF's ink is not ready - try again in a moment");
+						new Notice(tl("Handwriting: this PDF's ink is not ready - try again in a moment"));
 						return true;
 					}
 					if (this.pdfStore.strokes(id).length === 0) {
-						new Notice("Handwriting: no ink on this PDF to flatten");
+						new Notice(tl("Handwriting: no ink on this PDF to flatten"));
 						return true;
 					}
 					runDetached(
 						this.flattenPdf(file, id),
 						"flatten pdf ink",
-						() => new Notice("Handwriting: the flattened PDF could not be written")
+						() => new Notice(tl("Handwriting: the flattened PDF could not be written"))
 					);
 				}
 				return true;
@@ -171,7 +172,7 @@ declare module "../main" {
 		// figure lands in a note still knowing where it lives.
 		this.addCommand({
 			id: "snip-pdf-selection",
-			name: "Snip the selection to an image",
+			name: tl("Snip the selection to an image"),
 			checkCallback: (checking) => {
 				// One command, both surfaces: a snip is a snip whether the
 				// lasso was drawn on a pdf page or a note.
@@ -185,14 +186,14 @@ declare module "../main" {
 					// palette. No selection is an ANSWER, not an absence.
 					const controller = this.pdfControllerWithSelection(file.path);
 					if (!checking && !controller) {
-						new Notice("Handwriting: lasso the ink to snip first");
+						new Notice(tl("Handwriting: lasso the ink to snip first"));
 						return true;
 					}
 					if (!checking && controller) {
 						runDetached(
 							this.snipPdf(file, controller),
 							"snip the selection",
-							() => new Notice("Handwriting: the snip could not be written")
+							() => new Notice(tl("Handwriting: the snip could not be written"))
 						);
 					}
 					return true;
@@ -202,14 +203,14 @@ declare module "../main" {
 					const overlay = surface?.kind === "inline" ? surface.overlay : null;
 					if (!overlay) return false;
 					if (!checking && !overlay.hasSelection) {
-						new Notice("Handwriting: lasso the ink to snip first");
+						new Notice(tl("Handwriting: lasso the ink to snip first"));
 						return true;
 					}
 					if (!checking && overlay.hasSelection) {
 						runDetached(
 							this.snipNote(file, overlay),
 							"snip the selection",
-							() => new Notice("Handwriting: the snip could not be written")
+							() => new Notice(tl("Handwriting: the snip could not be written"))
 						);
 					}
 					return true;
@@ -222,7 +223,7 @@ declare module "../main" {
 		// lasso at a time is how ink never gets cleaned up at all.
 		this.addCommand({
 			id: "delete-all-pdf-ink",
-			name: "Delete all ink on this PDF",
+			name: tl("Delete all ink on this PDF"),
 			checkCallback: (checking) => {
 				// Listed on every pdf, like the note command on every note: a
 				// command hidden by a has-ink gate reads as "does not exist"
@@ -232,14 +233,14 @@ declare module "../main" {
 				if (!checking) {
 					const id = this.pdfIdForPath(file.path);
 					if (!id) {
-						new Notice("Handwriting: still identifying this PDF - try again in a moment");
+						new Notice(tl("Handwriting: still identifying this PDF - try again in a moment"));
 					} else if (!this.pdfStore.inkReady(id)) {
 						// As Flatten above: the count would be this session's strokes, not the PDF's. Refused
 						// before the dialog, in the words the delete itself uses for this state (DeleteAllInk.ts).
 						new Notice(PDF_INK_NOT_READY);
 					} else {
 						const ask = (count: number): void => {
-							if (count === 0) new Notice("Handwriting: no ink on this PDF");
+							if (count === 0) new Notice(tl("Handwriting: no ink on this PDF"));
 							else {
 								new ConfirmDeleteInkModal(this.app, count, "PDF", () => {
 									// The PDF changed on disk while the dialog was open: its panes moved to a new id
@@ -249,7 +250,7 @@ declare module "../main" {
 									// change) opened first would hide the move, so every pane on the PDF must hold the id.
 									const moved = [...this.pdfFiles].some(([root, at]) => at === file.path && this.pdfIds.get(root) !== id);
 									if (moved || this.pdfIdForPath(file.path) !== id) {
-										new Notice("Handwriting: still identifying this PDF - try again in a moment");
+										new Notice(tl("Handwriting: still identifying this PDF - try again in a moment"));
 										return;
 									}
 									runDetached(this.deleteAllPdfInk(id, file.path), `delete all ink on ${file.path}`);
@@ -279,7 +280,7 @@ declare module "../main" {
 		// applications (the SVG export is for leaving the vault).
 		this.addCommand({
 			id: "delete-selected-ink",
-			name: "Lasso: delete selection",
+			name: tl("Lasso: delete selection"),
 			checkCallback: (checking) => {
 				const surface = this.activeInkSurface();
 				if (!surface) return false;
@@ -302,7 +303,7 @@ declare module "../main" {
 		});
 		this.addCommand({
 			id: "copy-selected-ink",
-			name: "Lasso: copy selection",
+			name: tl("Lasso: copy selection"),
 			checkCallback: (checking) => {
 				const surface = this.activeInkSurface();
 				if (!surface) return false;
@@ -325,7 +326,7 @@ declare module "../main" {
 		});
 		this.addCommand({
 			id: "cut-selected-ink",
-			name: "Lasso: cut selection",
+			name: tl("Lasso: cut selection"),
 			checkCallback: (checking) => {
 				const surface = this.activeInkSurface();
 				if (!surface) return false;
@@ -347,7 +348,7 @@ declare module "../main" {
 		});
 		this.addCommand({
 			id: "paste-ink",
-			name: "Lasso: paste",
+			name: tl("Lasso: paste"),
 			checkCallback: (checking) => {
 				// Listed whenever a note or PDF is open: a paste hidden by an
 				// empty clipboard reads as broken, and the empty case can just
@@ -361,7 +362,7 @@ declare module "../main" {
 				if (surface.kind === "pdf" && !surface.controller.identified) return false;
 				if (!checking) {
 					if (clipboardSize() === 0) {
-						new Notice("Handwriting: the ink clipboard is empty, copy selected ink first");
+						new Notice(tl("Handwriting: the ink clipboard is empty, copy selected ink first"));
 					} else if (surface.kind === "inline") {
 						const n = surface.overlay.pasteInkHere();
 						if (n > 0 && routineNoticesVisible()) new Notice(`Handwriting: pasted ${n} stroke(s)`);
@@ -377,7 +378,7 @@ declare module "../main" {
 		// selection allows each, the same answer the selection's own controls read.
 		this.addCommand({
 			id: "attach-ink-to-text",
-			name: "Lasso: attach ink to text",
+			name: tl("Lasso: attach ink to text"),
 			checkCallback: (checking) => {
 				const surface = this.activeInkSurface();
 				if (surface?.kind !== "inline") return false;
@@ -390,7 +391,7 @@ declare module "../main" {
 		});
 		this.addCommand({
 			id: "detach-ink",
-			name: "Lasso: detach ink from text",
+			name: tl("Lasso: detach ink from text"),
 			checkCallback: (checking) => {
 				const surface = this.activeInkSurface();
 				if (surface?.kind !== "inline") return false;
@@ -402,7 +403,7 @@ declare module "../main" {
 		});
 		this.addCommand({
 			id: "delete-all-ink",
-			name: "Delete all ink on this note",
+			name: tl("Delete all ink on this note"),
 			checkCallback: (checking) => {
 				// Listed on every note: a command hidden by a hasInk gate
 				// reads as "does not exist" to someone searching for it.
@@ -417,7 +418,7 @@ declare module "../main" {
 		});
 		this.addCommand({
 			id: "check-split-ink",
-			name: "Check for ink split across folders",
+			name: tl("Check for ink split across folders"),
 			callback: () => {
 				void this.reportSplitInk();
 			},

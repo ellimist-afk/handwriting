@@ -17,6 +17,7 @@ import { pageOfSlide } from "./SlidesSections";
 import { SILENT_LIFT_QUIET_MS, silentLift, STROKE_HOLD_MS, type StrokeEndReason, strokeSessionReducer } from "./SlidesStrokeSession";
 import { installMethods } from "../inline/InstallMethods";
 import { contactBecameStroke, describe, eraserHitsInSlide, eraserIntent, insideRect, type Layers, log, mapScreenToSlide, now, partialEraseInSlide, type RestedContact, slideEraseCircle, slideScale, type SlideNib, type SlidesDeck } from "./SlidesInkSurface";
+import { tl } from "../i18n/tl";
 
 declare module "./SlidesInkSurface" {
 	interface SlidesDeck {
@@ -880,7 +881,7 @@ const liveStrokes = new WeakMap<
 	}
 
 	/**
-	 * The diagnostic Alan's mouse-only machine could not get by hand: what has
+	 * The diagnostic a mouse-only machine could not get by hand: what has
 	 * the keyboard the instant a stroke ends, and does Reveal's own focus
 	 * plugin (the `focused` class, its `keyboardCondition`) agree with the DOM.
 	 */
@@ -1007,7 +1008,7 @@ const liveStrokes = new WeakMap<
 			});
 			if (line) console.debug(line);
 		}
-		// Alan, same machine, caret NOT in the note: arrows worked before the
+		// Same machine, caret NOT in the note: arrows worked before the
 		// stroke and stopped after it, so something ELSE also lets go of focus
 		// somewhere between pen-down and here. Not diagnosed - but every
 		// ending (a lift, a cancel, a hold expiry, a leave, the teardown) funnels
@@ -1063,7 +1064,7 @@ const liveStrokes = new WeakMap<
 						`deck total ${this.totalStrokes()}`
 				);
 			}
-			this.recordGesture("Erase");
+			this.recordGesture(tl("Erase"));
 			this.persist();
 			return;
 		}
@@ -1103,7 +1104,7 @@ const liveStrokes = new WeakMap<
 			);
 		}
 		if (finished.length > 0) {
-			this.recordGesture("Draw");
+			this.recordGesture(tl("Draw"));
 			this.persist();
 		}
 	}

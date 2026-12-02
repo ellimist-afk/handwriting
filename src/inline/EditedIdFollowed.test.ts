@@ -217,7 +217,7 @@ describe("a page id changed on the other device", () => {
 		await pastEveryTimer();
 		await r.store.flush();
 		expect(inlineInk.pageIdOf(NOTE), "the open note still writes under the id it had").toBe(NEW);
-		expect(r.fake.files.has(`.handwriting/${OLD}.json`), "the old id's file stayed where nothing names it").toBe(false);
+		expect(r.fake.files.has(`.handwriting/${OLD}.json`), "the old id's file did not stay under its name").toBe(true);
 		const moved = JSON.parse(r.fake.files.get(`.handwriting/${NEW}.json`) ?? "null") as { pageId: string; strokes: unknown } | null;
 		expect(moved?.pageId, "the moved page still declares the old id").toBe(NEW);
 		expect(JSON.stringify(moved?.strokes), "the moved strokes are not the bytes drawn here").toBe(JSON.stringify(oldStrokes));
@@ -248,7 +248,7 @@ describe("a page id changed on the other device", () => {
 		expect(parsePage(r.fake.files.get(rec!.incomingPath)!, NEW).data.strokes.map((s) => s.id)).toEqual(["drawn-there"]);
 	});
 
-	it("a move of the old file that fails keeps the note on the old id, and the next identity check moves it", async () => {
+	it("a copy of the old file that fails keeps the note on the old id, and the next identity check follows it", async () => {
 		const r = rig();
 		await inlineInk.ensureLoaded(NOTE);
 		r.plugin.buildPageIdIndex();
@@ -257,11 +257,11 @@ describe("a page id changed on the other device", () => {
 		theirs.strokes = [stroke("drawn-there", 60)];
 		r.fake.externalWrite(`.handwriting/${NEW}.json`, serializePage(theirs));
 		r.fake.failRenameTimes = 1;
-		r.fake.failRenameWhen = (from) => from === `.handwriting/${OLD}.json`;
+		r.fake.failRenameWhen = (_from, to) => to.startsWith(`.handwriting/${NEW}.conflict-`);
 		r.texts.set(NOTE, `---\nhandwriting-page-id: ${NEW}\n---\nBody\n`);
 		r.plugin.checkPageIdentity(NOTE);
 		await pastEveryTimer();
-		expect(r.fake.failRenameTimes, "precondition: the move failed once").toBe(0);
+		expect(r.fake.failRenameTimes, "precondition: the copy beside the new id's file failed once").toBe(0);
 		expect(r.fake.files.has(`.handwriting/${OLD}.json`), "the old file was lost").toBe(true);
 		expect(inlineInk.pageIdOf(NOTE), "a failed move left the note with no record").toBe(OLD);
 
@@ -291,7 +291,7 @@ describe("a page id changed on the other device", () => {
 			[...r.fake.files.entries()].filter(([k]) => k.startsWith(`.handwriting/${NEW}.conflict-`)).map(([, v]) => v),
 			"the damaged bytes were rewritten or lost"
 		).toEqual([damaged]);
-		expect(r.fake.files.has(`.handwriting/${OLD}.json`)).toBe(false);
+		expect(r.fake.files.get(`.handwriting/${OLD}.json`), "the old id's file did not stay under its name, byte for byte").toBe(damaged);
 	});
 
 	it("when another note still names the old id, the old file stays where it is: it is that note's", async () => {

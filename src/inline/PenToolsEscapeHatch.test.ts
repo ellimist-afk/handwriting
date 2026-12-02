@@ -139,7 +139,7 @@ async function loadSavedPenTools(raw: "auto" | "show" | "hide"): Promise<LoadedP
 	plugin.settingsWriteAgain = false;
 	plugin.store = { useInkFolder: () => {}, load: () => null, schedule: () => {} };
 	plugin.pdfStore = { attachHost: () => {} };
-	plugin.app = { workspace: { onLayoutReady: () => {} } };
+	plugin.app = { workspace: { onLayoutReady: () => {} }, vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } } };
 	plugin.applyPaperTo = (): void => {};
 	plugin.applyBooxMode = (): void => {};
 	await settingsProto.loadSettings.call(plugin);

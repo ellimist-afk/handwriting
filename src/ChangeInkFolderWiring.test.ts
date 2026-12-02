@@ -32,6 +32,7 @@ import { describe, expect, it } from "vitest";
 import settingsSource from "./settings/PluginSettings.ts?raw";
 import { SYNC_ALL_TYPES_HINT } from "./main";
 import { inkFolderSyncs, normalizeInkFolder } from "./persistence/InkFolder";
+import { tl } from "./i18n/tl";
 
 // ---- the slice, fail-closed ------------------------------------------------
 
@@ -149,10 +150,11 @@ async function run(
 		"inkFolderSyncs",
 		"Notice",
 		"SYNC_ALL_TYPES_HINT",
+		"tl",
 		`${compiled}; return run;`
 	) as (...deps: unknown[]) => (raw: string) => Promise<void>;
 
-	const fn = make(inlineInk, changeFolder, migrateInkFolder, normalizeInkFolder, inkFolderSyncs, Notice, SYNC_ALL_TYPES_HINT);
+	const fn = make(inlineInk, changeFolder, migrateInkFolder, normalizeInkFolder, inkFolderSyncs, Notice, SYNC_ALL_TYPES_HINT, tl);
 	const self = {
 		store,
 		app: { vault: { adapter } },

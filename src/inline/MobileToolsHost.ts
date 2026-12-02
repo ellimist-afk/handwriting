@@ -45,9 +45,9 @@ export interface MobileToolsHost {
 	 * tool's colour and nothing else. That was enough while one palette
 	 * button carried the colour for whichever nib happened to be active; it
 	 * is not enough now that the Pen and the Highlighter each wear their own
-	 * colour AT ALL TIMES (alan, 2026-09-05: colour goes "into the pen pop
-	 * fine but then pen should be colored to indicate color without having to
-	 * touch anything"). Both buttons are painted on every refresh and only
+	 * colour AT ALL TIMES (2026-09-05: colour goes into the pen pop, but the
+	 * pen button itself should be coloured to show the colour without having
+	 * to touch anything). Both buttons are painted on every refresh and only
 	 * one of them is the active tool, so an active-tool read would leave the
 	 * other one wearing its neighbour's ink.
 	 */
@@ -80,8 +80,8 @@ export interface MobileToolsHost {
 	 * command the palette would, so notices stay in one place. The active-nib
 	 * mouse click is the one branch with no command to exec: it changes only
 	 * the mouse's claim on the pointer, and the command that would have said
-	 * so is the LOUD toggle, which also writes data.json (alan, 2026-09-04:
-	 * "dont persist a quiet arm"). So the words move here and the wording is
+	 * so is the LOUD toggle, which also writes data.json (2026-09-04: a
+	 * quiet arm is never persisted). So the words move here and the wording is
 	 * copied verbatim from that command's own branches - `Handwriting: pen` /
 	 * `Handwriting: highlighter` on the way in, `Handwriting: cursor` on the
 	 * way out. Injected rather than importing `Notice`, the seam
@@ -92,6 +92,12 @@ export interface MobileToolsHost {
 	recordingOn(): boolean;
 	/** Whether a lasso selection exists, so copy and trash can dim. */
 	hasInkSelection(): boolean;
+	/** Whether a stroke is selected on this pane; absent means never. */
+	strokeSelected?(): boolean;
+	/** Give the selected strokes of one kind a colour as one step; false when none changes. */
+	recolourSelected?(tool: string, hex: string): boolean;
+	/** Whether a pen-down or drag is live on this pane. */
+	inkGestureLive?(): boolean;
 	/**
 	 * One tool's palette, for the swatch row inside that tool's own pop.
 	 *
@@ -103,13 +109,7 @@ export interface MobileToolsHost {
 	/**
 	 * A swatch was tapped: apply the color, pick up its nib, toast it.
 	 *
-	 * Still un-parameterised, and that is safe rather than an oversight: both
-	 * surfaces implement it as `pickStripColor`, which applies to
-	 * `getInlineTool()`, and a swatch row is only ever REACHABLE inside a pop
-	 * that `refreshNow` shows for the active tool alone (`hangUnder`'s
-	 * `activeTool() === "pen"` / `=== "highlighter"` guards). So the tool the
-	 * host picks for and the tool whose swatches were tapped are the same
-	 * tool by construction. Pinned by a test rather than left to the reader.
+	 * Un-parameterised: the strip calls it only with no stroke selected and the pop's tool the active one.
 	 */
 	pickColor(name: string, hex: string): void;
 	/**
@@ -156,8 +156,8 @@ export interface MobileToolsHost {
 	 *
 	 * BOTH REAL SURFACES ANSWER `penInkEnabled()` (PenInk.ts), because both
 	 * routers now gate on it: the note has since the state existed, the pdf
-	 * since the owner reversed the note-only rule ("why would you take
-	 * keyboard mode away from pdf"). For two days the pdf answered an
+	 * since the note-only rule was reversed (the pdf keeps keyboard mode
+	 * too). For two days the pdf answered an
 	 * unconditional `true` here, which kept its strip's keyboard icon dark
 	 * while the note's was lit - honest at the time, and a lie the moment the
 	 * pdf started honouring the state.

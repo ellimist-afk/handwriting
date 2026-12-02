@@ -26,9 +26,10 @@
 
 import { Notice, Platform } from "obsidian";
 import { airSwitchEnabled, setTipMode, takeAirSwitchHint, tipMode } from "./TipMode";
+import { tl } from "../i18n/tl";
 
 /** The one-time note at the first held touch (TipMode.ts, `takeAirSwitchHint`). */
-const AIR_HINT = "Click the pen button while hovering over the screen to switch pen and eraser.";
+const AIR_HINT = tl("Click the pen button while hovering over the screen to switch pen and eraser.");
 
 /**
  * "idle": no button held. "pressed": the button went down in the air and

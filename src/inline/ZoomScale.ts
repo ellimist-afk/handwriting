@@ -221,7 +221,7 @@ export const MAX_DESKTOP_BACKING_AREA = 16_000_000;
  * at 10% about 13,000 x 10,000 for a 1,300 x 1,000 visual band. The backing
  * store is already charged for visual area (`backingScale`), but Chromium
  * sizes the canvas's compositor layer by the element's css box, and the
- * device (Orion, 2026-09-13, DevTools Layers) held five 19,900 x 22,380
+ * device (a Surface Pro, 2026-09-13, DevTools Layers) held five 19,900 x 22,380
  * layers, about 9 GB and 79% of its GPU memory limit, at the far position
  * where every pen frame waited 100-280 ms on the GPU process.
  *

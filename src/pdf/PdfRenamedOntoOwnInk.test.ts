@@ -25,6 +25,8 @@ import pluginSettingsSource from "../settings/PluginSettings.ts?raw";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
 import { PdfInkStore } from "./PdfInkStore";
+import { awaitWork, holdDigests } from "./digestHold.testutil";
+import { familyOf } from "./PdfIdentity";
 import { parsePage } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
@@ -185,6 +187,19 @@ function session(v: Vault, opts: { pendingStore?: boolean } = {}) {
 		moves.push(move);
 		return move;
 	};
+	// The family reads a deletion starts in the background, run unchanged and kept so a step can await them.
+	const reads: Promise<unknown>[] = [];
+	const deleteContext = HandwritingPlugin.prototype.pdfDeleteContext;
+	plugin.pdfDeleteContext = () => {
+		const context = deleteContext.call(plugin);
+		const familyForPath = context.familyForPath;
+		context.familyForPath = (path: string) => {
+			const read = familyForPath(path);
+			reads.push(read);
+			return read;
+		};
+		return context;
+	};
 	installPdfHost.call(plugin, Notice);
 	plugin.onloadVaultEvents();
 	if (opts.pendingStore) plugin.attachPdfPendingDeletes();
@@ -226,7 +241,11 @@ function session(v: Vault, opts: { pendingStore?: boolean } = {}) {
 		for (const handler of vaultOn.get("rename") ?? []) await handler(pdfFile(to), from);
 		await Promise.all(moves.splice(0));
 	}
-	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile };
+	/** Every family read a deletion started, landed. */
+	async function familyReads() {
+		await Promise.allSettled(reads.splice(0));
+	}
+	return { store, pdfStore, plugin, open, close, draw, deleteFile, createFile, renameFile, familyReads };
 }
 
 type Session = ReturnType<typeof session>;
@@ -370,6 +389,8 @@ describe("the file renamed onto a just-deleted name, its own ink synced in under
 		await deleteName(s);
 		await s.renameFile(OTHER, NAME);
 		land(v, own.id, own.text, [NAME]);
+		// The rename's read of the bytes now at the name lands before the copy opens.
+		await s.familyReads();
 		await s.createFile("Homework v2 copy.pdf", NEW);
 		const copy = await s.open("Homework v2 copy.pdf");
 		expect(copy.id, "the new copy was handed the renamed file's own ink file").not.toBe(own.id);
@@ -444,6 +465,9 @@ describe("the file renamed onto a just-deleted name, its own ink synced in under
 		const next = session(v, { pendingStore: true });
 		expect(next.pdfStore.pendingClaims().has(NAME), "precondition: the deletion resumed").toBe(true);
 		await vi.advanceTimersByTimeAsync(0);
+		// The restore's read of the bytes now at the name lands before the copy opens.
+		await next.familyReads();
+		expect(next.pdfStore.waitingDeletions().get(NAME)?.ontoFamily, "precondition: the read of the bytes renamed onto the name landed before the copy opened").toBe(familyOf(own.id));
 		await next.createFile(COPY_OF_NAME, NEW);
 		const copy = await next.open(COPY_OF_NAME);
 		expect(copy.id, "the new copy was handed the renamed file's own ink file").not.toBe(own.id);
@@ -468,6 +492,8 @@ describe("the file renamed onto a just-deleted name, its own ink synced in under
 		await s.renameFile(OTHER, NAME);
 		land(v, own.id, own.text, [NAME]);
 		await vi.advanceTimersByTimeAsync(0);
+		// The rename's read of the bytes now at the name lands before the copy opens.
+		await s.familyReads();
 		await s.createFile(COPY_OF_NAME, NEW);
 		const copy = await s.open(COPY_OF_NAME);
 		expect(copy.id, "the new copy did not open with the deleted file's ink file").toBe(notes);
@@ -491,11 +517,15 @@ describe("the file renamed onto a just-deleted name, its own ink synced in under
 		await first.renameFile(OTHER, NAME);
 		first.pdfStore.cancelPendingDeletes();
 		land(v, own.id, own.text, [NAME]);
+		// The digests held from the relaunch to the open: the restore's read lands before it only because the row awaits it.
+		const held = holdDigests();
 		const next = session(v, { pendingStore: true });
 		expect(next.pdfStore.pendingClaims().has(NAME), "precondition: the deletion resumed").toBe(true);
 		await vi.advanceTimersByTimeAsync(0);
-		await next.createFile(COPY_OF_NAME, NEW);
-		const copy = await next.open(COPY_OF_NAME);
+		await awaitWork(next.familyReads());
+		await held.passing(next.createFile(COPY_OF_NAME, NEW));
+		const copy = await held.passing(next.open(COPY_OF_NAME));
+		held.free();
 		expect(copy.id, "the new copy did not open with the deleted file's ink file").toBe(notes);
 		expect(next.pdfStore.strokes(copy.id).map((x) => x.id), "the new copy did not open with the deleted file's ink").toEqual(["ink-n"]);
 		next.close(copy.root);

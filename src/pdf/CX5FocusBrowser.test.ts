@@ -17,7 +17,7 @@ import { setMouseInk } from "./src/inline/MouseInk";
 HTMLElement.prototype.setCssStyles=function(styles){Object.assign(this.style,styles);};
 HTMLElement.prototype.instanceOf=function(type){return this instanceof type;};
 window.focusScene = (tabindex) => {
- document.body.innerHTML='<button id="prior">Other pane</button><div id="root" style="overflow:hidden"><input id="find"><div id="scroller" class="pdf-viewer-container" style="width:420px;height:260px;overflow:auto;position:relative"><div id="gray" style="height:5000px;width:100%;background:#ddd"></div></div></div><button id="other">New pane</button>';
+ document.body.innerHTML='<button id="prior">Other pane</button><div id="root" style="overflow:hidden"><div class="pdf-findbar"><input id="find"></div><div id="scroller" class="pdf-viewer-container" style="width:420px;height:260px;overflow:auto;position:relative"><div id="gray" style="height:5000px;width:100%;background:#ddd"></div></div></div><button id="other">New pane</button>';
  const root=document.querySelector('#root'); let scroller=document.querySelector('#scroller');
  if(tabindex!==null)scroller.setAttribute('tabindex',tabindex);
  const controller=new PdfInkController(root,window,()=>[],()=> 'pdf',()=>[]);

@@ -78,9 +78,12 @@ const storeOver = (fake: FakeAdapter): PageStore => new PageStore({ vault: { ada
 /** The old id's files that are live now, in either well-known folder. */
 const liveOld = (fake: FakeAdapter): string[] => [DOT, PLAIN].map((f) => at(f, OLD)).filter((p) => fake.files.has(p));
 
-/** The kept copies beside the new page in the dot folder whose bytes are exactly `text`. */
+/** The kept copies beside the new page in the plain folder whose bytes are exactly `text`. */
 const keptBeside = (fake: FakeAdapter, text: string): string[] =>
-	[...fake.files.keys()].filter((p) => p.startsWith(`${DOT}/${NEW}.conflict-`) && fake.files.get(p) === text).sort();
+	[...fake.files.keys()].filter((p) => p.startsWith(`${PLAIN}/${NEW}.conflict-`) && fake.files.get(p) === text).sort();
+
+/** The new id's files in the dot folder, sorted. */
+const newInDot = (fake: FakeAdapter): string[] => [...fake.files.keys()].filter((p) => p.startsWith(`${DOT}/${NEW}.`)).sort();
 
 /** Stroke ids in a file's bytes, sorted; [] when the bytes are not a page. */
 function strokesIn(text: string | undefined): string[] {
@@ -517,6 +520,7 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		const removed1 = removed.length;
 		expect(r1.kind, "premise 1: round 1 moved").toBe("moved");
 		expect(stampOf(r1), "premise 2: round 1 gives a stamp").toBeTypeOf("string");
+		expect(newInDot(fake), "premise: round 1 left no file under the new id in the dot folder").toEqual([]);
 		expect(mid, "premise 3: s2 on disk after round 1").toContain("s2");
 		expect(fake.files.has(at(PLAIN, OLD)), "premise 4: round 1 left no old-id file").toBe(false);
 
@@ -541,7 +545,7 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		expect(facts.lost, "contract: every stroke on disk before round 2 is in some file after round 2").toEqual([]);
 		expect(facts.opensAfterReload, "the page: the late old-id file takes the page").toEqual(["other", "s1"]);
 		const s2Listed = (await listed(fake, store)).filter((r) => strokesIn(fake.files.get(r.incomingPath)).includes("s2")).map((r) => r.pageId);
-		expect([facts.s2InFiles.every((p) => p.startsWith(`${DOT}/${NEW}.conflict-`)), s2Listed], "the kept copy: s2 sits only in a copy beside the new page, listed under the new id").toEqual([true, [NEW]]);
+		expect([facts.s2InFiles.every((p) => p.startsWith(`${PLAIN}/${NEW}.conflict-`)), s2Listed], "the kept copy: s2 sits only in a copy beside the new page, listed under the new id").toEqual([true, [NEW]]);
 	});
 
 	it("f. one folder only, the old file from a newer build (a newer schema and ink under a key this build does not read), a late old-id file between the rounds: round 2 keeps round 1's file as a copy beside the new page, bytes unchanged", async () => {
@@ -561,7 +565,8 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		const removed1 = removed.length;
 		expect(r1.kind, "premise 1: round 1 moved").toBe("moved");
 		expect(stampOf(r1), "premise 2: round 1 gives a stamp").toBeTypeOf("string");
-		const round1File = fake.files.get(at(DOT, NEW));
+		expect(newInDot(fake), "premise: round 1 left no file under the new id in the dot folder").toEqual([]);
+		const round1File = fake.files.get(at(PLAIN, NEW));
 		expect(round1File?.includes('"laterInk"'), "premise 3: round 1's file is the newer build's text, under the new id").toBe(true);
 
 		fake.externalWrite(at(PLAIN, OLD), late);
@@ -595,7 +600,8 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		const removed1 = removed.length;
 		expect(r1.kind, "premise 1: round 1 moved").toBe("moved");
 		expect(stampOf(r1), "premise 2: round 1 gives a stamp").toBeTypeOf("string");
-		const round1File = fake.files.get(at(DOT, NEW));
+		expect(newInDot(fake), "premise: round 1 left no file under the new id in the dot folder").toEqual([]);
+		const round1File = fake.files.get(at(PLAIN, NEW));
 		expect([strokesIn(round1File), readMarks(round1File)], "premise 3: round 1's file is the lossy text under the new id, read the same way").toEqual([
 			["s1", "s9"],
 			[true, undefined, undefined, ["s1"]],
@@ -637,7 +643,8 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		const removed1 = removed.length;
 		expect(r1.kind, "premise 1: round 1 moved").toBe("moved");
 		expect(stampOf(r1), "premise 2: round 1 gives a stamp").toBeTypeOf("string");
-		const round1File = fake.files.get(at(DOT, NEW));
+		expect(newInDot(fake), "premise: round 1 left no file under the new id in the dot folder").toEqual([]);
+		const round1File = fake.files.get(at(PLAIN, NEW));
 		expect(readMarks(round1File), "premise 3: round 1's file reads whole, s1, under the new id").toEqual([undefined, undefined, undefined, ["s1"]]);
 
 		fake.externalWrite(at(PLAIN, OLD), lossy);
@@ -647,7 +654,7 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		const after = snap(fake, "h2, after round 2");
 		const copies = keptBeside(fake, round1File ?? "");
 		const listedAs = (await listed(fake, store)).filter((r) => copies.includes(r.incomingPath)).map((r) => r.pageId);
-		const newPage = fake.files.get(at(DOT, NEW));
+		const newPage = fake.files.get(at(PLAIN, NEW));
 		const facts = {
 			round1: brief(r1),
 			round2: brief(r2),
@@ -678,6 +685,7 @@ describe("a second round of the same id move, given the first round's stamp, whi
 		const removed1 = removed.length;
 		expect(r1.kind, "premise 1: round 1 moved").toBe("moved");
 		expect(stampOf(r1), "premise 2: round 1 gives a stamp").toBeTypeOf("string");
+		expect(newInDot(fake), "premise: round 1 left no file under the new id in the dot folder").toEqual([]);
 
 		await store.saveNow(OLD, pageOf(OLD, "s1"));
 		snap(fake, "erase, after a save under the old id without s2");
@@ -696,7 +704,7 @@ describe("a second round of the same id move, given the first round's stamp, whi
 			removedInRound2: removed.slice(removedS),
 			s2InFiles: holding(fake, "s2"),
 			listedAfterRound2: records.map((r) => `${r.pageId} | ${r.incomingPath}`).sort(),
-			newPage: strokesIn(fake.files.get(at(DOT, NEW))),
+			newPage: strokesIn(fake.files.get(at(PLAIN, NEW))),
 			opensAfterReload: await opensNew(fake),
 		};
 		snap(fake, "erase, after the reload");
@@ -785,7 +793,8 @@ async function secondRound(label: string, first: string, late: string, needle: s
 	const removed1 = removed.length;
 	expect(r1.kind, "premise 1: round 1 moved").toBe("moved");
 	expect(stampOf(r1), "premise 2: round 1 gives a stamp").toBeTypeOf("string");
-	const round1File = fake.files.get(at(DOT, NEW)) ?? "";
+	expect(newInDot(fake), "premise: round 1 left no file under the new id in the dot folder").toEqual([]);
+	const round1File = fake.files.get(at(PLAIN, NEW)) ?? "";
 	const wasRead = readMarks(round1File);
 	const lateRead = readMarks(late);
 	expect([wasRead.slice(0, 3), lateRead.slice(0, 3)], "premise 3: round 1's file and the late file both read whole").toEqual([

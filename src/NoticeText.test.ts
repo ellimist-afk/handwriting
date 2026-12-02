@@ -63,6 +63,7 @@ import { inlineInk } from "./inline/InkOverlay";
 import { PageStore, WRITE_ATTEMPTS, WRITE_MAX_RETRIES } from "./persistence/PageStore";
 import { FakeAdapter } from "./persistence/FakeAdapter";
 import { emptyPage, serializePage } from "./model/PageData";
+import { tl } from "./i18n/tl";
 
 // The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 // The onload phases live in PluginOnload.ts, read here too.
@@ -117,20 +118,34 @@ describe("write-failure notice (tries)", () => {
 		const shown: string[] = [];
 		const ctx = { store: {} as Record<string, unknown>, noteNameFor: () => "n.md" };
 		const js = compile(`${callback};`);
-		new Function("Notice", "WRITE_ATTEMPTS", `${js}${NL}return this.store.onWriteError;`).call(
+		new Function("Notice", "WRITE_ATTEMPTS", "tl", `${js}${NL}return this.store.onWriteError;`).call(
 			ctx,
 			class {
 				constructor(m: string) {
 					shown.push(m);
 				}
 			},
-			WRITE_ATTEMPTS
+			WRITE_ATTEMPTS,
+			tl
 		);
 		(ctx.store.onWriteError as (a: string, b: string, c?: string) => void)("p1", "EIO", undefined);
 		expect(shown[0]).not.toContain("keeps retrying");
 		const words = ["zero", "one", "two", "three", "four", "five", "six"];
 		expect(shown[0]).toContain(`after ${words[attemptsAtReport]} tries`);
 		expect(shown[0]).toContain("The ink stays on screen; your next change starts another try.");
+	});
+
+	it("reads the count word from the table", () => {
+		const callback = slice("this.store.onWriteError = (pageId, problem, preservedAs) => {", `${NL}\t\t};`);
+		const keys: string[] = [];
+		const asked = (key: string, slots?: object) => {
+			keys.push(key);
+			return (tl as (k: string, s?: object) => string)(key, slots);
+		};
+		const ctx = { store: {} as Record<string, unknown>, noteNameFor: () => "n.md" };
+		new Function("Notice", "WRITE_ATTEMPTS", "tl", `${compile(`${callback};`)}${NL}return this.store.onWriteError;`).call(ctx, class {}, WRITE_ATTEMPTS, asked);
+		(ctx.store.onWriteError as (a: string, b: string, c?: string) => void)("p1", "EIO", undefined);
+		expect(keys).toContain(["zero", "one", "two", "three", "four", "five", "six"][WRITE_ATTEMPTS]);
 	});
 });
 

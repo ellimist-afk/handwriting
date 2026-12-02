@@ -88,8 +88,8 @@ export function noteZoomControlsVisible(m: NoteZoomControlsMode): boolean {
  *
  * With the canvas off a note has no zoom at all - pinch, ctrl+wheel and
  * `zoomNoteBy` all refuse - so a bar whose every button is a zoom has nothing
- * left to do, and Alan asked for it gone rather than greyed (04:4xZ, "only the
- * toolbar shows"). The mode above stays exactly what it was: the user's own
+ * left to do, and it is removed rather than greyed (04:4xZ: only the
+ * toolbar shows). The mode above stays exactly what it was: the user's own
  * three-value setting. This is a separate gate over it, not a fourth mode,
  * because the two answer different questions and both have to be true - a user
  * who set the bar to Show has not asked for it on a note that cannot zoom, and

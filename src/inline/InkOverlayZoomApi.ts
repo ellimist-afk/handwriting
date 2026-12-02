@@ -20,6 +20,7 @@ import { settleAnchorLines } from "./InkOverlayPinch";
  * ease reads it: that move is the correction, not a jump the ease owes back (InkOverlayPanSettle, anchorPanTo). */
 export const settleLineApplied=new WeakMap<object,number>();
 import { inlineInk, SCALE_EPSILON, scrollExpansionEnabled, viewportScrollLifetime, type InkOverlayPlugin } from "./InkOverlay";
+import { tl } from "../i18n/tl";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -206,7 +207,7 @@ declare module "./InkOverlay" {
   // Below the floor the lower bound is the current scale: minus is a no-op
   // there, never a jump in to the floor.
   const next=Math.max(Math.min(this.zoomFloor,this.pinchScaleNow),Math.min(MAX_PINCH_SCALE,this.pinchScaleNow*factor));
-  // A STEP THAT LANDS AT 100 PERCENT PUTS THE NOTE BACK WHERE IT OPENS (Alan, 2026-10-30). The bar asks for next / zoom, so
+  // A STEP THAT LANDS AT 100 PERCENT PUTS THE NOTE BACK WHERE IT OPENS (2026-10-30). The bar asks for next / zoom, so
   // the product carries a float residue: within 1e-9 of 1 is 100 percent.
   const snapped=Math.abs(next-1)<=1e-9;
   const at=snapped?1:next;
@@ -273,7 +274,7 @@ declare module "./InkOverlay" {
 
  function fitHandwriting(this: InkOverlayPlugin):"fit"|"empty"|"busy"|"unrepresentable" {
   if(this.getNoteViewportState().busy||this.wheelZoomRun?.isLive||this.pinchHeld()||this.pinchGive) return "busy";
-  const refuse=()=>{new Notice("Handwriting: this ink cannot fit in the current view.");return "unrepresentable" as const;};
+  const refuse=()=>{new Notice(tl("Handwriting: this ink cannot fit in the current view."));return "unrepresentable" as const;};
   const path=this.filePath()!;
   const scroller=this.view.scrollDOM,rect=scroller.getBoundingClientRect();
   const external=this.viewportLayout?.externalScale??this.cssScale/this.pinchScaleNow;
@@ -405,7 +406,7 @@ declare module "./InkOverlay" {
   // THE REST THE EXTENT JUST INVALIDATED. `handleResize` above writes the centring margin from the granted extent as
   // it stood; `updateExtent` then grants more room, so that margin is already stale by the end of this same commit and
   // the NEXT commit of any kind withdraws it. Measured: the page moves 536.70 px on a bare commit at the same scale
-  // with no gesture behind it at all, which is why it snaps "no matter what" rather than only at a lift.
+  // with no gesture behind it at all, which is why it snaps back on any commit rather than only at a lift.
   //
   // Recomputed here against the grant this commit just made, BEFORE the frame is presented, so no stale margin is ever
   // carried out of a commit and there is usually nothing left to pay. What the page was actually showing - the last

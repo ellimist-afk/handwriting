@@ -186,10 +186,10 @@ function watchMove(r: Rig, locked: string[] = [C]): () => { steps: number; seen:
 		if (owner !== N) seen.push(`the id was ${owner ?? "nobody"}'s ${when}`);
 	};
 	const real = r.store.keepAsideUnder.bind(r.store);
-	vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
+	vi.spyOn(r.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
 		steps++;
 		look(`as ${from} began to move`);
-		const out = await real(from, to, own, named);
+		const out = await real(from, to, own, named, copy);
 		look(`as ${from} finished moving`);
 		return out;
 	});
@@ -353,10 +353,10 @@ describe("pin: a delete with no edit waiting", () => {
  * The copy left unopened. The copy C left on the old id has no inline record in this
  * session (never opened; its duplicate repair still between awaits), so it is not locked. A second copy D, locked, is
  * deleted with its id known (app start: the cache still names it). The edit ends as with D never there: the owner's
- * files move to its new id and it shows its ink there; C owns the old id, and opened, it shows what the old id's file
- * holds then.
+ * files are copied to its new id and it shows its ink there; the old id's file stays under its name as it was; C owns
+ * the old id, and opened, it shows what that file holds.
  */
-async function ownerAndUnopenedCopy(r: Rig, ownerLoaded: boolean, withD: boolean): Promise<void> {
+async function ownerAndUnopenedCopy(r: Rig, ownerLoaded: boolean, withD: boolean): Promise<string | undefined> {
 	r.plugin.pageIds.claimOwnership(X, N);
 	if (withD) inlineInk.markDuplicateLocked(D, N);
 	if (ownerLoaded) await inlineInk.ensureLoaded(N);
@@ -365,33 +365,35 @@ async function ownerAndUnopenedCopy(r: Rig, ownerLoaded: boolean, withD: boolean
 	expect(inlineInk.pageIdOf(C), "precondition: C has a record").toBeNull();
 	expect(inlineInk.isDuplicateLocked(C), "precondition: C is locked").toBe(false);
 	if (withD) expect(inlineInk.isDuplicateLocked(D), "precondition: D is not locked").toBe(true);
+	return r.fake.files.get(FILE);
 }
 
 /** Where the owner's id edit leaves every note beside an unopened copy, with no note deleted (pinned below). */
-async function unopenedEnds(r: Rig, ownerLoaded: boolean, moves: () => { steps: number; seen: string[] }): Promise<void> {
+async function unopenedEnds(r: Rig, ownerLoaded: boolean, moves: () => { steps: number; seen: string[] }, before: string | undefined): Promise<void> {
 	expect.soft(r.plugin.pageIds.owner(X), "the copy left alone on the old id does not own it").toBe(C);
 	expect.soft(r.plugin.pageIds.owner(Y), "the owner does not own its new id").toBe(N);
 	expect.soft(r.plugin.ambiguousIds.has(X), "the old id is listed").toBe(false);
 	if (ownerLoaded) {
-		expect.soft(moves().steps, "the owner's files did not move to its new id").toBeGreaterThan(0);
-		expect.soft(moves().seen, "the id was given away while the owner's files moved").toEqual([]);
+		expect.soft(moves().steps, "the owner's files were not copied to its new id").toBeGreaterThan(0);
+		expect.soft(moves().seen, "the id was given away while the owner's files were copied").toEqual([]);
 		expect.soft(editedFileIds(r), "the owner's ink is not under its new id").toEqual(["p0"]);
 		expect.soft(ids(inlineInk.strokes(N)), "the owner does not show its ink: it opens blank").toEqual(["p0"]);
 		expect.soft(inlineInk.pageIdOf(N), "the owner's record is not on its new id").toBe(Y);
-		expect.soft(r.onDisk(), "the owner's ink is left in the old id's file, which is the copy's now").toBeNull();
+		expect.soft(r.onDisk(), "the old id's file does not hold the owner's ink as it was").toEqual(["p0"]);
+		expect.soft(r.fake.files.get(FILE), "the old id's file is not under its name as it was").toBe(before);
 	} else {
 		expect.soft(editedFileIds(r), "a file landed under the owner's new id though its ink was not loaded").toEqual([]);
 		expect.soft(r.onDisk(), "the old id's file changed").toEqual(["p0"]);
 	}
 	// The copy opened now reads the old id, which is its own.
 	await inlineInk.ensureLoaded(C);
-	expect.soft(ids(inlineInk.strokes(C)), "the copy opened shows other ink than the old id's file holds with no delete").toEqual(ownerLoaded ? [] : ["p0"]);
+	expect.soft(ids(inlineInk.strokes(C)), "the copy opened shows other ink than the old id's file holds with no delete").toEqual(["p0"]);
 }
 
 describe.each([true, false])("pin: the owner edits its id value beside an unopened copy, no note deleted, its ink loaded: %s", (loaded) => {
 	it("the owner's ink is under its new id when loaded; the copy owns the old id", async () => {
 		const r = rig([N, C]);
-		await ownerAndUnopenedCopy(r, loaded, false);
+		const before = await ownerAndUnopenedCopy(r, loaded, false);
 		const moves = watchMove(r, []);
 
 		r.setId(N, Y);
@@ -399,19 +401,19 @@ describe.each([true, false])("pin: the owner edits its id value beside an unopen
 		await r.drain();
 		await r.drain();
 
-		await unopenedEnds(r, loaded, moves);
+		await unopenedEnds(r, loaded, moves, before);
 	});
 });
 
 describe.each(HEARD)("a locked second copy deleted with its id known %s, the copy left unopened", (heard) => {
 	it.each([true, false])("the owner's ink loaded: %s. The edit ends as with that copy never there", async (loaded) => {
 		const r = rig([N, C, D]);
-		await ownerAndUnopenedCopy(r, loaded, true);
+		const before = await ownerAndUnopenedCopy(r, loaded, true);
 		const moves = watchMove(r, []);
 
 		await editWith(r, heard, () => r.del(D, "app-start"));
 
-		await unopenedEnds(r, loaded, moves);
+		await unopenedEnds(r, loaded, moves, before);
 	});
 });
 

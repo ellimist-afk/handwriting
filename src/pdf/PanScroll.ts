@@ -10,7 +10,7 @@
  * forced layout over the whole viewer, and the pan branch made TWO of them
  * for every sample it walked.
  *
- * ALAN, 2026-09-05: "i was dragging with the mouse in pan mode earlier". A
+ * 2026-09-05: the lag was a MOUSE drag in pan mode. A
  * mouse delivers one sample per move, so the batch size was never the lever -
  * coalescing four samples into one write would have saved nothing on the
  * hardware that actually lagged. The READ is the lever, and it is per MOVE

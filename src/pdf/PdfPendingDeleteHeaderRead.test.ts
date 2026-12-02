@@ -153,12 +153,18 @@ describe("PDF pending deletion after a recreated path", () => {
     rejectSettled = reject;
    });
    const retirement = vi.spyOn(observed, "retireDeletedPath").mockImplementation(function (...args) {
+    // The claim write's wait, armed inside the retirement, runs on the fake clock.
+    if (mode === "same") vi.useFakeTimers();
     const result = original.apply(observed, args);
     void result.then(resolveSettled, rejectSettled);
     return result;
    });
    r.pdfStore.markDeletedPath("Lecture.pdf", { ...context, graceMs: 0 }, ["Lecture.pdf"]);
    await settled;
+   if (mode === "same") {
+    await vi.advanceTimersByTimeAsync(91_000);
+    vi.useRealTimers();
+   }
    await r.store.flush();
    expect(retirement).toHaveBeenCalledTimes(1);
    expect(retirement.mock.calls[0]![0]).toBe("Lecture.pdf");
@@ -207,6 +213,7 @@ describe("PDF pending deletion after a recreated path", () => {
     }
    }
   } finally {
+   vi.useRealTimers();
    r.pdfStore.cancelPendingDeletes();
    if (settled) await settled.catch(() => undefined);
    await r.store.flush();

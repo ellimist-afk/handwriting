@@ -21,6 +21,7 @@ import { tipModeHeld, releaseTipModes, repaintSurfaces, hideCursorSurfaces, endS
 import { rasterProbeLine } from "./RasterProbe";
 import { onInkReread } from "./InkEvents";
 import type { InkOverlayPlugin } from "./InkOverlay";
+import { tl } from "../i18n/tl";
 
 const sessionStartMs = Date.now();
 export let enabled = true;
@@ -168,8 +169,8 @@ export function refreshPenToolsAll(): void {
  * COMMITS, it does not drop. `finishActiveStroke()` ends the stroke exactly
  * as a lift does - the surface's own `penUp` commits the ink and stands the
  * strip chrome down - which is the ruling already settled for the other
- * teardown a writer hits mid-stroke (alan, 2026-09-04, on a window blur:
- * "alt tab mid stroke - sure make it consistent"). Turning the pen off is not
+ * teardown a writer hits mid-stroke (2026-09-04, on a window blur:
+ * alt-tab mid-stroke commits too, for consistency). Turning the pen off is not
  * a request to throw away the word being written, and a toggle that ate it
  * would be a worse bug than the one this feature fixes.
  *
@@ -183,8 +184,8 @@ export function refreshPenToolsAll(): void {
  * until its own up/cancel; blur and teardown use the default false.
  *
  * EVERY SURFACE, like the state itself. This walked `instances` alone while
- * the pen-off state was note-only; the owner's reversal ("why would you take
- * keyboard mode away from pdf") gave the pdf a gate of its own, and with it a
+ * the pen-off state was note-only; reversing that (the pdf keeps keyboard
+ * mode too) gave the pdf a gate of its own, and with it a
  * live stroke that has to end the same way. `instances` is the editor overlays
  * and nothing else, so the pdf half comes through `addStripSurface`'s
  * `onEndLiveStroke` - the same registry the reticle and strip fan-outs use,
@@ -555,7 +556,7 @@ export type CutSelectionOutcome =
  */
 export function copySelectionNotice(copied: number): string {
 	if (copied > 0) return `Handwriting: copied ${copied} stroke(s)`;
-	return "Handwriting: lasso some ink first";
+	return tl("Handwriting: lasso some ink first");
 }
 
 /**
@@ -580,8 +581,8 @@ export function copySelectionNoticeIsRoutine(copied: number): boolean {
  */
 export function cutSelectionNotice(outcome: CutSelectionOutcome): string {
 	if (outcome.kind === "cut") return `Handwriting: cut ${outcome.count} stroke(s)`;
-	if (outcome.kind === "empty") return "Handwriting: lasso some ink first";
-	return `Handwriting: copied ${outcome.count} stroke(s) but could not remove them - the lasso has been kept`;
+	if (outcome.kind === "empty") return tl("Handwriting: lasso some ink first");
+	return tl("Handwriting: copied {count} stroke(s) but could not remove them - the lasso has been kept", { count: outcome.count });
 }
 
 /**

@@ -144,9 +144,9 @@ declare module "./InkOverlay" {
 		// remainder folds into the pan here, which moves nothing on screen and leaves the page under the
 		// fingers that grabbed it. Every cancel site inherits it.
 		// Infinite Canvas ON keeps 3578f29e's drop, byte-identical.
-		// Alan direct, "yes fix it": BOTH SETTINGS. The fold is what keeps a page from
+		// BOTH SETTINGS, by direct decision. The fold is what keeps a page from
 		// jumping when an ease is cut, and that is as true with Infinite Canvas on as off; the earlier
-		// byte-identical rule is relaxed for this one site by his word. Everything else on the IC-on
+		// byte-identical rule is relaxed for this one site by that decision. Everything else on the IC-on
 		// path stays 3578f29e.
 		if (offset.x !== 0 || offset.y !== 0) {
 			this.viewportPan.x += offset.x; this.viewportPan.y += offset.y;
@@ -220,7 +220,7 @@ declare module "./InkOverlay" {
 	 * That recorder had exactly ONE caller - the canvas page view's ticker -
 	 * so every stroke drawn in a note reported `frame 0/0ms`. Not "the frames
 	 * were perfect": nothing ever measured them. It cost a flicker hunt the
-	 * one number that would have located it (alan, hardware, 2026-08-30).
+	 * one number that would have located it (hardware, 2026-08-30).
 	 *
 	 * Runs only between pen-down and pen-up, and does nothing per frame but
 	 * read a timestamp, so the latency path pays a rAF callback and no work.

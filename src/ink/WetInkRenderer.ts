@@ -604,9 +604,9 @@ export class WetInkRenderer {
 	 * is the entire visible mark. The pressure-aware wet ribbon now starts at
 	 * the width the committed ribbon will use, which may exceed the nib under
 	 * exp7; the contact dot is deliberately separate so that accepted line
-	 * starts do not silently enlarge Alan's accepted nib-sized taps.
+	 * starts do not silently enlarge the accepted nib-sized taps.
 	 *
-	 * The floor is the nib's own base width (Alan, 2026-09-02): a tap should
+	 * The floor is the nib's own base width (2026-09-02): a tap should
 	 * look like the nib, not like the start of a stroke. `baseWidth` is a
 	 * FULL width, so the floor on a half-width is `baseWidth / 2`; flooring
 	 * at `baseWidth` itself would draw every tap at twice the nib.

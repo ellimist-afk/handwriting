@@ -2,7 +2,7 @@
  * Measuring a rendered root's lines: the line sources each section registers, the text rows and character tops read
  * from the DOM, the top-level blocks, and the spans the ink is placed against.
  */
-import { type BlockBox, type BlockLines, type BlockRows, type BlockTable, type CachedSection, frontmatterOf, type LineSpans, spansFromCache, splitLines } from "./EmbedInkLines";
+import { type BlockBox, type BlockLines, type BlockRows, type BlockTable, type CachedSection, frontmatterOf, type KeptRun, type LineSpans, spansFromCache, splitLines } from "./EmbedInkLines";
 import { embedInkAnchor } from "./EmbedInkRoot";
 import { isNotColumn, queueReplace } from "./EmbedInk";
 import { isHeldLine } from "./EmbedInkMobileExport";
@@ -32,6 +32,21 @@ export const lineMemos = new WeakMap<HTMLElement, { text: string; lines: string[
 const lastBlockBoxes = new WeakMap<HTMLElement, BlockBox>();
 /** Each section's line height as last measured while it was attached: a detached section has no computed style. */
 const lastLineHeights = new WeakMap<HTMLElement, number>();
+
+/** Class of the box a print holds a kept run's room in: an in-flow svg, the last child of the block above the run. */
+export const ROOM_BOX_CLS = "handwriting-embed-ink-room";
+
+/** The height of the room boxes `el` holds as its own children, px: 0 outside a print. */
+function roomBoxHeight(el: HTMLElement): number {
+	const children = el.children as ArrayLike<Element> | undefined;
+	if (!children) return 0;
+	let h = 0;
+	for (let i = 0; i < children.length; i++) {
+		const c = children[i];
+		if (c?.classList?.contains(ROOM_BOX_CLS)) h += parseFloat(c.getAttribute("height") ?? "") || 0;
+	}
+	return h;
+}
 
 /** Remember a rendered section of `root` and where its lines come from. */
 export function recordLines(root: HTMLElement, el: HTMLElement, source: EmbedInkLineSource): void {
@@ -454,13 +469,20 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 		const boxOf = (): BlockBox | null => {
 			if (box !== undefined) return box;
 			const k = held ? held.blocks.indexOf(el) : -1;
-			if (held && k >= 0 && held.tops[k] !== undefined) return (box = { top: held.tops[k], height: el.offsetHeight });
+			// A room box a print added is the room's, not the block's.
+			if (held && k >= 0 && held.tops[k] !== undefined) {
+				const room = roomBoxHeight(el), below = held.tops[k + 1];
+				box = { top: held.tops[k], height: el.offsetHeight - room };
+				// A held room box's top: the held top of the block below, less the box.
+				if (room > 0 && below !== undefined) box.roomTop = below - room;
+				return box;
+			}
 			const top = topInRoot(root, el);
 			if (top === null) {
 				const last = lastBlockBoxes.get(el);
 				return (box = last ? { top: last.top - anchorTop, height: last.height } : null);
 			}
-			const at = { top, height: el.offsetHeight };
+			const at = { top, height: el.offsetHeight - roomBoxHeight(el) };
 			lastBlockBoxes.set(el, at);
 			return (box = { top: top - anchorTop, height: at.height });
 		};
@@ -479,6 +501,7 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 				return read;
 			},
 			lineHeight: () => lineHeightOf(root, el),
+			node: el,
 			rows: () => (rows !== undefined ? rows : (rows = rowsOf(el))),
 		};
 	};
@@ -528,4 +551,125 @@ export function measureSpans(root: HTMLElement, held?: HeldTops, left: () => num
 		return spansFromCache(cache, topBlocks(root, el), (b) => [b.tagName, b.firstElementChild?.tagName ?? null] as const, block);
 	}
 	return null;
+}
+
+/** A margin set on a block to keep a run of blank lines open: its property, the inline value it replaced, ours, how far it moved the block below, and whether the block had no style attribute before ours. */
+interface HeldRoom {
+	prop: "margin-bottom" | "margin-top";
+	prev: string;
+	ours: string;
+	shift: number;
+	bare: boolean;
+}
+
+/** Per root, each block carrying room for kept runs (`holdBlankRoom`): one room per margin, so the first block can hold two. */
+const rooms = new WeakMap<HTMLElement, Map<HTMLElement, HeldRoom[]>>();
+
+/** The line height a kept run's blank lines are laid out at: a paragraph's next to the run, else the root's. */
+function bodyLineHeight(root: HTMLElement, near: readonly (HTMLElement | undefined)[]): number {
+	for (const el of near) if (el && el.firstElementChild?.tagName === "P") return lineHeightOf(root, el);
+	return computedLineHeight(root);
+}
+
+/** How far a run's leading room moved `el`, the first block, down, px: 0 when it carries none. */
+export function leadRoomOf(root: HTMLElement, el: HTMLElement): number {
+	return rooms.get(root)?.get(el)?.find((r) => r.prop === "margin-top")?.shift ?? 0;
+}
+
+/** Whether any of `root`'s blocks carries room for a kept run. */
+export function holdsBlankRoom(root: HTMLElement): boolean {
+	return (rooms.get(root)?.size ?? 0) > 0;
+}
+
+/** The blocks of `root` whose bottom margin carries a kept run's room: each is the block above a run. */
+export function blocksAboveRuns(root: HTMLElement): HTMLElement[] {
+	const out: HTMLElement[] = [];
+	for (const [el, rs] of rooms.get(root) ?? []) if (rs.some((r) => r.prop === "margin-bottom")) out.push(el);
+	return out;
+}
+
+/** Give back every margin `root`'s blocks carry for kept runs, where it is still ours. */
+export function releaseBlankRoom(root: HTMLElement): void {
+	const held = rooms.get(root);
+	if (!held) return;
+	// While a print holds a run's room in a box, the room and its record stay until the print gives the box back.
+	for (const el of held.keys()) if (roomBoxHeight(el) > 0) return;
+	for (const [el, rs] of held) for (const r of rs) release(el, r);
+	rooms.delete(root);
+}
+
+function release(el: HTMLElement, r: HeldRoom): void {
+	if (el.style.getPropertyValue(r.prop) !== r.ours) return;
+	if (r.prev) el.style.setProperty(r.prop, r.prev);
+	else el.style.removeProperty(r.prop);
+	// A style attribute that only ours made goes with it.
+	if (r.bare && el.getAttribute("style") === "") el.removeAttribute("style");
+}
+
+/** Each kept run with its body line height; with `write`, the margin that lays it out at its editor height, and room no longer kept given back. */
+export function holdBlankRoom(root: HTMLElement, spans: LineSpans, kept: readonly KeptRun[], write: boolean): (KeptRun & { lineHeight: number })[] {
+	const out: (KeptRun & { lineHeight: number })[] = [];
+	const held = rooms.get(root) ?? new Map<HTMLElement, HeldRoom[]>();
+	const want = new Map<HTMLElement, Set<HeldRoom["prop"]>>();
+	// While a print holds a run's room in a box, nothing is laid again or given back: the box is the room until the print ends.
+	const lay = write && !spans.blocks.some((b) => b.node && roomBoxHeight(b.node) > 0);
+	for (const run of kept) {
+		const above = run.above >= 0 ? spans.blocks[run.above]?.node : undefined, below = spans.blocks[run.below]?.node;
+		if (!below || (run.above >= 0 && !above)) continue;
+		const lineHeight = bodyLineHeight(root, [above, below]);
+		if (!(lineHeight > 0)) continue;
+		out.push({ ...run, lineHeight });
+		const el = above ?? below;
+		let props = want.get(el);
+		if (!props) want.set(el, (props = new Set()));
+		props.add(above ? "margin-bottom" : "margin-top");
+		if (lay) layRoom(root, el, above ?? null, below, (run.to - run.from + 1) * lineHeight, held);
+	}
+	if (lay) {
+		for (const [el, rs] of held) {
+			const keep = rs.filter((r) => want.get(el)?.has(r.prop));
+			for (const r of rs) if (!keep.includes(r)) release(el, r);
+			if (keep.length > 0) held.set(el, keep);
+			else held.delete(el);
+		}
+		if (held.size > 0) rooms.set(root, held);
+		else rooms.delete(root);
+	}
+	return out;
+}
+
+/** Set `el`'s margin until `below`'s top is `gap` px under `above`'s bottom (under where it sits with no room, for no `above`). */
+function layRoom(root: HTMLElement, el: HTMLElement, above: HTMLElement | null, below: HTMLElement, gap: number, held: Map<HTMLElement, HeldRoom[]>): void {
+	const prop = above ? "margin-bottom" : "margin-top";
+	let rs = held.get(el) ?? [];
+	let r = rs.find((x) => x.prop === prop);
+	if (r && el.style.getPropertyValue(r.prop) !== r.ours) {
+		release(el, r);
+		rs = rs.filter((x) => x !== r);
+		if (rs.length > 0) held.set(el, rs);
+		else held.delete(el);
+		r = undefined;
+	}
+	const start = topInRoot(root, below);
+	if (start === null) return;
+	const base = above ? null : start - (r?.shift ?? 0);
+	// A few passes, for margins that collapse with the block's children.
+	for (let pass = 0; pass < 4; pass++) {
+		const top = topInRoot(root, below);
+		const from = above ? topInRoot(root, above) : base;
+		if (top === null || from === null) return;
+		const miss = gap - (top - (above ? from + above.offsetHeight : from));
+		if (Math.abs(miss) < 0.5) break;
+		const now = r ? parseFloat(r.ours) : parseFloat(el.ownerDocument.defaultView?.getComputedStyle(el).getPropertyValue(prop) ?? "") || 0;
+		const ours = `${Math.max(0, now + miss).toFixed(2)}px`;
+		if (!r) {
+			r = { prop, prev: el.style.getPropertyValue(prop), ours, shift: 0, bare: rs[0]?.bare ?? el.getAttribute("style") === null };
+			held.set(el, (rs = [...rs, r]));
+		}
+		el.style.setProperty(prop, ours);
+		// Ours is the margin as the style reads it back ("144.00px" reads "144px").
+		r.ours = el.style.getPropertyValue(prop);
+	}
+	const end = topInRoot(root, below);
+	if (r && end !== null) r.shift += end - start;
 }

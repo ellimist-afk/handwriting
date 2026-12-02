@@ -3,7 +3,7 @@
  * delete-all capture and its checks, and the lookups by page id and history identity. They are methods of InlineInkStore, installed on
  * its prototype when InlineInkStore.ts loads.
  */
-import { InkStroke } from "../ink/Stroke";
+import { InkStroke, settleLineAnchors } from "../ink/Stroke";
 import { emptyPage, PageData, parsePage, serializePage } from "../model/PageData";
 import { notifyInkChanged } from "./InkEvents";
 import { installMethods } from "./InstallMethods";
@@ -12,6 +12,7 @@ import { firstReadMerge, groupChangedHere, healOwedMerge } from "./InlineInkStor
 import { isOpaqueAttachment } from "./InkAttachments";
 import { takeColumnRef } from "../ink/ColumnRef";
 import { choicesKeyOf, inkFingerprint, type InlineDeleteCapture, type InlineDeleteReadiness, type InlineDeleteTarget, type NoteRecord, PARSER_INVENTED_STROKE_FIELDS, type InlineInkStore } from "./InlineInkStore";
+import { tl } from "../i18n/tl";
 
 declare module "./InlineInkStore" {
 	interface InlineInkStore {
@@ -25,6 +26,7 @@ declare module "./InlineInkStore" {
 		adoptSidecar(rec: NoteRecord, id: string): Promise<boolean>;
 		captureHistoryIdentity(path: string): symbol;
 		pathForHistoryIdentity(identity: symbol): string | null;
+		renewHistoryIdentity(path: string): void;
 		pageIdOf(path: string): string | null;
 		pathForPageId(pageId: string): string | null;
 		isDamagedLocked(path: string): boolean;
@@ -32,6 +34,7 @@ declare module "./InlineInkStore" {
 		captureDeleteAll(path: string): InlineDeleteCapture | null;
 		currentMatchesCapture(capture: InlineDeleteCapture): boolean;
 		backupMatchesCapture(capture: InlineDeleteCapture, page: PageData, raw?: unknown): boolean;
+		backupDiffersInAnchorsOnly(capture: InlineDeleteCapture, page: PageData, raw?: unknown): boolean;
 		throughCodec(capture: InlineDeleteCapture): unknown[] | null;
 		isHandwritingPage(path: string): boolean;
 	}
@@ -138,6 +141,12 @@ function inventedFieldsIn(raw: unknown): Map<string, Set<string>> | null {
 		out.set(id, invented);
 	}
 	return out;
+}
+
+/** A copy of the stroke without its line anchor. */
+function withoutAnchor(stroke: InkStroke): InkStroke {
+	const { lineAnchor: _anchor, ...rest } = stroke;
+	return rest;
 }
 
 /** One compared stroke with `drop`'s fields removed from it. */
@@ -315,7 +324,15 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 		const shownBefore = unloaded ? JSON.stringify(rec.attachments ?? []) : null;
 		let changed = await this.trackLoad(rec, async () => {
 			const before = inkFingerprint(rec.strokes);
-			const c = await this.adoptSidecar(rec, id);
+			let c: boolean;
+			try {
+				c = await this.adoptSidecar(rec, id);
+			} catch (err) {
+				// A read that threw holds the note, as a rejected load does; the caller still sees the throw.
+				this.holdUnreadQuietly(rec);
+				rec.load = "yes";
+				throw err;
+			}
 			rec.load = "yes";
 			// A valid empty repair can remove cached ink. Joining viewers may
 			// already have painted that cache, so deletion must request paint
@@ -335,8 +352,8 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 			// re-arms, and the note starts fresh. That is not a repair.
 			if (told) this.host.notify(
 				rec.lastAdoptFound
-					? "Handwriting: this note's ink file is readable again. The saved ink is restored and saving is back on."
-					: "Handwriting: this note's damaged ink file is gone. The note starts fresh, and saving is back on."
+					? tl("Handwriting: this note's ink file is readable again. The saved ink is restored and saving is back on.")
+					: tl("Handwriting: this note's damaged ink file is gone. The note starts fresh, and saving is back on.")
 			);
 			// A duplicate lock's clear that could not read the file owes its merge and its write rule to this read. With no page
 			// loaded before, the read merged the groups already: only the write rule is owed.
@@ -394,9 +411,7 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 			}
 			this.noteOnce(
 				rec,
-				"Handwriting cannot read the saved ink for this note (" +
-					(result.damagedPath ?? ".handwriting/" + id + ".json") +
-					"). The file has not been overwritten. New ink on this note will not be saved until that file is repaired, restored from a backup or sync copy, or removed."
+				tl("Handwriting cannot read the saved ink for this note ({damagedPath}). The file has not been overwritten. New ink on this note will not be saved until that file is repaired, restored from a backup or sync copy, or removed.", { damagedPath: result.damagedPath ?? ".handwriting/" + id + ".json" })
 			);
 			return false;
 		}
@@ -605,6 +620,12 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 		return null;
 	}
 
+	/** The note's record takes a new identity: every ink step recorded on it so far resolves to nothing. */
+	function renewHistoryIdentity(this: InlineInkStore, path: string): void {
+		const rec = this.byPath.get(path);
+		if (rec) rec.historyIdentity = Symbol("inline ink history");
+	}
+
 	/** The page id the session knows for this note (post-load/claim), if any. */
 	function pageIdOf(this: InlineInkStore, path: string): string | null {
 		return this.byPath.get(path)?.pageId ?? null;
@@ -726,6 +747,8 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 	function captureDeleteAll(this: InlineInkStore, path: string): InlineDeleteCapture | null {
 		const rec = this.byPath.get(path);
 		if (!rec || !rec.pageId) return null;
+		// Line anchors as a write leaves them, so the codec's fold changes nothing after this.
+		settleLineAnchors();
 		const unknown = rec.basePage?.unknownByObject ?? {};
 		const targets: InlineDeleteTarget[] = rec.strokes.map((s) => ({
 			stroke: deepCopy(s),
@@ -826,6 +849,16 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 		});
 	}
 
+	/** True when `page` fails the backup check and passes it with every stroke's line anchor set aside on both sides. */
+	function backupDiffersInAnchorsOnly(this: InlineInkStore, capture: InlineDeleteCapture, page: PageData, raw?: unknown): boolean {
+		if (this.backupMatchesCapture(capture, page, raw)) return false;
+		const bare = {
+			...capture,
+			targets: capture.targets.map((t) => ({ stroke: withoutAnchor(t.stroke), unknown: t.unknown })),
+		};
+		return this.backupMatchesCapture(bare, { ...page, strokes: page.strokes.map(withoutAnchor) }, raw);
+	}
+
 	/** The capture as the ordinary persisted codec would have written it. */
 	function throughCodec(this: InlineInkStore, capture: InlineDeleteCapture): unknown[] | null {
 		try {
@@ -871,6 +904,7 @@ export function installInlineInkStoreLoad(proto: InlineInkStore): void {
 		adoptSidecar,
 		captureHistoryIdentity,
 		pathForHistoryIdentity,
+		renewHistoryIdentity,
 		pageIdOf,
 		pathForPageId,
 		isDamagedLocked,
@@ -878,6 +912,7 @@ export function installInlineInkStoreLoad(proto: InlineInkStore): void {
 		captureDeleteAll,
 		currentMatchesCapture,
 		backupMatchesCapture,
+		backupDiffersInAnchorsOnly,
 		throughCodec,
 		isHandwritingPage,
 	});

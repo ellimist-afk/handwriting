@@ -12,6 +12,7 @@ import { snapReplaceOp } from "./InkHistory";
 import { beginUndoWindow, isUndoRedoKey, registerUndoTraceView, unregisterUndoTraceView } from "../diag/UndoHistoryTrace";
 import { installMethods } from "./InstallMethods";
 import { cutSelectionNotice, cutSelectionNoticeIsRoutine, inlineInk, peelInkEscapeFloor, type InkOverlayPlugin } from "./InkOverlay";
+import { tl } from "../i18n/tl";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -70,7 +71,7 @@ declare module "./InkOverlay" {
 		// nib it returns to is the one that was already chosen.
 		if (peelInkEscapeFloor(event)) return true;
 		// Ctrl/Cmd+C and X act on lassoed INK while any is selected: that is
-		// what a lasso means everywhere else (orion 2026-08-26: ctrl+c after
+		// what a lasso means everywhere else (2026-08-26: ctrl+c after
 		// a lasso copied nothing, and a stale ink clipboard pasted a page).
 		// Mod-V stays the editor's - pasting text with nothing selected is
 		// normal, so ink paste keeps its command and its strip button.
@@ -136,7 +137,7 @@ declare module "./InkOverlay" {
 		if (!markerIsCurrent(text)) {
 			// A marker outliving the ink it named: a clipboard manager
 			// replaying an entry from a previous run of the app.
-			new Notice("Handwriting: that ink was copied before the app restarted");
+			new Notice(tl("Handwriting: that ink was copied before the app restarted"));
 			return true;
 		}
 		const n = this.pasteInkHere();

@@ -48,7 +48,7 @@ export const PINCH_GIVE = 1.1;
  */
 export function clampPinchScale(scale: number, floor = MIN_PINCH_SCALE, preview = false): number {
  const ceiling = preview ? MAX_PINCH_SCALE * PINCH_GIVE : MAX_PINCH_SCALE;
- // The cap side only: the floor is Alan's 10 percent rule and Fit's own territory; a preview
+ // The cap side only: the floor is the 10 percent rule and Fit's own territory; a preview
  // never paints under it. `preview` widens the ceiling alone.
  const bottom = MIN_PINCH_SCALE;
  const min = validCameraScale(floor) ? Math.min(bottom, floor) : bottom;
@@ -92,7 +92,7 @@ export function fitInkBounds(g:{bounds:InkFitBounds|null; viewportWidthScreen:nu
  * start times the spread ratio, never accumulated step to step, so a pinch out
  * and back lands exactly where it began.
  *
- * Below the floor zoom-out is locked (Alan 2026-09-14): only Fit commits under
+ * Below the floor zoom-out is locked (2026-09-14): only Fit commits under
  * ten percent, and from there a gesture may zoom in but not back out, so its
  * own reference scale is the lower bound until a commit reaches the floor.
  */

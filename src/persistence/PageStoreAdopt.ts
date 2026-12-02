@@ -7,16 +7,41 @@ import { ensureFolder } from "./InkFolder";
 import { PageData, parsePage, serializePage } from "../model/PageData";
 import { installMethods } from "../inline/InstallMethods";
 import { ADOPTED_BY_KEY, contentStamp, EXACT_OUTGOING_KEY, type ExternalAdoptionPrep, folderOf, outgoingDiverges, type PreparedExternalAdoption, stripJson, type PageStore } from "./PageStore";
+import { endReadMarks, oweReloadRead } from "./PageStoreWrite";
 
 declare module "./PageStore" {
 	interface PageStore {
 		preserve(pageId: string): Promise<string | null>;
-		prepareExternalAdoption(pageId: string, outgoing: PageData, expectedSurface?: "inline" | "pdf"): Promise<ExternalAdoptionPrep>;
+		prepareExternalAdoption(pageId: string, outgoing: PageData, expectedSurface?: "inline" | "pdf" | "slides", again?: boolean): Promise<ExternalAdoptionPrep>;
 		acceptExternalAdoption(prepared: PreparedExternalAdoption): void;
 		preserveAdoptionPair(pageId: string, final: string, outgoing: PageData, incomingStamp: string, incomingText: string): Promise<{ outgoingPath: string; incomingPath: string; reused: boolean }>;
 		reuseAdoptionPair(pageId: string, key: string, outgoingText: string, incomingText: string): Promise<{ outgoingPath: string; incomingPath: string; reused: true } | null>;
 		writeAdoptionPair(pageId: string, final: string, key: string, outgoingText: string, incomingText: string, outgoing: PageData): Promise<{ outgoingPath: string; incomingPath: string; reused: false }>;
 	}
+	interface PreparedExternalAdoption {
+		/** A newer build's file, prepared for the slides caller only; the deck reads it under its lock. */
+		readonly futureVersion?: number;
+	}
+}
+
+/** The baseline at a deck's first pair step's hold, per page: the same reload's second step puts it back. */
+type Baseline = { readonly mtime: number | undefined; readonly hash: string | undefined };
+const heldBaselines = new WeakMap<PageStore, Map<string, Baseline>>();
+function holdBaseline(store: PageStore, pageId: string): void {
+	let held = heldBaselines.get(store);
+	if (!held) heldBaselines.set(store, (held = new Map<string, Baseline>()));
+	held.set(pageId, { mtime: store.knownMtime.get(pageId), hash: store.knownHash.get(pageId) });
+}
+function takeHeldBaseline(store: PageStore, pageId: string): Baseline | undefined {
+	const held = heldBaselines.get(store)?.get(pageId);
+	heldBaselines.get(store)?.delete(pageId);
+	return held;
+}
+function putBaseline(store: PageStore, pageId: string, b: Baseline): void {
+	if (b.mtime === undefined) store.knownMtime.delete(pageId);
+	else store.knownMtime.set(pageId, b.mtime);
+	if (b.hash === undefined) store.knownHash.delete(pageId);
+	else store.knownHash.set(pageId, b.hash);
 }
 
 /**
@@ -106,6 +131,9 @@ function adoptionToken(): string {
 				await ensureFolder(adapter, this.trashDirOf(final));
 				const to = await this.freeTrashPath(pageId, folderOf(final), "wipe");
 				await adapter.write(to, serializePage(queued));
+				// On the device before the caller wipes the note (flushToDisk).
+				const flushed = this.flushToDisk(to);
+				if (flushed) await flushed;
 				dest = to;
 				return;
 			}
@@ -124,6 +152,9 @@ function adoptionToken(): string {
 			const text = await adapter.read(final);
 			const to = await this.freeTrashPath(pageId, folderOf(final), "wipe");
 			await adapter.write(to, text);
+			// On the device before the caller wipes the note (flushToDisk).
+			const flushed = this.flushToDisk(to);
+			if (flushed) await flushed;
 			dest = to;
 		};
 		// Ride the write chain so the copy can't interleave with a save, but
@@ -168,27 +199,49 @@ function adoptionToken(): string {
 	async function prepareExternalAdoption(this: PageStore,
 		pageId: string,
 		outgoing: PageData,
-		expectedSurface: "inline" | "pdf" = "inline"
+		expectedSurface: "inline" | "pdf" | "slides" = "inline",
+		again = false
 	): Promise<ExternalAdoptionPrep> {
 		const adapter = this.app.vault.adapter;
 		// On the page's own write chain: the artifacts must not interleave with
 		// a save, and the live file must not be rewritten under the capture.
 		return await this.chain(pageId, async (): Promise<ExternalAdoptionPrep> => {
+			// A deck's hold: a first step keeps the baseline; the same reload's second step puts it back.
+			const before = expectedSurface === "slides" ? takeHeldBaseline(this, pageId) : undefined;
+			const held = <T>(prep: T): T => {
+				if (expectedSurface !== "slides") return prep;
+				if (!again) {
+					holdBaseline(this, pageId);
+					oweReloadRead(this, pageId);
+					return prep;
+				}
+				if (before) putBaseline(this, pageId, before);
+				return prep;
+			};
 			const final = await this.resolvePath(pageId);
 			if (!(await adapter.exists(final))) {
-				return { kind: "unavailable", why: "no live sidecar", reason: "no-live-sidecar" };
+				return held({ kind: "unavailable", why: "no live sidecar", reason: "no-live-sidecar" });
 			}
 			// Stat BEFORE the read, for the reason `load` states: a stamp taken
 			// after the bytes can record an mtime that belongs to a revision
 			// this never saw.
 			const st = await adapter.stat(final).catch(() => null);
-			const incomingText = await adapter.read(final);
+			let incomingText: string;
+			try {
+				incomingText = await adapter.read(final);
+			} catch (err) {
+				// An open presentation reads a thrown file itself, so its hold is the one a thrown read has.
+				if (expectedSurface !== "slides") throw err;
+				return held({ kind: "unavailable", why: "the incoming revision could not be read", reason: "incoming-unusable" });
+			}
 			const incomingStamp = contentStamp(incomingText);
 			const parsed = parsePage(incomingText, pageId);
 			const surfaceMatches = parsed.data.surface === expectedSurface;
+			// A newer build's file is prepared for an open presentation alone: its pair first, then its lock.
+			const newerKept = expectedSurface === "slides" && parsed.futureVersion !== undefined;
 			if (
 				parsed.damaged ||
-				parsed.futureVersion !== undefined ||
+				(parsed.futureVersion !== undefined && !newerKept) ||
 				!surfaceMatches
 			) {
 				// Damage, a newer schema and a legacy canvas page are not adopted
@@ -199,11 +252,11 @@ function adoptionToken(): string {
 				// `<id>.conflict-<mtime>.json` before writing this device's page,
 				// and fix ink de-sync lists that copy as a fork
 				// (`scanForForks`).
-				return {
+				return held({
 					kind: "unavailable",
 					why: "the incoming revision is not a clean inline page",
 					reason: "incoming-unusable",
-				};
+				});
 			}
 			// The artifact carries its own unrounded capture; see
 			// EXACT_OUTGOING_KEY. The dedup key is taken from these bytes, so a
@@ -214,9 +267,12 @@ function adoptionToken(): string {
 			// A pair only when the incoming revision would lose something the
 			// outgoing one holds. An ordinary sync, where the other device only
 			// added, writes nothing and records no fork.
-			const pair = outgoingDiverges(outgoing, parsed.data)
-				? await this.preserveAdoptionPair(pageId, final, outgoing, incomingStamp, incomingText)
-				: null;
+			let pair: { outgoingPath: string; incomingPath: string; reused: boolean } | null = null;
+			try {
+				if (outgoingDiverges(outgoing, parsed.data)) pair = await this.preserveAdoptionPair(pageId, final, outgoing, incomingStamp, incomingText);
+			} catch (err) {
+				throw held(err);
+			}
 			// REVALIDATE THE CAPTURED GENERATION after the awaited I/O. A third
 			// revision can have landed while the artifacts were being written.
 			// Everything already written STAYS - it is ink, and it is complete -
@@ -224,7 +280,7 @@ function adoptionToken(): string {
 			// so the newer one is still there for the next poll to find.
 			const after = await adapter.read(final).catch(() => null);
 			if (after === null || contentStamp(after) !== incomingStamp) {
-				return { kind: "stale", why: "a newer external revision arrived during preservation" };
+				return held({ kind: "stale", why: "a newer external revision arrived during preservation" });
 			}
 			// The synced copy being adopted may have displaced a local file this
 			// device wrote before it arrived. Adoption writes nothing live, so
@@ -246,6 +302,7 @@ function adoptionToken(): string {
 					// suppress a real change.
 					mtime: st?.mtime ?? 0,
 					stamp: incomingStamp,
+					...(newerKept ? { futureVersion: parsed.futureVersion } : {}),
 				},
 			};
 		});
@@ -261,6 +318,8 @@ function adoptionToken(): string {
 	 * the in-flight-write loss worked.
 	 */
 	function acceptExternalAdoption(this: PageStore, prepared: PreparedExternalAdoption): void {
+		takeHeldBaseline(this, prepared.pageId);
+		endReadMarks(this, prepared.pageId);
 		this.knownMtime.set(prepared.pageId, prepared.mtime);
 		this.knownHash.set(prepared.pageId, prepared.stamp);
 		// The live bytes were composed by ANOTHER device, so no in-process

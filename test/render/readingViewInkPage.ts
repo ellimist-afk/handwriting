@@ -22,11 +22,14 @@
  * Every case paints one horizontal stroke and returns its painted centre and the y it should be painted at, page px.
  */
 import { attachEmbedInkOnceReady, initEmbedInkColumnWidth, initEmbedInkRefresh, teardownEmbedInk } from "../../src/inline/EmbedInk";
+import { ROOM_BOX_CLS } from "../../src/inline/EmbedInkMeasure";
 import { aboveOf, lineKey, newAboveRun } from "../../src/inline/LineAnchor";
 import type { InkStroke } from "../../src/ink/Stroke";
 import { installObsidianDom } from "./obsidianDom";
 
 installObsidianDom();
+// Obsidian gives SVG elements setCssStyles too; the print layer's room box calls it.
+SVGElement.prototype.setCssStyles ??= HTMLElement.prototype.setCssStyles;
 
 /** Long enough to wrap onto a second rendered line in every view here (a 700 px column, 16 px text), not a third. */
 const WRAPS = "a line long enough to wrap onto a second rendered line in each of the views, so its block's lines are not of one height";
@@ -110,12 +113,17 @@ function blockHtml(line: number): string {
  * of a paragraph whose lines flow together by the rendered row its first character sits on, counted from the
  * paragraph's first character in line heights; the even share by the estimate.
  */
+/** The height of the room boxes a print folds into this block, read off the boxes; 0 before a print. */
+function roomIn(el: HTMLElement): number {
+	return Array.from(el.querySelectorAll(`svg.${ROOM_BOX_CLS}`)).reduce((h, b) => h + b.getBoundingClientRect().height, 0);
+}
+
 function wanted(c: InkCase, el: HTMLElement): number {
 	const r = el.getBoundingClientRect();
 	const lh = parseFloat(getComputedStyle(el.firstElementChild ?? el).lineHeight);
 	if (c.rule === "top") return r.top + c.off;
 	if (c.rule === "above") return r.top - lh + c.off;
-	if (c.rule === "below") return r.bottom + c.off;
+	if (c.rule === "below") return r.bottom - roomIn(el) + c.off;
 	if (c.rule === "share") return estimated(c, el);
 	if ("item" in c.rule) return el.querySelectorAll("li")[c.rule.item]!.getBoundingClientRect().top + c.off;
 	if ("row" in c.rule) {

@@ -59,6 +59,7 @@ import { installPdfBand, OVERLAY_CLASS } from "./PdfInkBand";
 import { installPdfInkBind } from "./PdfInkBind";
 import { installPdfInkPenPath } from "./PdfInkPenPath";
 import { installPdfInkCommit } from "./PdfInkCommit";
+import { tl } from "../i18n/tl";
 
 /**
  * Which strokes an undo's `remove` actually took, keyed by the op's stroke
@@ -178,7 +179,7 @@ export type SnipResult =
  * constant in page points and the ink obeys the page rather than the pane.
  * Dividing by the LIVE scale instead made every stroke the same number of css
  * px whatever the zoom - draw at 3x and the line was a third of a nib on the
- * page, invisible again the moment you zoomed back out (alan, hardware,
+ * page, invisible again the moment you zoomed back out (hardware,
  * 2026-09-04).
  *
  * 2 is chosen so an ordinary view lands where 2026-08-29 asked it to: a
@@ -310,7 +311,7 @@ export interface Attached {
  * wet canvas is append-only. The note surface has had this split since the
  * smoothing landed; without it the line here only advanced when the NEXT
  * sample settled a segment - one visible straight jump per sample, which at
- * mouse rates reads as jagged (alan, 2026-08-30).
+ * mouse rates reads as jagged (2026-08-30).
  */
 export interface WetPair {
 	wetCanvas: HTMLCanvasElement;
@@ -498,9 +499,15 @@ export class PdfInkController {
 	 * The reticle keys off this: under a real pen the hand is its own marker
 	 * and the dot is hidden at contact, but a mouse has nothing at the nib -
 	 * hiding the dot at click handed the system arrow back mid-stroke, which
-	 * read as the reticle giving up (alan, 2026-08-30).
+	 * read as the reticle giving up (2026-08-30).
 	 */
 	mouseStroke = false;
+
+	/** Shape snap: the live stroke is a pen's, and where (sample px) and when (event clock) it last moved over SNAP_HOLD_PX. */
+	snapPen = false;
+	snapMoveT = 0;
+	snapMoveX = 0;
+	snapMoveY = 0;
 
 	/**
 	 * The last pen-down, as every number that went into placing it - kept so
@@ -643,7 +650,7 @@ export class PdfInkController {
 	 * canvas and the first sample went straight to `appendPoint`, so the wet
 	 * renderer's per-stroke decisions were stuck at their initialisers - the
 	 * centerline smoothed forever while the commit followed the setting
-	 * (Alan, on a PDF with Ink smoothing off, 2026-09-02), and the shaped
+	 * (on a PDF with Ink smoothing off, 2026-09-02), and the shaped
 	 * width law it is dressed for never once ran.
 	 */
 	wetBegun = false;
@@ -744,6 +751,8 @@ export class PdfInkController {
 	mounted = false;
 	/** A live op has been applied and not yet written. See OpMode. */
 	liveDirty = false;
+	/** Whether the document's file holds this stroke with a tool this build does not know; set by PdfClaims. */
+	unknownTool: (id: string) => boolean = () => false;
 
 	constructor(
 		readonly root: HTMLElement,
@@ -858,13 +867,13 @@ export class PdfInkController {
 			// The find bar and form fields are inside this pane, and the ink
 			// has no place in them. Say where it goes instead of pasting it
 			// onto a page the user was not looking at.
-			this.notify("Handwriting: ink pastes on the page, not in a text field");
+			this.notify(tl("Handwriting: ink pastes on the page, not in a text field"));
 			return;
 		}
 		if (!markerIsCurrent(text)) {
 			// A marker outliving the ink it named: a clipboard manager
 			// replaying an entry from a previous run of the app.
-			this.notify("Handwriting: that ink was copied before the app restarted");
+			this.notify(tl("Handwriting: that ink was copied before the app restarted"));
 			return;
 		}
 		// The command's own path, with its own gates and notices.

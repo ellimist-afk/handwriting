@@ -24,7 +24,7 @@ describe("recording dot follows the switch (audit 142)", () => {
 
 describe("delivery callbacks check the epoch (audit 141)", () => {
 	it("each pen-trace modal captures the epoch and ends the recording only through it", () => {
-		const opens = [...source.matchAll(/new DiagnosticTextModal\(\s*this\.app,\s*"Handwriting pen trace/g)];
+		const opens = [...source.matchAll(/new DiagnosticTextModal\(\s*this\.app,\s*tl\("Handwriting pen trace/g)];
 		expect(opens).toHaveLength(2);
 		for (const m of opens) {
 			const from = m.index ?? 0;

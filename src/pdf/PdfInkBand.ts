@@ -354,7 +354,7 @@ function turnToPaint(turn: ViewTurn | null, known: { wPt: number; hPt: number } 
  * under one device pixel per css pixel, and the ink was rasterised below
  * screen resolution and stretched. pdf.js's own page canvas has a much larger
  * budget, so the page stayed sharp underneath and only the ink went soft
- * ("at max zoom, pretty blurry still" - alan, hardware, 2026-09-04).
+ * (still blurry at max zoom - hardware, 2026-09-04).
  *
  * The canvases now cover a BAND (see `PageBand`), whose area is bounded by
  * the viewport instead of by the zoom, so this number stops being reached in

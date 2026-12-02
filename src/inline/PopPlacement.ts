@@ -21,7 +21,7 @@ export type PopFlip = "up" | "down";
 /**
  * A pop hangs UNDER the strip everywhere except a bottom anchor, where under
  * the strip is off the glass: a slider dropped downward from a strip already
- * at the screen's edge opened into the edge (alan, 2026-08-31, on a
+ * at the screen's edge opened into the edge (2026-08-31, on a
  * bottom-corner strip). Bottom anchors open upward instead.
  *
  * Keyed on the row alone. The middle row has room below and follows the normal

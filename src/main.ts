@@ -118,8 +118,8 @@ export function penToggleNoticeText(on: boolean): string {
 /**
  * One toggle's Notice, rewritten on every press instead of stacked.
  *
- * Alan, hardware report: "when spamming the toast for keyboard doesnt have
- * the current state last". Obsidian Notices queue, and each one runs its own
+ * Hardware report: pressed fast, the keyboard toggle's toasts did not end on
+ * the current state. Obsidian Notices queue, and each one runs its own
  * timeout - so five quick presses of the keyboard button left five toasts on
  * screen that expire in the order they were created, and the OLDEST one is
  * the last still standing, naming a state the pen has not been in for four
@@ -186,9 +186,8 @@ function ownedNotice(): (message: string) => void {
  * lasso, insert space and pan - that already share `tipModeOffNotice` for
  * their OFF wording and now share this for how the toast behaves under a
  * spammed button; and `mouse-ink-toggle`, which is not a strip button but is
- * the same defect shape (Alan: "when spamming the toast for keyboard doesnt
- * have the current state last" describes this toggle just as well - it is a
- * hotkey, and a hotkey spams faster than a finger). Six separate slots, not
+ * the same defect shape (the report above describes this toggle just as well
+ * - it is a hotkey, and a hotkey spams faster than a finger). Six separate slots, not
  * one shared: pressing Mouse and then Pen must read as two different pieces
  * of news, not one toggle's stale repeat of the other.
  */
@@ -224,8 +223,8 @@ export function hideOwnedNotices(): void {
 	 *     finish, with the pdf half riding the strip registry.
  *   - the pen UI on the ON side unconditionally, the rule every tool command
  *     follows, and it matters most here because the strip is the way BACK.
- *     OFF raises it only once a real pen has been seen on this device (alan,
- *     "and hide") - `shouldRaiseStripOnPenOff` is `penHardwareSeen`, not
+ *     OFF raises it only once a real pen has been seen on this device -
+ *     `shouldRaiseStripOnPenOff` is `penHardwareSeen`, not
  *     `penSeenThisSession`, and PenToolsMode.ts says why.
  *   - OFF strands a hover reticle exactly as mouse ink going off does: no
  *     further hover samples will arrive to redraw from, so the ring and

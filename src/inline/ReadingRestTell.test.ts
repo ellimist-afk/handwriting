@@ -27,6 +27,8 @@ import HandwritingPlugin from "../main";
 import { InkOverlayPlugin } from "./InkOverlay";
 import { inlineInk } from "./InkOverlayRegistry";
 import { embedInkChanged, initEmbedInkAttachments, onEmbedInkLinesMoved, teardownEmbedInk } from "./EmbedInk";
+import type { LineSpans } from "./EmbedInkLines";
+import { holdBlankRoom } from "./EmbedInkMeasure";
 import { onInkChanged } from "./InkEvents";
 import { emptyPage } from "../model/PageData";
 import { computeBBox, type InkStroke, type LineAnchor } from "../ink/Stroke";
@@ -226,15 +228,19 @@ describe("a note's views repaint when its line source moves", () => {
 		return { process: callbacks[0]!, fire: (path: string) => { for (const fn of changed) fn({ path, extension: "md" }, "", { frontmatter: {}, sections: [] }); } };
 	}
 
-	/** A Reading view section of `path`, its child loaded. Answers the child, to unload. */
-	function readingSection(process: Callback, path: string): Child {
+	/** What a cell sees of a Reading view's root: each selector it is asked, and the root itself. */
+	type SectionView = { asked: string[]; root?: HTMLElement };
+
+	/** A Reading view section of `path`, its child loaded; `view`, when given, hears its root. Answers the child, to unload. */
+	function readingSection(process: Callback, path: string, view?: SectionView): Child {
 		const root = {
 			isConnected: true, parentElement: null, ownerDocument: { defaultView: window },
 			classList: { contains: (name: string) => name === "markdown-preview-view" },
 			style: { position: "", removeProperty: noop },
-			querySelector: () => null, getAttribute: () => null, setAttribute: noop, removeAttribute: noop,
+			querySelector: (sel: string) => (view?.asked.push(sel), null), getAttribute: () => null, setAttribute: noop, removeAttribute: noop,
 			closest(sel: string): unknown { return sel === ".markdown-preview-view" ? root : null; },
 		};
+		if (view) view.root = root as unknown as HTMLElement;
 		const section = { isConnected: true, parentElement: root, classList: classes,
 			ownerDocument: { defaultView: window, body: doc.body },
 			closest(sel: string): unknown { return sel === ".markdown-preview-view" ? root : null; } };
@@ -273,6 +279,62 @@ describe("a note's views repaint when its line source moves", () => {
 		told.mockClear();
 		fire("plain.md");
 		expect(told).not.toHaveBeenCalled();
+	});
+
+	/** Two paragraph blocks in `root`, 24 px lines, and a three-line run between them laid open as a placement lays it. Answers the block above. */
+	function holdRoomIn(root: HTMLElement): HTMLElement {
+		const win = { getComputedStyle: () => ({ lineHeight: "24px", fontSize: "16px", getPropertyValue: () => "0px" }) };
+		const block = (top: number) => {
+			const props = new Map<string, string>();
+			return { offsetParent: root, offsetTop: top, offsetHeight: 24, ownerDocument: { defaultView: win },
+				firstElementChild: { tagName: "P", ownerDocument: { defaultView: win } },
+				getAttribute: (name: string) => (name === "style" && props.size > 0 ? "set" : null),
+				removeAttribute: () => props.clear(),
+				style: { getPropertyValue: (p: string) => props.get(p) ?? "", setProperty: (p: string, v: string) => { props.set(p, v); },
+					removeProperty: (p: string) => { props.delete(p); } } } as unknown as HTMLElement;
+		};
+		const above = block(0), below = block(40);
+		const spans: LineSpans = { lines: [], skip: [], blocks: [
+			{ lineStart: 0, lineEnd: 0, node: above, box: () => null, lineHeight: () => 24 },
+			{ lineStart: 4, lineEnd: 4, node: below, box: () => null, lineHeight: () => 24 },
+		] };
+		holdBlankRoom(root, spans, [{ from: 1, to: 3, above: 0, below: 1 }], true);
+		return above;
+	}
+
+	/** Runs the queued microtasks, the placement's read again among them; no timer. */
+	async function settle(): Promise<void> {
+		for (let i = 0; i < 10; i++) await Promise.resolve();
+	}
+
+	/** A note with anchored ink and no group in a Reading view; `room`: the view holds room for a kept run. Answers the view's canvas reads after a metadata change. */
+	async function placedAgain(room: boolean): Promise<number> {
+		const { process, fire } = await loaded();
+		const s = strokeOf("a1", [[10, 90], [60, 110]]);
+		s.lineAnchor = { line: 2, top: 40, y: s.bbox.y, key: 7, width: 600, fontPx: 16 } satisfies LineAnchor;
+		let shown = false;
+		vi.spyOn(inlineInk, "isLoaded").mockReturnValue(true);
+		vi.spyOn(inlineInk, "strokes").mockImplementation((p) => (p === "anchored.md" && shown ? [s] : []));
+		vi.spyOn(inlineInk, "attachments").mockReturnValue([]);
+		const view: SectionView = { asked: [] };
+		readingSection(process, "anchored.md", view);
+		await settle();
+		shown = true;
+		if (room) expect(holdRoomIn(view.root!).style.getPropertyValue("margin-bottom")).not.toBe("");
+		view.asked.length = 0;
+		told.mockClear();
+		fire("anchored.md");
+		await settle();
+		expect(told).not.toHaveBeenCalled();
+		return view.asked.filter((q) => q === ":scope > canvas.handwriting-embed-ink").length;
+	}
+
+	it("a Reading view holding room for a kept run, its note with no group: its placement is read again once when the note's metadata changes", async () => {
+		expect(await placedAgain(true)).toBe(1);
+	});
+
+	it("a Reading view with anchored ink and no kept run, its note with no group: its placement is not read again, as before", async () => {
+		expect(await placedAgain(false)).toBe(0);
 	});
 
 	it("a grouped note no view shows: no repaint", async () => {

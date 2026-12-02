@@ -21,12 +21,12 @@ describe("the Obsidian Sync file-type hint", () => {
 
 	it("is the sync row's description", () => {
 		const code = codeOnly(tabSource).replace(/\r\n/g, "\n");
-		expect(code).toMatch(/name: "Compatibility with Obsidian Sync, iCloud and Dropbox",\n\t+desc: SYNC_ALL_TYPES_HINT,/);
+		expect(code).toMatch(/name: tl\("Compatibility with Obsidian Sync, iCloud and Dropbox"\),\n\t+desc: SYNC_ALL_TYPES_HINT,/);
 	});
 
 	it("follows the move notice when the new folder syncs", () => {
 		const code = codeOnly(pluginSettingsSource);
-		expect(code).toContain("(inkFolderSyncs(next) ? ` ${SYNC_ALL_TYPES_HINT}` :");
+		expect(code).toContain('Moved {moved} file(s){left}.{value}", { next, moved, left, value: inkFolderSyncs(next) ? ` ${SYNC_ALL_TYPES_HINT}` :');
 	});
 
 	it("is in the README's sync notes", () => {

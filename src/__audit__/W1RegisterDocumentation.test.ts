@@ -37,8 +37,8 @@ it("site and manual diagnostic instructions use the registered commands and Copy
 	const main = [source("src/main.ts"), source("src/commands/RegisterCommands.ts"), source("src/commands/RegisterDiagCommands.ts")].join("\n");
 	const site = source("docs/index.html");
 	const manual = source("docs/manual.md");
-	expect(main).toContain('name: "Bug report: record"');
-	expect(main).toContain('name: "Bug report: send"');
+	expect(main).toContain('name: tl("Bug report: record")');
+	expect(main).toContain('name: tl("Bug report: send")');
 	expect.soft(site.includes("Diagnostics: begin recording")).toBe(false);
 	expect.soft(site.includes("Diagnostics: show pen trace")).toBe(false);
 	expect.soft(manual.includes("in the modal, tap-to-select")).toBe(false);

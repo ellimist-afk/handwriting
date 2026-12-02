@@ -1,8 +1,8 @@
 /**
  * How far a live pen contact's guards reach.
  *
- * Alan, 2026-09-05: "i cant poke another note to switch while my pen eraser
- * end is touching the screen". With the eraser resting on the page, a finger
+ * 2026-09-05: another note could not be poked to switch to while the pen's
+ * eraser end touched the screen. With the eraser resting on the page, a finger
  * tap in the file explorer, on a tab, on the ribbon - anywhere in the app -
  * did nothing at all until the pen lifted.
  *
@@ -55,13 +55,13 @@ interface ClosestLike {
  * (InkOverlay.chromeHost - deliberately outside the element pinch zoom
  * scales), and the linked-mentions band `.embedded-backlinks` renders in the
  * same view but outside the scroller, which is the exact place erasing near
- * the band used to press its buttons (orion, 2026-08-26). Scoping to the
- * scroller would fix Alan's complaint and re-open that one.
+ * the band used to press its buttons (2026-08-26). Scoping to the
+ * scroller would fix this complaint and re-open that one.
  *
  * `.workspace-leaf-content` is the leaf's own content container: it is what
  * `leaf.view.containerEl` hands `PdfInkController` (src/main.ts), and it is an
  * ancestor of the note's `scrollDOM` too, so ONE selector covers both
- * surfaces. Everything Alan named is outside it - the file explorer is a
+ * surfaces. Everything named above is outside it - the file explorer is a
  * different leaf's `.workspace-leaf-content`, tab headers live in
  * `.workspace-tab-header-container` beside the leaves rather than inside one,
  * and the ribbon and settings are outside the workspace entirely.
@@ -108,7 +108,7 @@ const TEXT_NODE = 3;
  * UNPLACEABLE TARGETS ANSWER YES, and that direction is deliberate. This
  * function is the only thing standing between a palm and the editor, so it
  * must never hand a contact back merely because it could not work out where
- * the contact was. Everything Alan's bug is about - a finger on a nav item, a
+ * the contact was. Everything this bug is about - a finger on a nav item, a
  * tab, a ribbon icon - arrives as an Element with a real ancestor chain and is
  * answered honestly; `null`, `window`, a `Document`, a `ShadowRoot`, and a
  * root with no `contains` are all "not shown to be somebody else's", so the

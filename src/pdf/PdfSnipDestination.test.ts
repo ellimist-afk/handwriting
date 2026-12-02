@@ -263,6 +263,7 @@ async function rig(raw: Record<string, unknown>, pageColour: string, strokes: In
 			getLeavesOfType: (type: string) =>
 				type === "pdf" ? [{ view: { containerEl: root, file: { path: "slides.pdf" } } }] : [],
 		},
+		vault: { adapter: { exists: async () => false, list: async () => ({ files: [], folders: [] }) } },
 	};
 	plugin.pdfInk = new Map();
 	plugin.pdfFiles = new Map();

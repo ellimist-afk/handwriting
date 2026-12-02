@@ -328,7 +328,7 @@ declare module "./InkOverlay" {
 		// it. Readable line length off has no inset (columnRestPan is null) and keeps the cap.
 		// THE KEY IS THE FIT, not how a theme spells its column: where the page's own box sits inside the pane, the blank
 		// beside it is the room a readable width leaves and the pan may carry the page right as far as the pane's edge.
-		// SUPERSEDED (Alan, direct: "just get rid of the settle. page is where you leave it"). The
+		// SUPERSEDED: the settle is gone, and the page stays where you leave it. The
 		// settle no longer has a rest to return to, so `rest`/`columnRestPan` and the `fitsX` room-beside-
 		// the-column question they were asked with are both gone from this path. `columnRestPan` itself
 		// stays: the scroll-zero path above still reads it.
@@ -355,7 +355,7 @@ declare module "./InkOverlay" {
 		// and eases onto its rest.
 		//
 		// `restX` deliberately still reads `fitsX`: whether a page with room granted beside it returns to
-		// the centred rest is Alan's open question, and `columnRestPan` is null in that regime anyway.
+		// the centred rest is still an open question, and `columnRestPan` is null in that regime anyway.
 		// This changes what the settle may HOLD, not where it decides to land.
 		// SETTLE ONLY. While the fingers are down there is no ceiling at all: the preview pays in pan
 		// whatever the page's width, and the settle - which is where this bound belongs - eases to a
@@ -419,28 +419,28 @@ declare module "./InkOverlay" {
 		// and the window then closed to ~27 px: B went to -925.94 with the page easing 24.16 px after
 		// the lift. The width was never the question on this path; the SETTING is.
 		//
-		// THE WINDOW IS GONE WITH THE SETTLE. Its two jobs were the fitting clamp, which Alan removed
+		// THE WINDOW IS GONE WITH THE SETTLE. Its two jobs were the fitting clamp, which was removed
 		// outright, and the near-side bound, which was kept and which `-left`/`-top` state directly below
 		// without a fits test and without a max side. `panAxisWindow` itself stays: `panFitReadout` and the
 		// preview paths still read it.
-		// THE ONE BOUND ALAN KEPT, and nothing else. "Bounded by the top and left": the
+		// THE ONE BOUND KEPT, and nothing else. Bounded by the top and left: the
 		// drawing canvas's own left and top edge may not come to rest inside the pane. No rest, no fitting
 		// clamp, no margin payment, nothing at the right or bottom, in every regime.
 		//
 		// A CEILING ON THE PAN, not a floor, and the ceiling is the HOST'S OWN LAYOUT: pan 0. Positive pan
-		// carries the page right of where the layout puts it, which is the blank Alan's bound forbids;
-		// negative pan is the hang past the pane, which he allows. So `Math.min(raw, 0)` per axis.
+		// carries the page right of where the layout puts it, which is the blank this bound forbids;
+		// negative pan is the hang past the pane, which it allows. So `Math.min(raw, 0)` per axis.
 		//
 		// NOT `-left`, which is the PANE edge. With Readable line
 		// length on, `left = columnLocal * next` is the column's native margin and is positive, so a bound
-		// at `-left` would drag the column out of its margin and onto the pane edge at every lift - Alan's
-		// "jumps left". With the setting off `left` is 0 and the two forms are the same expression.
+		// at `-left` would drag the column out of its margin and onto the pane edge at every lift - the
+		// jump left. With the setting off `left` is 0 and the two forms are the same expression.
 		//
 		// SETTLE ONLY, on `settling` - the gate `rawX`/`rawY` themselves take through `rightX`/`bottomY`.
 		// `settleBound` is narrower, true only for the lift of a gesture that changed the scale, and the
 		// bound is owed at every settle. A preview frame keeps the note under the fingers, untouched.
 		const bounded = settling && columnLocal !== null && contentTopLocal != null;
-		// THE FAR END EASES BACK, "like OneNote's bounce back" (Alan direct). A page
+		// THE FAR END EASES BACK, like OneNote's bounce back. A page
 		// pushed past the far end of its room stays where the fingers left it at the lift, then
 		// eases back until it is within its room - the ceiling above is unchanged, the bound is now
 		// two-sided. floor = 0 where the page fits its room already (Infinite Canvas off, room is
@@ -457,7 +457,7 @@ declare module "./InkOverlay" {
 		// allowance rows: a preview frame had no near-side bound of any kind, so the committed pan WAS the
 		// geometric ask - drift 0.00, margin 0.00 and raw == ask on all 60 preview frames of both arms, the
 		// page following the fingers to -391.55 and 381.60 against a floor of -50.49 and a ceiling of 0.
-		// Alan's contract is that it stops: the same two-sided bound the settle takes, widened by the give,
+		// The contract is that it stops: the same two-sided bound the settle takes, widened by the give,
 		// so the page passes its room by the allowance and no further, and the lift's existing bounce eases
 		// that give back to the bound itself.
 		//

@@ -298,13 +298,13 @@ declare module "./InlinePenRouter" {
 			// slam's leading palm graze must never sell out the pen that lands
 			// milliseconds later). The native window opens on last-finger lift,
 			// and only if the gesture actually panned.
-			// ALAN DIRECT (2026-09-20, "it should stay obsidian stock behavior"): A SECOND FINGER IS NOT
+			// STOCK OBSIDIAN BEHAVIOUR (2026-09-20): A SECOND FINGER IS NOT
 			// OURS WITH THE ZOOM OFF. The overlay already ignores every pinch phase with the Infinite Canvas off
 			// (a4508b26), but the router still claimed both contacts and armed the guard, so the host never saw
 			// the gesture at all: no stock pinch, and nothing in its place. Asked BEFORE the contact is recorded
 			// or guarded, so the browser owns it from the first event rather than having it handed back later.
 			if (this.touchPos.size === 1 && !(this.cb.pinchZoom?.() ?? true)) {
-				// Alan: "yes native obsidian": a first finger that is assist-panning ends its pan
+				// Native Obsidian behaviour: a first finger that is assist-panning ends its pan
 				// here, as if it had lifted, so the whole two-finger gesture is the host's. A finger that has not
 				// engaged a pan yet stays tracked but stops being a pan candidate: in a real pinch both fingers
 				// land within milliseconds, before the first has travelled the slop, and left as a candidate it
@@ -374,9 +374,9 @@ declare module "./InlinePenRouter" {
 		if (e.pointerType === "pen" && this.activeIsFinger) {
 			this.commitFingerInkForPenPreemption();
 		}
-		// ALAN, 2026-09-05 ("button should become the truth",
-		// ~16:4x, verbatim): "what if we're on mouse cursor and then they
-		// touch with a pen, it should light up." A device that has NEVER
+		// 2026-09-05 (under the rule that the button tells the truth,
+		// ~16:4x): in mouse-cursor mode, a touch with a pen should light the
+		// pen up. A device that has NEVER
 		// seen a pen and sits in cursor mode (pen off here) gets its first
 		// real pen contact treated as a request into pen input, and that
 		// very contact must ink.
@@ -396,7 +396,7 @@ declare module "./InlinePenRouter" {
 		// it turns that flag on for a device sitting in keyboard mode - so
 		// without this, a pen-less device's first real contact while in
 		// keyboard mode is refused, exactly as any other pen contact would
-		// be while pen input is off. Alan asks for that ONE contact to
+		// be while pen input is off. That ONE contact is meant to
 		// be let in instead, which means `penOff()` has to already read
 		// false by the time the claim decision two lines down runs it.
 		//
@@ -1175,8 +1175,8 @@ declare module "./InlinePenRouter" {
 				// last lift; taps and resting palms leave the guard armed.
 				// A LIFT AGAINST AN END DOES NOT OPEN THE NATIVE WINDOW. The window hands the next finger to the
 				// browser; against an end the browser has nothing to scroll and cancels that finger a few px in
-				// (pointercancel -> retireAllContactsOnNativeEnd -> the pull released), which is the give "letting go
-				// immediately" on Alan's device at the top, the left and the corner. touch-action is read by the
+				// (pointercancel -> retireAllContactsOnNativeEnd -> the pull released), which is the give, letting go
+				// immediately, seen on hardware at the top, the left and the corner. touch-action is read by the
 				// browser at the touch's start, so the guard has to be armed BEFORE that finger lands: re-arm now.
 				// A native touch's lift gets its own row: each one inside the window schedules the re-arm again.
 				if (this.manip.current === "touch-open") tr("guard", e, `touch lift inside the native window (${e.type})`);

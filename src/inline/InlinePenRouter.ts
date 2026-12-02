@@ -584,8 +584,8 @@ export class InlinePenRouter {
 	 * landed - so with the eraser resting on a note, a finger poke on another
 	 * note in the file explorer arrived as `mousedown`/`mouseup`/`click`, met
 	 * `suppressNativeFallout({ activeStroke: true })` answering true
-	 * unconditionally, and died on the window (alan, 2026-09-05: "i cant poke
-	 * another note to switch while my pen eraser end is touching the screen").
+	 * unconditionally, and died on the window (2026-09-05: a finger could not poke
+	 * another note to switch to while the pen's eraser end touched the screen).
 	 * `penGuardEatsEvent` (PenGuardReach.ts) is now asked first, and it answers
 	 * no for any target outside the ink surface. It cannot answer no INSIDE
 	 * the surface while this guard would have eaten - `suppressNativeFallout`
@@ -866,8 +866,8 @@ export class InlinePenRouter {
 	/**
 	 * IS A HAND ON THE GLASS - a finger down, a pen down, or a pen hovering?
 	 *
-	 * The read half of the 1.4.12 ruling "hide the mouse reticle when a finger
-	 * or pen is active" (alan). A surface asks this where it decides whether
+	 * The read half of the 1.4.12 ruling to hide the mouse reticle when a finger
+	 * or pen is active. A surface asks this where it decides whether
 	 * to paint a MOUSE's hover reticle and paints nothing while it is true;
 	 * `onHandOnGlass` above is the write half, which takes down a ring that is
 	 * already lit. Nothing else consults it, and it grants and refuses no
@@ -966,7 +966,7 @@ export class InlinePenRouter {
 		// new import. No allocation and no extra work on the move path: one
 		// module call replaces one module call.
 		//
-		// WIDENED, 2026-09-05 ("button should become the truth", then Alan's
+		// WIDENED, 2026-09-05 (the button tells the truth, then the
 		// same-day addendum from the pen nib alone to any lit tool). `!this
 		// .penOff()` is "some tool - pen, highlighter, eraser, lasso, insert
 		// space or pan - currently has the tip"; `penOff()` is the one state
@@ -985,7 +985,7 @@ export class InlinePenRouter {
 		// LAUNCH: `!this.penOff()` is the pen-ink switch, whose default is
 		// TRUE, so "a tool is lit" read true with nothing picked and a plain
 		// left-drag inked instead of selecting text - the exact opposite of
-		// the ruling's own "no lit tool means the mouse selects text" and of
+		// the ruling's own rule (no lit tool means the mouse selects text) and of
 		// `docs/manual.md`'s "By default, only the pen draws". `toolIsLit`
 		// (MouseInk.ts) is the whole of the fix: it ANDs this same pen-ink
 		// read, still through this router's own `penOff` callback, with

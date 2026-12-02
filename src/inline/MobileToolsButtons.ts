@@ -7,13 +7,14 @@
 import { deviceHasNeverSeenAPen, penHardwareEverSeen, penHardwareSeen } from "./PenToolsMode";
 import { mouseDrawsFromLitTool, toolIsLit } from "./MouseInk";
 import type { MobileToolsHost } from "./MobileTools";
+import { tl } from "../i18n/tl";
 
 /**
  * The tip inks only when nothing has taken it over. A nib button asked
  * only whether the eraser was on, so turning on lasso - or insert space,
  * which copied lasso's shape - left Pen lit alongside the mode that had
  * actually claimed the tip, and the strip showed two active tools at once
- * (alan, 2026-08-27). Every mode that steals the tip belongs in here.
+ * (2026-08-27). Every mode that steals the tip belongs in here.
  */
 const tipInks = (h: MobileToolsHost): boolean =>
 	!h.eraserOn() && !h.lassoOn() && !h.spaceOn() && !h.panOn();
@@ -25,8 +26,8 @@ const tipInks = (h: MobileToolsHost): boolean =>
  * `penHardwareSeen()` says a real digitizer has fired here; `h.penInksHere()`
  * says the router will still claim it. Both, or the pen is not drawing.
  *
- * ALAN, 2026-09-06: "unlit while the keyboard mode is on", under his standing
- * rule for this strip - "button should become the truth". `nibIsLit` asked
+ * 2026-09-06: the Pen button stays unlit while keyboard mode is on, under the
+ * standing rule for this strip that the button tells the truth. `nibIsLit` asked
  * `tipInks` (has some OTHER tool taken the tip?) and `penHardwareSeen()` (is
  * there a pen at all?) and never once asked whether the pen could ink, so
  * keyboard mode - the state whose entire meaning is that the tip does nothing
@@ -59,6 +60,9 @@ const penDrawsHere = (h: MobileToolsHost): boolean => penHardwareSeen() && h.pen
 const fingerDrawsHere = (h: MobileToolsHost): boolean =>
 	(h.fingerInkAvailable?.() ?? false) && toolIsLit(h.penInksHere());
 
+/** A picked nib on a device that has had a pen, with the pen away. */
+const pickedOnPenDevice = (h: MobileToolsHost): boolean => penHardwareEverSeen() && toolIsLit(h.penInksHere());
+
 /**
  * The colour a nib's icon is painted in: the pen's own ink blended toward the
  * theme's readable text colour rather than the raw hex. A pen this close to the
@@ -81,7 +85,7 @@ export const nibInkColor = (hex: string): string => `color-mix(in srgb, ${hex} 7
  * it went true on the user's first click and this whole predicate collapsed
  * to `isActive` for the rest of the session - the light could then never
  * follow mouse ink going off, which is the defect this function was extracted
- * to fix and did not (alan, 2026-09-02, shipped unfixed in 1.4.6-1.4.8).
+ * to fix and did not (2026-09-02, shipped unfixed in 1.4.6-1.4.8).
  * Pulled out as a pure function of (host, tool) -
  * this needs only a fake MobileToolsHost, so MobileTools.test.ts pins it
  * directly, with no element tree at all. (That comment used to say the class
@@ -90,22 +94,22 @@ export const nibInkColor = (hex: string): string => `color-mix(in srgb, ${hex} 7
  * than left standing - P5.) See ButtonSpec.isLit for why this is a separate
  * read from isActive, which the click chain still branches on.
  *
- * WIDENED for "button should become the truth" (2026-09-05) and its
- * addendum: the headline of that ruling is that the light and the actual
+ * WIDENED for the rule that the button tells the truth (2026-09-05) and
+ * its addendum: the headline of that rule is that the light and the actual
  * draw must never disagree, in EITHER direction. `InlinePenRouter
  * .mouseActsAsPen` (InlinePenRouter.ts) already lets the mouse draw with
  * whichever tool is lit on a device that reads as pen-less, with no arm
  * step - so a command-palette or hotkey "Pen" press on such a device makes
  * the mouse draw, and this light must say so or it is lying the other way
- * now (dark, not drawing - the exact inverse of alan's original symptom,
+ * now (dark, not drawing - the exact inverse of the original symptom,
  * lit and not drawing).
  *
  * CALLS `mouseDrawsFromLitTool` (MouseInk.ts) DIRECTLY rather than
  * re-deriving its AND locally: that is the ONE function `InlinePenRouter
  * .mouseActsAsPen` also calls to answer this same question, and a rule
  * computed twice - even correctly, even today - is the exact "second
- * notion of lit" PenToolsMode.ts documents by name and the addendum's "no
- * second flag that could drift" was written to rule out for a second
+ * notion of lit" PenToolsMode.ts documents by name, and the addendum's ban
+ * on a second flag that could drift applies to a second
  * COMPUTATION just as much as a second flag. `h.penInksHere()` is this
  * host's existing, pre-existing-to-this-brief reading of "does the tip do
  * anything at all right now" (wired to `penInkEnabled()` on both real
@@ -133,13 +137,13 @@ export const nibInkColor = (hex: string): string => `color-mix(in srgb, ${hex} 7
  * TIGHTENED AGAIN, 2026-09-06, and this time on the PEN's side: the first
  * disjunct was the bare `penHardwareSeen()` and is now `penDrawsHere` -
  * hardware seen AND the pen still claimed here. See that function for the
- * ruling ("unlit while the keyboard mode is on") and for why the gate sits
+ * rule (a nib is unlit while keyboard mode is on) and for why the gate sits
  * inside this one disjunct rather than around the pair.
  */
 export const nibIsLit = (h: MobileToolsHost, tool: "pen" | "highlighter"): boolean =>
 	tipInks(h) &&
 	h.activeTool() === tool &&
-	(penDrawsHere(h) || fingerDrawsHere(h) || mouseDrawsHere(h));
+	(penDrawsHere(h) || fingerDrawsHere(h) || mouseDrawsHere(h) || pickedOnPenDevice(h));
 
 /**
  * DOES THE MOUSE ACTUALLY DRAW ON THIS SURFACE RIGHT NOW - either switch?
@@ -179,11 +183,11 @@ export interface ButtonSpec {
 	 * BACK, AND NARROWER THAN IT WAS. `6ad3730` (pen-off-on-pdf) removed this
 	 * field along with `MobileToolsHost.penCanTurnOff`, and it was right to:
 	 * the only predicate on it said the pdf surface has no keyboard button,
-	 * and the owner reversed exactly that ruling - "why would you take
-	 * keyboard mode away from pdf". The Keyboard button belongs on every
+	 * and exactly that rule was reversed: the pdf keeps keyboard mode, like
+	 * every other surface. The Keyboard button belongs on every
 	 * strip and does again. What came back with this field is a DIFFERENT
 	 * class of question: not "can this surface honour the button", which is
-	 * what `penCanTurnOff` asked and what Alan overruled, but "does this
+	 * what `penCanTurnOff` asked and what was overruled, but "does this
 	 * DEVICE have any use for it" - a touchscreen making Pan redundant, a
 	 * machine that has never held a pen making Keyboard so.
 	 *
@@ -208,9 +212,9 @@ export interface ButtonSpec {
 	 * What the LIGHT (and the collapsed pill) show; omitted = same as
 	 * isActive. Split from isActive because the click chain below branches
 	 * on isActive to disarm/re-arm mouse ink (:570-680-ish) - collapsing the
-	 * two into one predicate made the second click of "click the lit pen
-	 * button, click it again" land on a different branch with a different
-	 * toast than today (alan, 2026-09-02, traced by hand before this was
+	 * two into one predicate made the second click (click the lit pen
+	 * button, click it again) land on a different branch with a different
+	 * toast than today (2026-09-02, traced by hand before this was
 	 * written). isActive keeps meaning "the nominal tool"; isLit answers
 	 * "does the tip actually ink with this right now" - the tip only inks
 	 * for a mouse user when mouse ink is armed, or for anyone once a real PEN
@@ -241,8 +245,8 @@ export interface ButtonSpec {
 	 * button is gone (its cycle moved into the nib pops as a swatch row), and
 	 * its one good idea moves onto the two buttons that now have to carry the
 	 * answer: Pen and Highlighter wear their own ink AT ALL TIMES, so the
-	 * colour is readable "without having to touch anything" (alan,
-	 * 2026-09-05).
+	 * colour is readable without having to touch anything
+	 * (2026-09-05).
 	 *
 	 * A TOOL NAME rather than a `(host) => hex` thunk, because the colour is
 	 * not the only thing the render path needs it for - naming the swatch
@@ -267,8 +271,8 @@ export interface ButtonSpec {
  *
  * Colour used to be a fifth thing in the first group - an "Ink color" button
  * that cycled the palette, sitting among the modes because it changes
- * whichever nib is active. It is not a button any more. "13 buttons is too
- * much, especially on phone" (alan, 2026-09-05), and colour was the entry
+ * whichever nib is active. It is not a button any more. Thirteen buttons was
+ * too many, especially on a phone (2026-09-05), and colour was the entry
  * with somewhere better to be: it now lives INSIDE each nib's own pop as a
  * row of that nib's swatches, and the two nib icons are painted with their
  * own ink so the answer is on screen without opening anything. The
@@ -289,8 +293,8 @@ export interface ButtonSpec {
  * into a branch that then silently never runs.
  *
  * EXPORTED SINCE 1.4.12, and it is now the ONLY place in `src` that spells
- * this id. The palette command it used to name is gone (alan, 2026-09-05:
- * "there should only be one"), so nothing registers it any more - but the
+ * this id. The palette command it used to name is gone (2026-09-05:
+ * there should only be one), so nothing registers it any more - but the
  * button, `DEFAULT_FOLD_ORDER` below and every fold order already saved to a
  * user's data.json all still identify this button by it, which is why the id
  * survives the command. main.ts files its action under this constant with
@@ -303,11 +307,11 @@ export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "pen",
 		glyph: "P",
-		label: "Pen",
+		label: tl("Pen"),
 		commandId: "handwriting:inline-tool-pen",
 		isActive: (h) => tipInks(h) && h.activeTool() === "pen",
-		// alan, 2026-09-02: "can we make sure that the pen button unhilights
-		// when we click it with mouse and moes ink turns off?" A mouse click
+		// 2026-09-02: the pen button must unlight when it is clicked with the
+		// mouse and mouse ink turns off. A mouse click
 		// on the lit pen button turns mouse ink off (:570 below) and the
 		// mouse goes back to text; the light must follow that, not just the
 		// nominal tool.
@@ -320,7 +324,7 @@ export const BUTTONS: ButtonSpec[] = [
 		// also goes true on their very first click, because the tool command
 		// the click execs calls markPenSeen() to raise the strip. So the
 		// predicate reduced to isActive for EVERYONE, isLit was dead, and the
-		// fix Alan asked for never worked in 1.4.6, 1.4.7 or 1.4.8. nibIsLit
+		// fix never worked in 1.4.6, 1.4.7 or 1.4.8. nibIsLit
 		// reads penHardwareSeen() now, which only real pen events set.
 		isLit: (h) => nibIsLit(h, "pen"),
 		inkTool: "pen",
@@ -328,7 +332,7 @@ export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "highlighter",
 		glyph: "H",
-		label: "Highlighter",
+		label: tl("Highlighter"),
 		commandId: "handwriting:inline-tool-highlighter",
 		isActive: (h) => tipInks(h) && h.activeTool() === "highlighter",
 		isLit: (h) => nibIsLit(h, "highlighter"),
@@ -337,7 +341,7 @@ export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "eraser",
 		glyph: "E",
-		label: "Eraser",
+		label: tl("Eraser"),
 		commandId: "handwriting:inline-tool-eraser",
 		isActive: (h) => h.eraserOn(),
 		startsGroup: true,
@@ -345,44 +349,44 @@ export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "lasso",
 		glyph: "L",
-		label: "Lasso",
+		label: tl("Lasso"),
 		commandId: "handwriting:inline-tool-lasso",
 		isActive: (h) => h.lassoOn(),
 	},
 	{
 		icon: "unfold-vertical",
 		glyph: "S",
-		label: "Insert space",
+		label: tl("Insert space"),
 		commandId: "handwriting:inline-tool-space",
 		isActive: (h) => h.spaceOn(),
 	},
 	{
 		icon: "hand",
 		glyph: "M",
-		label: "Pan",
+		label: tl("Pan"),
 		commandId: "handwriting:inline-tool-pan",
 		isActive: (h) => h.panOn(),
 		// BUILT EVERYWHERE, and it folds like everything else.
 		//
 		// It was mouse-only for a day: panning with the tip is a workaround
 		// for not having a finger, so a phone was spending width on a gesture
-		// the user's other hand was doing anyway ("13 buttons is too much,
-		// especially on phone"). The owner then ruled that the width problem
-		// belongs to the FOLD, not to the button's existence - "pan in the
-		// fold list fine", and "this is just the default, where the pan button
-		// sits on the strip because we are making a customization thing in
-		// settings" (alan, 2026-09-05). So Pan is built on every device, sits
+		// the user's other hand was doing anyway (thirteen buttons was too many,
+		// especially on a phone). It was then ruled that the width problem
+		// belongs to the FOLD, not to the button's existence: Pan goes in the
+		// fold list, and where the pan button sits on the strip is only the
+		// default, because the fold order is customizable in
+		// settings (2026-09-05). So Pan is built on every device, sits
 		// second in the default fold order, and a narrow pane sends it under
 		// the chevron instead of deleting it.
 	},
 	{
 		icon: "keyboard",
 		glyph: "K",
-		label: "Keyboard mode (pen input off)",
+		label: tl("Keyboard mode (pen input off)"),
 		commandId: PEN_INK_TOGGLE,
 		// ON EVERY SURFACE, the pdf's included. It was built only where the
-		// host said it could be honoured for two days, and the owner reversed
-		// that - "why would you take keyboard mode away from pdf" - so there
+		// host said it could be honoured for two days, and that was reversed:
+		// the pdf keeps keyboard mode too - so there
 		// is no surface left that cannot honour it and no reason to ask.
 		// `shownOn` below rules on the DEVICE, never on the surface, and that
 		// distinction is the whole of why the field is back at all.
@@ -390,10 +394,10 @@ export const BUTTONS: ButtonSpec[] = [
 		// ONCE A PEN HAS BEEN ON THIS DEVICE, OR ON AN ORDINARY-NOTE IPHONE.
 		// The latter needs this as the explicit exit from finger drawing and it
 		// stays present while off so Pen/Highlighter can re-enter. Elsewhere,
-		// Alan's 2026-09-05 device rule remains:
-		// directly: "yeah mouse only users should never see it, i think" - a
+		// the 2026-09-05 device rule remains, stated
+		// directly: mouse-only users should never see it - a
 		// machine with no pen has no pen to turn off, and the button is a slot
-		// on a row he had just called too wide for a phone.
+		// on a row that had just been called too wide for a phone.
 		//
 		// THE LATCH, NOT EITHER FLAG BESIDE IT, and the brief named the wrong
 		// one. It asked for `penSeen` (`penSeenThisSession`), which every tool
@@ -416,8 +420,8 @@ export const BUTTONS: ButtonSpec[] = [
 		// So: the latched fact, which only ever goes false-to-true. See
 		// `penHardwareEverSeen` for the full three-flag account.
 		//
-		// AND IT SURVIVES A RESTART, since 1.4.12. Alan, 2026-09-05: "mouse
-		// only users should never see it" - which the session-scoped latch
+		// AND IT SURVIVES A RESTART, since 1.4.12. Mouse-only users should
+		// never see it (2026-09-05) - which the session-scoped latch
 		// honoured, at the price of the pen user losing the button at every
 		// launch until the nib next touched the glass. main.ts restores the
 		// latch from THIS DEVICE's local store before any strip is built, so a
@@ -441,7 +445,7 @@ export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "trash-2",
 		glyph: "D",
-		label: "Delete selection",
+		label: tl("Delete selection"),
 		startsGroup: true,
 		commandId: "handwriting:delete-selected-ink",
 		isEnabled: (h) => h.hasInkSelection(),
@@ -449,34 +453,34 @@ export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "copy",
 		glyph: "Cp",
-		label: "Lasso: copy selection",
+		label: tl("Lasso: copy selection"),
 		commandId: "handwriting:copy-selected-ink",
 		isEnabled: (h) => h.hasInkSelection(),
 	},
 	{
 		icon: "clipboard-paste",
 		glyph: "V",
-		label: "Lasso: paste",
+		label: tl("Lasso: paste"),
 		commandId: "handwriting:paste-ink",
 		isEnabled: (h) => h.canPasteInk(),
 	},
 	{
 		icon: "undo-2",
 		glyph: "U",
-		label: "Undo",
+		label: tl("Undo"),
 		commandId: "editor:undo",
 		isEnabled: (h) => h.canUndo(),
 		startsGroup: true,
 	},
-	{ icon: "redo-2", glyph: "R", label: "Redo", commandId: "editor:redo", isEnabled: (h) => h.canRedo() },
+	{ icon: "redo-2", glyph: "R", label: tl("Redo"), commandId: "editor:redo", isEnabled: (h) => h.canRedo() },
 ];
 
 /**
  * The order buttons leave the first row in, when it will not fit.
  *
- * ALAN'S, and amended by him after reading the first version (2026-09-05):
- * "delete and keyboard mode should be swapped, and keyboard mode wont even
- * appear if they dont use a pen right?" - so Delete is NOT in this list at
+ * Ruled, and amended after the first version was read (2026-09-05):
+ * Delete and Keyboard mode swap places, and Keyboard mode does not even
+ * appear for anyone who does not use a pen - so Delete is NOT in this list at
  * all. It is the frequent action, and keeping it on the row is the same
  * ruling that made the selection three dim rather than hide earlier the same
  * day.
@@ -504,9 +508,9 @@ export const DEFAULT_FOLD_ORDER: readonly string[] = [
 /**
  * A saved fold order, made safe to use.
  *
- * The order is a SETTING now (alan, 2026-09-05: "maybe we can have a way you
- * can rearrange the symbols in the fold list, for some customization" ->
- * "it goes out in 1.4.12"), which means the array reaching this function came
+ * The order is a SETTING now (2026-09-05: the symbols in the fold list can be
+ * rearranged, for some customization, and that shipped in
+ * 1.4.12), which means the array reaching this function came
  * off disk and can say anything: an id from a build that had a button this one
  * does not, an id this build gained after the file was written, the same id
  * twice, a button that must never fold, or something that is not an array at

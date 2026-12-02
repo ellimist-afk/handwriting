@@ -71,7 +71,7 @@ async function openRig(id: string, extraCss: string, from: number, paper: Paper)
 	const page = await browser.newPage({ viewport: { width: 700, height: 540 }, deviceScaleFactor: 2 });
 	const errors: string[] = [];
 	page.on("pageerror", e => errors.push(String(e.message).slice(0, 200)));
-	await page.setContent(`<!doctype html><body class="${paper.bodyClass}" style="--background-modifier-border:#777; background:white"></body>`);
+	await page.setContent(`<!doctype html><body class="${paper.bodyClass}" style="--background-modifier-border:#777; --text-faint:#777; background:white"></body>`);
 	await page.addStyleTag({ content: css + readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8") });
 	if (extraCss) await page.addStyleTag({ content: extraCss });
 	await page.addScriptTag({ content: viewportScript });

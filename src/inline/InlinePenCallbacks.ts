@@ -87,8 +87,8 @@ export interface InlinePenCallbacks {
 	 *
 	 * BOTH SURFACES ANSWER IT THE SAME WAY: `() => !penInkEnabled()`. The pdf
 	 * passed nothing for two days, on the reasoning that there is nothing to
-	 * type into on a pdf, and the owner reversed that - "why would you take
-	 * keyboard mode away from pdf" - because the state is not about typing, it
+	 * type into on a pdf, and that was reversed - the pdf keeps keyboard
+	 * mode too - because the state is not about typing, it
 	 * is about whether this router claims the pen at all. It is in
 	 * `INLINE_PEN_CALLBACKS` (InkSurfaces.ts), the list both ink surfaces must
 	 * wire, so a surface that drops the gate again is loud rather than quiet.
@@ -165,8 +165,8 @@ export interface InlinePenCallbacks {
 	 */
 	fingerInk?(): boolean;
 	/**
-	 * Does a two-finger gesture belong to the host at all? (Alan, 2026-09-20: "it should stay
-	 * obsidian stock behavior"). Undefined means yes, which keeps PDF and every existing caller
+	 * Does a two-finger gesture belong to the host at all? (2026-09-20: it should stay
+	 * stock Obsidian behaviour). Undefined means yes, which keeps PDF and every existing caller
 	 * unchanged. False and the router does not watch, guard or claim the second contact: both
 	 * fingers stay the browser's and the host pinches the way it does with no plugin loaded.
 	 */
@@ -183,8 +183,8 @@ export interface InlinePenCallbacks {
 	 * A HAND JUST LANDED ON THE GLASS with none there a moment ago: whatever
 	 * hover reticle a MOUSE is holding up is not wanted while it writes.
 	 *
-	 * The ruling (alan, 1.4.12): "hide the mouse reticle when a finger or pen
-	 * is active". With mouse ink armed a parked mouse is still HOVERING, so
+	 * The ruling (1.4.12): hide the mouse reticle when a finger or pen
+	 * is active. With mouse ink armed a parked mouse is still HOVERING, so
 	 * its ring floats wherever the pointer was last left - bottom right in one
 	 * vault, mid-screen in another - the whole time a finger is flinging the
 	 * page or the pen is writing. A marker for a pointer nobody is using is

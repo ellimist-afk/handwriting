@@ -62,6 +62,12 @@ Turning ink into files. `Snips.ts` makes the image snip of ink or of a PDF regio
 the numbered export names and the flattened PDF copy; `CreateFreshFile.ts` picks a
 free file name and creates the file without two exports colliding.
 
+### `src/i18n/`
+
+Screen words. `en.ts` is the English table; `tl.ts` gives a sentence in Obsidian's
+language, and English when that language has none; `tables.ts` maps a language code
+to its table.
+
 ### `src/ink/`
 
 The ink itself, independent of where it is drawn. `Stroke.ts` is the data model
@@ -136,6 +142,17 @@ folder, `ForkResolution.ts` and `ForkResolutionModal.ts` let a person choose bet
 two diverged copies, and `PageMerge.ts` and `SplitInk.ts` merge two revisions and
 find ink that ended up in two folders. `FakeAdapter.ts` is an in-memory vault for
 tests.
+
+### `src/recover/`
+
+Ink that no page is showing. `FindInk.ts` is the Find orphaned ink list: it reads
+every ink folder and lists each ink file that no note or PDF shows, and it changes
+nothing. `FindInkModal.ts` shows that list and wires it to the plugin. `FindInkProducers.test.ts`, `FindInkLabels.test.ts`, `FindInkShowFile.test.ts`
+and `FindInkWords.test.ts` hold the list to that, row by row. `ReplaceInk.ts` is the
+row's Replace button: it puts the row's ink on a page through the open note or PDF, after
+the page it replaces is kept as a copy, and it never writes the row's file in place.
+`ReplaceInkHost.ts` wires it to the plugin. `ReplaceInk.test.ts` and
+`ReplaceInkWords.test.ts` hold it to that.
 
 ### `src/settings/`
 

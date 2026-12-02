@@ -17,6 +17,7 @@ import type { InkPresence, InlineDeleteCapture } from "../inline/InlineInkStore"
 import { PageStore } from "../persistence/PageStore";
 import { runDetached } from "../util/Detached";
 import type { HandwritingPlugin } from "../main";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
@@ -41,31 +42,30 @@ declare module "../main" {
  *
  * TWO NARROW RULINGS, AND THEY ARE BOTH ABOUT PUNCTUATION AND CASING ONLY.
  *
- * 1. APPROVED BY ALAN, 2026-09-08: sentence case after the "Handwriting:"
+ * 1. APPROVED 2026-09-08: sentence case after the "Handwriting:"
  *    prefix - a sentence starts lowercase, "Handwriting" keeps its capital
  *    wherever it appears, and a command keeps its own name, which is why
  *    "Delete all ink" below is still capitalised.
  *
- * 2. APPROVED BY ALAN, 2026-09-09 18:41 CDT, shown both strings as they were
- *    and as they would be and asked yes or no with no wording touched either
- *    way. His answer, verbatim: "last period off, ones between sentences
- *    stay". So the TRAILING period came off both; both internal periods in
+ * 2. APPROVED 2026-09-09 18:41 CDT, with both strings shown as they were
+ *    and as they would be and a yes or no asked, no wording touched either
+ *    way. The answer: the last period off, the ones between sentences stay.
+ *    So the TRAILING period came off both; both internal periods in
  *    the second string remain. Same rule as `DELETE_ALL_TEMPORARY`.
  *
- * 3. AND HE PUT THE TRAILING PERIOD BACK THE SAME DAY, 2026-09-09 17:14 CDT,
- *    which is the state below. Verbatim: "ehhhhhhhhhhhhhhhh we hsould be
- *    consistent, put a period back at end".
+ * 3. AND THE TRAILING PERIOD WENT BACK THE SAME DAY, 2026-09-09 17:14 CDT,
+ *    for consistency, which is the state below.
  *
  *    WHY, because the reason bounds it: a read found that OTHER messages on
  *    this same command always carried trailing periods and had never been
- *    shown to him - "open the note in editing view to delete its ink.",
+ *    shown for approval - "open the note in editing view to delete its ink.",
  *    "removed N strokes. Undo restores them.", the disk-error line. Shown
- *    both readings, he chose consistency in the direction of RESTORING
+ *    both readings, the choice was consistency in the direction of RESTORING
  *    periods rather than stripping more. The unruled sentences therefore
  *    need nothing.
  *
- *    THE INTERNAL PERIODS ARE UNTOUCHED BY THIS - his 17:18 "yes that's fine
- *    good call" still binds - and no wording changed. One character each.
+ *    THE INTERNAL PERIODS ARE UNTOUCHED BY THIS - the 17:18 approval of them
+ *    still binds - and no wording changed. One character each.
  *
  *    DO NOT STRIP THESE AGAIN ON THE STRENGTH OF THE 18:41 ENTRY. It is still
  *    on the record and still says the opposite; this paragraph is why. The
@@ -76,25 +76,25 @@ declare module "../main" {
  *    ink-trash restore line stays BARE, because it ends in a file path where
  *    a period reads as part of the path. That asymmetry is deliberate.
  *
- * HE HAS NEVER SEEN THE WORDING OF EITHER SENTENCE, and neither ruling above
+ * THE WORDING OF EITHER SENTENCE HAS NEVER BEEN SHOWN, and neither ruling above
  * says anything about it. They are a casing convention and a trailing
  * character. DO NOT READ THIS BLOCK AS APPROVAL OF THE SENTENCES - two narrow
  * rulings stacked under one heading is exactly how an unapproved string comes
  * to look approved, and the shortest route to that is a third one added
  * without this paragraph.
  *
- * Still open with him and NOT to be pre-empted here: the delete-all refusal
+ * Still open and NOT to be pre-empted here: the delete-all refusal
  * reason `changed-during-backup` maps onto the second string below, on the
  * note surface it has an approved sentence, and whether that sentence should
- * be extended to this surface is his to rule.
+ * be extended to this surface is not yet ruled.
  */
-export const PDF_INK_NOT_READY = "Handwriting: this PDF's ink storage is not ready. nothing was deleted.";
+export const PDF_INK_NOT_READY = tl("Handwriting: this PDF's ink storage is not ready. nothing was deleted.");
 /** The note path's two backup refusals, worded for a PDF. */
-const PDF_INK_NO_BACKUP = "Handwriting: this PDF's ink cannot be deleted.";
+const PDF_INK_NO_BACKUP = tl("Handwriting: this PDF's ink cannot be deleted.");
 const PDF_INK_BACKUP_UNVERIFIED =
-	"Handwriting: this PDF's ink cannot be deleted right now. try again in a moment.";
+	tl("Handwriting: this PDF's ink cannot be deleted right now. try again in a moment.");
 const PDF_INK_CHANGED_DURING_BACKUP =
-	"Handwriting: the ink changed while its backup was being made. nothing was deleted. run Delete all ink again if you still want to remove it.";
+	tl("Handwriting: the ink changed while its backup was being made. nothing was deleted. run Delete all ink again if you still want to remove it.");
 
 /**
  * Read the artifact `preserve` actually returned and check it holds the
@@ -106,7 +106,7 @@ async function backupHoldsCapture(
 capture: InlineDeleteCapture,
 at: string,
 read: (path: string) => Promise<string>
-): Promise<boolean> {
+): Promise<BackupVerdict> {
 	try {
 	const text = await read(at);
 		const raw: unknown = JSON.parse(text);
@@ -116,19 +116,23 @@ read: (path: string) => Promise<string>
 		// omits `pageId` or carries an unsafe one - so the parsed page would
 		// come back wearing the very id it is about to be compared against, and
 		// bytes that never named this page could pass as its backup.
-		if ((raw as { pageId?: unknown } | null)?.pageId !== capture.pageId) return false;
+		if ((raw as { pageId?: unknown } | null)?.pageId !== capture.pageId) return "other";
 		const parsed = parsePage(text, capture.pageId);
-		if (parsed.damaged || parsed.futureVersion !== undefined) return false;
+		if (parsed.damaged || parsed.futureVersion !== undefined) return "other";
 		// The artifact's own JSON goes on to the comparison too, so it can tell
 		// a field the FILE never carried from one the copy lost. Without it a
 		// sidecar written without `createdAt` is refused on every press,
 		// forever, and each refusal leaves another trash generation behind.
-		return inlineInk.backupMatchesCapture(capture, parsed.data, raw);
+		if (inlineInk.backupMatchesCapture(capture, parsed.data, raw)) return "holds";
+		return inlineInk.backupDiffersInAnchorsOnly(capture, parsed.data, raw) ? "anchors" : "other";
 	} catch (err) {
 		console.error("[handwriting] could not read back the delete-all backup", at, err);
-		return false;
+		return "other";
 	}
 }
+
+/** The copy holds the capture, holds it but for line anchors, or holds other ink. */
+type BackupVerdict = "holds" | "anchors" | "other";
 
 /**
  * Read the PDF copy `preserve` returned and check it holds the ink that was
@@ -186,7 +190,7 @@ export type DeleteAllRefusal =
 	 *
 	 * SEPARATE FROM `readiness-lost` BECAUSE THE SENTENCE DIFFERS. Readiness
 	 * can be lost for reasons that really do clear - a lock arriving, a load
-	 * starting - and Alan ruled those temporary. This one is not temporary in
+	 * starting - and those are ruled temporary. This one is not temporary in
 	 * any sense: the note is gone, or the path now holds a different note, and
 	 * telling that user to try again in a moment is false.
 	 */
@@ -199,9 +203,9 @@ export type DeleteAllRefusal =
 	| "changed-during-backup";
 
 /**
- * APPROVED BY ALAN, 2026-09-08, shown the ten refusal reasons and asked for a
- * line each - "okay delete-all just sy something like, your ink cannot be
- * deleted". Put back to him as the exact sentence below and not amended.
+ * APPROVED 2026-09-08, with the ten refusal reasons shown and a line asked
+ * for each: one plain sentence that the ink cannot be deleted. Offered back
+ * as the exact sentence below and not amended.
  *
  * SOURCE: the decision stamped 2026-09-09 09:12 CDT,
  * which also carries the second string below. An earlier revision of this
@@ -215,45 +219,43 @@ export type DeleteAllRefusal =
  * was kept and must not imply one does not.
  *
  * DO NOT VARY IT per reason, per surface, or because it reads oddly somewhere.
- * If a call site makes it read wrong, that is Alan's to rule on: name the call
+ * If a call site makes it read wrong, that needs a ruling: name the call
  * site and leave the string alone. That is exactly how the second string below
  * came to exist.
  *
- * THE TRAILING PERIOD IS HIS, AND SO WAS ITS ABSENCE. The whole arc, because
+ * THE TRAILING PERIOD IS RULED, AND SO WAS ITS ABSENCE. The whole arc, because
  * half of it invites the next reader to undo the other half:
  *
- *   The period was OURS - added when the constants were formed, never typed by
- *   him. Shown that, he ruled it off all three on 2026-09-09 17:09: "get the
- *   periods OUT", then "GET EM OUT".
+ *   The period was OURS - added when the constants were formed, never in the
+ *   approved words. Shown that, the ruling took it off all three on 2026-09-09
+ *   17:09.
  *
- *   He then RESTORED it the same day, 17:14/17:21: "ehhhhhhhhhhhhhhhh we
- *   hsould be consistent, put a period back at end". The reason bounds it -
- *   other sentences on this same command still carry trailing periods because
- *   he was never shown them ("open the note in editing view to delete its
- *   ink.", "removed N strokes. Undo restores them.", the disk-error notice).
- *   Offered per-string or per-command, he chose consistency, restoring rather
- *   than stripping.
+ *   It was RESTORED the same day, 17:14/17:21, for consistency. The reason
+ *   bounds it - other sentences on this same command still carry trailing
+ *   periods because they were never shown ("open the note in editing view to
+ *   delete its ink.", "removed N strokes. Undo restores them.", the disk-error
+ *   notice). Offered per-string or per-command, the choice was consistency,
+ *   restoring rather than stripping.
  *
  * Both decisions are recorded at their source, and
  * the earlier one still says the opposite - so read the date before acting on
  * either. A test asserts the BARE form appears in no shipped file.
  *
  * NOT EVERY APPROVED STRING ENDS IN A PERIOD. The trash-restore line is ruled
- * bare - "leave that last one bare" - because it ends in a file path where a
+ * bare because it ends in a file path where a
  * period reads as part of the path. It is another owner's, and nothing here
  * may assert a rule that would force it to match these three.
  */
-export const DELETE_ALL_REFUSED = "Handwriting: your ink cannot be deleted.";
+export const DELETE_ALL_REFUSED = tl("Handwriting: your ink cannot be deleted.");
 
 /**
- * APPROVED BY ALAN, 2026-09-09 09:12 CDT, and SCOPED TO ONE REASON.
+ * APPROVED 2026-09-09 09:12 CDT, and SCOPED TO ONE REASON.
  *
  * An attack found the sentence above is FALSE in one place: at
  * `unknown-readiness` on a note that has never been inked and is open in
  * editing view, there is no ink, so nothing "cannot be deleted" - the old code
- * said "removed 0 strokes" there. His ruling, verbatim: "okay, on a note
- * you've never inked you can say 'no ink on this note'", then "yes, correct
- * you got it" on this exact form.
+ * said "removed 0 strokes" there. The ruling: a note never inked may be told
+ * there is no ink on it, confirmed on this exact form.
  *
  * `unknown-readiness` ONLY. Every other refusal keeps the sentence above, and
  * the four cases where it reads as permanent when the truth is "not right now"
@@ -261,36 +263,35 @@ export const DELETE_ALL_REFUSED = "Handwriting: your ink cannot be deleted.";
  * `backup-unverified` - are NOT ruled and must not borrow this one. It would
  * be false at all four: those notes DO have ink.
  *
- * THE PERIOD CAME OFF AND WENT BACK ON, both on his word. The history matters
+ * THE PERIOD CAME OFF AND WENT BACK ON, both by ruling. The history matters
  * more than the final form here, which is why it is recorded rather than
  * quietly shown - and it has now reversed twice:
  *
- *   His words this morning had no period: "you can say 'no ink on this note'".
- *   WE added one when the string was formed, and his "yes, correct you got it"
- *   was given to the form he was shown, not to punctuation he chose. Shown it
- *   later beside the bare version already live on the ordinary path, he ruled
- *   "no period" (2026-09-09 16:58).
+ *   The approved words that morning had no period. WE added one when the
+ *   string was formed, and the confirmation was given to the form shown, not
+ *   to a chosen punctuation. Shown it later beside the bare version already
+ *   live on the ordinary path, the ruling took the period off (2026-09-09
+ *   16:58).
  *
- *   Then, told that other sentences on this same command still carry trailing
- *   periods because he was never shown them, he restored it for consistency
- *   (17:14/17:21): "ehhhhhhhhhhhhhhhh we hsould be consistent, put a period
- *   back at end".
+ *   Then, as other sentences on this same command still carry trailing
+ *   periods because they were never shown, it was restored for consistency
+ *   (17:14/17:21).
  *
  * All decisions are recorded at their source, and the
  * middle one still says the opposite - read the date before acting on either.
  * A test asserts the BARE form appears in no shipped file.
  */
-export const DELETE_ALL_NO_INK = "Handwriting: no ink on this note.";
+export const DELETE_ALL_NO_INK = tl("Handwriting: no ink on this note.");
 
 /**
- * APPROVED BY ALAN, 2026-09-09 12:34 CDT, and SCOPED TO FOUR REASONS.
+ * APPROVED 2026-09-09 12:34 CDT, and SCOPED TO FOUR REASONS.
  *
- * SOURCE: the 12:34 decision, recorded before the work began. The sentence below IS his
- * answer - he was shown all eleven reasons rendered as the notices a user
- * actually sees, plus three candidate sentences, and typed this one back
- * himself rather than directing anyone to write it.
+ * SOURCE: the 12:34 decision, recorded before the work began. The sentence below IS the
+ * approved answer - all eleven reasons were shown rendered as the notices a user
+ * actually sees, plus three candidate sentences, and this one was typed back as
+ * the answer rather than left for anyone to write.
  *
- * THE LOWERCASE `try` IS HIS AND IS NOT A TYPO. It matches his other lowercase
+ * THE LOWERCASE `try` IS APPROVED AND IS NOT A TYPO. It matches the other lowercase
  * rulings the same night. No capital T, no em dash, no "please", no rewording.
  *
  * WHAT IT FIXES: at these four the general sentence reads as PERMANENT when
@@ -298,9 +299,9 @@ export const DELETE_ALL_NO_INK = "Handwriting: no ink on this note.";
  * ready mid-delete, or its ink moved while the copy was being made. Trying
  * again works, and the old wording told the user it would not.
  *
- * AND HE WAS OFFERED THE COPY-KEPT VARIANT AND DID NOT TAKE IT. One candidate
- * named the trash generation that three of these four keep. He passed over it
- * and chose the temporary-only sentence, so NOTHING here mentions a copy - not
+ * AND THE COPY-KEPT VARIANT WAS OFFERED AND NOT TAKEN. One candidate
+ * named the trash generation that three of these four keep. It was passed over
+ * for the temporary-only sentence, so NOTHING here mentions a copy - not
  * in any form, however true it is of those three. That is recorded because it
  * is the clause a later reader is most likely to "improve" back in.
  *
@@ -308,22 +309,22 @@ export const DELETE_ALL_NO_INK = "Handwriting: no ink on this note.";
  * following it twice is what got the wording right: if a call site makes an
  * approved string read wrong, NAME THE CALL SITE AND LEAVE THE STRING ALONE.
  *
- * TWO PERIODS, AND THE INTERNAL ONE NEVER MOVED. He ruled the trailing periods
- * off all three sentences on 2026-09-09 17:09 - "get the periods OUT", then
- * "GET EM OUT" - and RESTORED them the same day at 17:14/17:21 for consistency
- * with the sentences on this command he had never been shown:
- * "ehhhhhhhhhhhhhhhh we hsould be consistent, put a period back at end".
+ * TWO PERIODS, AND THE INTERNAL ONE NEVER MOVED. The trailing periods were
+ * ruled off all three sentences on 2026-09-09 17:09 and RESTORED the same day
+ * at 17:14/17:21 for consistency with the sentences on this command that had
+ * never been shown.
  *
  * Through both reversals the INTERNAL period after "right now" stayed. It
  * separates two sentences: removing it gives "cannot be deleted right now try
  * again in a moment", which is not a punctuation change but a different and
- * worse sentence, and a re-write is his to type rather than ours to attempt.
- * That reading was recorded in the 17:09 entry for him to veto and he did not.
+ * worse sentence, and a re-write needs new approved words rather than an
+ * attempt here. That reading was recorded in the 17:09 entry for veto and was
+ * not vetoed.
  *
- * The lowercase `try` is his and did not move either.
+ * The lowercase `try` is approved and did not move either.
  */
 export const DELETE_ALL_TEMPORARY =
-	"Handwriting: your ink cannot be deleted right now. try again in a moment.";
+	tl("Handwriting: your ink cannot be deleted right now. try again in a moment.");
 
 /**
  * WHAT EACH REFUSAL SAYS TO THE USER.
@@ -347,23 +348,23 @@ const DELETE_ALL_REFUSAL_TEXT: Record<DeleteAllRefusal, string | null> = {
 	"locked-duplicate": DELETE_ALL_REFUSED,
 	"locked-legacy": DELETE_ALL_REFUSED,
 	"locked-transient":
-		"Handwriting: this note's ink file could not be read yet. New ink on it is not saved until it loads.",
+		tl("Handwriting: this note's ink file could not be read yet. New ink on it is not saved until it loads."),
 	// THE ONE THAT DIFFERS, and it differs because the other sentence was FALSE
 	// here rather than merely awkward: this note has no ink at all.
 	"unknown-readiness": DELETE_ALL_NO_INK,
 	// The same readiness, but this note HAS ink - so the never-inked sentence
 	// would be false here and it keeps the general one.
 	"unknown-holds-ink": DELETE_ALL_REFUSED,
-	// THE FOUR HE RULED TEMPORARY, and only these four. At each of them trying
+	// THE FOUR RULED TEMPORARY, and only these four. At each of them trying
 	// again works, which the general sentence denied. Three of them keep a
-	// trash generation and say nothing about it: he was shown that variant and
-	// passed over it.
+	// trash generation and say nothing about it: that variant was shown and
+	// passed over.
 	"unsettled-record": DELETE_ALL_TEMPORARY,
 	"readiness-lost": DELETE_ALL_TEMPORARY,
 	"changed-during-backup": DELETE_ALL_TEMPORARY,
 	"backup-unverified": DELETE_ALL_TEMPORARY,
 	// NOT temporary, deliberately: `no-capture` and `backup-missing` are not
-	// states that clear by waiting, and he was not shown them for this ruling.
+	// states that clear by waiting, and they were not shown for this ruling.
 	"no-capture": DELETE_ALL_REFUSED,
 	"backup-missing": DELETE_ALL_REFUSED,
 	// Nor this one, and it is the reason this key exists apart from
@@ -406,14 +407,14 @@ function finishDeleteAllInk(path: string, kept: string | null, overlay?: InkOver
 
 function reportDeleteAllResult(n: number | null, kept: string | null): void {
 	if (n === null) {
-		new Notice("Handwriting: open the note in editing view to delete its ink.");
+		new Notice(tl("Handwriting: open the note in editing view to delete its ink."));
 		return;
 	}
 	const what = n === 1 ? "1 stroke" : `${n} strokes`;
 	new Notice(
 		kept
-			? `Handwriting: removed ${what}. Undo restores them; a copy is kept in ${kept}.`
-			: `Handwriting: removed ${what}. Undo restores them.`
+			? tl("Handwriting: removed {what}. Undo restores them; a copy is kept in {kept}.", { what, kept })
+			: tl("Handwriting: removed {what}. Undo restores them.", { what })
 	);
 }
 
@@ -427,7 +428,7 @@ function reportDeleteAllResult(n: number | null, kept: string | null): void {
  * `onInkTrashRestored` is an ink-trash restore: no live sidecar existed, a
  * readable generation was found in the trash and renamed back into place.
  * `restoredTo` is that live file - the restore is a rename, so there is no kept
- * copy to name. Its sentence is Alan's, approved 2026-09-09; the authority is
+ * copy to name. Its sentence is approved, 2026-09-09; the authority is
  * the decision stamped 2026-09-09 18:26 CDT, not this
  * comment. Lowercase `the`, curly quotes around the note, internal period kept,
  * no final period.
@@ -443,16 +444,15 @@ export function bindRecoveryNotices(
 ): void {
 	store.onRecovered = (pageId, keptAs) => {
 		new Notice(
-			`Handwriting recovered the ink on "${noteNameFor(pageId)}" from an interrupted save. The unreadable file is kept as ${keptAs}.`,
+			tl("Handwriting recovered the ink on \"{noteNameFor}\" from an interrupted save. The unreadable file is kept as {keptAs}.", { noteNameFor: noteNameFor(pageId), keptAs }),
 			15000
 		);
 	};
 	// NO TRAILING PERIOD, AND THAT IS RULED - not drafted, not an oversight.
 	//
-	// Alan restored the trailing period on six other approved strings the same
-	// day ("put a period back at end", 2026-09-09 17:14 CDT) and was then asked
-	// about this one specifically. His answer: "leave that last one bare"
-	// (17:21 CDT). THE REASON IS THE PATH: this sentence ends in a file path,
+	// The trailing period went back on six other approved strings the same
+	// day (2026-09-09 17:14 CDT), and this one was then asked about
+	// specifically: it stays bare (17:21 CDT). THE REASON IS THE PATH: this sentence ends in a file path,
 	// and a period there reads as part of the path.
 	//
 	// SO THE ASYMMETRY IS DELIBERATE. Six punctuated, this one bare. Anyone
@@ -464,7 +464,7 @@ export function bindRecoveryNotices(
 	// The INTERNAL period after "trash" stays, as it always has.
 	store.onInkTrashRestored = (pageId, restoredTo) => {
 		new Notice(
-			`Handwriting restored the ink on “${noteNameFor(pageId)}” from trash. the file is at ${restoredTo}`,
+			tl("Handwriting restored the ink on “{noteNameFor}” from trash. the file is at {restoredTo}", { noteNameFor: noteNameFor(pageId), restoredTo }),
 			15000
 		);
 	};
@@ -472,13 +472,13 @@ export function bindRecoveryNotices(
 	// period, as above.
 	store.onFlushPromoted = (pageId, keptAs) => {
 		new Notice(
-			`Handwriting restored ink on "${noteNameFor(pageId)}" from a save that was cut off. The page as it was before is kept as ${keptAs}`,
+			tl("Handwriting restored ink on \"{noteNameFor}\" from a save that was cut off. The page as it was before is kept as {keptAs}", { noteNameFor: noteNameFor(pageId), keptAs }),
 			15000
 		);
 	};
 	store.onFlushKeptAside = (pageId, keptAs) => {
 		new Notice(
-			`Handwriting found ink on "${noteNameFor(pageId)}" from a save that was cut off. It does not match the saved page, so the page was left as it was. That ink is kept as ${keptAs}`,
+			tl("Handwriting found ink on \"{noteNameFor}\" from a save that was cut off. It does not match the saved page, so the page was left as it was. That ink is kept as {keptAs}", { noteNameFor: noteNameFor(pageId), keptAs }),
 			15000
 		);
 	};
@@ -686,8 +686,8 @@ export function bindRecoveryNotices(
 				const what = n === 1 ? "1 stroke" : `${n} strokes`;
 				new Notice(
 					copy.kept
-						? `Handwriting: removed ${what}. A copy is kept in ${copy.kept}.`
-						: `Handwriting: removed ${what}.`
+						? tl("Handwriting: removed {what}. A copy is kept in {kept}.", { what, kept: copy.kept })
+						: tl("Handwriting: removed {what}.", { what })
 				);
 			}
 		} finally {
@@ -794,7 +794,7 @@ export function bindRecoveryNotices(
 		// step compares against this pair rather than trusting the name.
 		const target = this.captureDeleteAllTarget(path, overlay);
 		if (target?.overlay === null) {
-			new Notice("Handwriting: open the note in editing view to delete its ink.");
+			new Notice(tl("Handwriting: open the note in editing view to delete its ink."));
 			return;
 		}
 		if (this.qualifiedDeleteAllPresence(target) === "unknown") {
@@ -802,7 +802,9 @@ export function bindRecoveryNotices(
 				// ONE attempt, and it requalifies the SAME capture afterwards.
 				// An unresolved load must not become no-ink, and must not loop.
 				inlineInk.ensureLoaded(path).then(() => this.deleteAllInkNow(target)),
-				`read ink before deleting all of it on ${path}`
+				`read ink before deleting all of it on ${path}`,
+				// A read that threw says the general refusal, each press.
+				() => new Notice(DELETE_ALL_REFUSED)
 			);
 			return;
 		}
@@ -893,17 +895,17 @@ export function bindRecoveryNotices(
 	/**
 	 * The decision itself, on information already in hand.
 	 *
-	 * THE ORDINARY PATH USES ALAN'S SENTENCE TOO, on his ruling of 2026-09-09
-	 * 16:49 - "yeah both use mine". This site and the `unknown-readiness`
+	 * THE ORDINARY PATH USES THE APPROVED SENTENCE TOO, on the ruling of
+	 * 2026-09-09 16:49 that both paths use it. This site and the `unknown-readiness`
 	 * refusal were one character apart, and the difference was never a
-	 * decision: the constant simply had not been carried here. He was told the
-	 * two do not differ beyond the period, and that HIS sentence was on the
-	 * rare path while the older wording was on the common one - so the ruling
-	 * is about REACH, not wording.
+	 * decision: the constant simply had not been carried here. The ruling was
+	 * made knowing the two do not differ beyond the period, and that the APPROVED
+	 * sentence was on the rare path while the older wording was on the common
+	 * one - so the ruling is about REACH, not wording.
 	 *
-	 * It stops at the note surface. The PDF sentence is still open with him.
+	 * It stops at the note surface. The PDF sentence is still open.
 	 *
-	 * AND NO-INK IS NOW TWO CONDITIONS, NOT ONE. Alan's sentence says something
+	 * AND NO-INK IS NOW TWO CONDITIONS, NOT ONE. The approved sentence says something
 	 * about a specific note, so it may only be said when this is still that
 	 * note AND its presence is a qualified `none`.
 	 *
@@ -1018,9 +1020,9 @@ export function bindRecoveryNotices(
 		// `confirmDeleteAllInk`, which returns before the modal when the count
 		// is zero, and it is untouched.
 		if (readiness.kind === "unknown") {
-			// TWO DIFFERENT NOTES REACH THIS ONE READINESS, and Alan's second
-			// string is true of only one of them. He ruled on "a note you've
-			// never inked"; `unknown` also covers a note that HAS been drawn on
+			// TWO DIFFERENT NOTES REACH THIS ONE READINESS, and the approved second
+			// string is true of only one of them. The ruling was on a note never
+			// inked; `unknown` also covers a note that HAS been drawn on
 			// but whose identity claim has not landed yet - a state measured in
 			// this file's `unknown` cases, holding real strokes. Telling that
 			// user "no ink on this note" would be a second false sentence of
@@ -1080,14 +1082,18 @@ export function bindRecoveryNotices(
 			return;
 		}
 
-		let kept: string | null = null;
-		try {
-			kept = await this.store.preserve(capture.pageId);
-		} catch (err) {
-			console.error("[handwriting] delete-all-ink backup failed", err);
-			new Notice(deleteAllBackupFailureText(err, "note"));
-			return;
-		}
+		// One copy of the note's ink file; a throw says the disk error and answers undefined.
+		const keepCopy = async (): Promise<string | null | undefined> => {
+			try {
+				return await this.store.preserve(capture.pageId);
+			} catch (err) {
+				console.error("[handwriting] delete-all-ink backup failed", err);
+				new Notice(deleteAllBackupFailureText(err, "note"));
+				return undefined;
+			}
+		};
+		let kept = await keepCopy();
+		if (kept === undefined) return;
 
 		// (3) THE BACKUP THAT CAME BACK HAS TO HOLD THE INK. `preserve` copies
 		// whatever is at the live path and returns where it put it; its return
@@ -1107,7 +1113,32 @@ export function bindRecoveryNotices(
 				reportDeleteAllRefusal("backup-missing");
 				return;
 			}
-			if (!(await backupHoldsCapture(capture, kept, (p) => this.app.vault.adapter.read(p)))) {
+			const read = (p: string): Promise<string> => this.app.vault.adapter.read(p);
+			let verdict = await backupHoldsCapture(capture, kept, read);
+			// The file differs from the screen in line anchors alone: one ordinary save, a second copy, the same check.
+			if (verdict === "anchors") {
+				if (!this.sameDeleteAllTarget(target)) {
+					reportDeleteAllRefusal("target-lost");
+					return;
+				}
+				if (inlineInk.deleteAllReadiness(path).kind !== "ready") {
+					reportDeleteAllRefusal("readiness-lost");
+					return;
+				}
+				if (!inlineInk.currentMatchesCapture(capture)) {
+					reportDeleteAllRefusal("changed-during-backup");
+					return;
+				}
+				inlineInk.save(path);
+				kept = await keepCopy();
+				if (kept === undefined) return;
+				if (kept === null || kept.trim() === "") {
+					reportDeleteAllRefusal("backup-missing");
+					return;
+				}
+				verdict = await backupHoldsCapture(capture, kept, read);
+			}
+			if (verdict !== "holds") {
 				reportDeleteAllRefusal("backup-unverified");
 				return;
 			}
@@ -1161,7 +1192,7 @@ export function bindRecoveryNotices(
 	 * printing an empty name. There is genuinely nothing better to say then.
 	 */
 	export function noteNameFor(this: HandwritingPlugin, pageId: string): string {
-		return this.notePathFor(pageId) ?? `an unnamed page (${pageId.slice(0, 8)}…)`;
+		return this.notePathFor(pageId) ?? tl("an unnamed page ({pageId}…)", { pageId: pageId.slice(0, 8) });
 	}
 
 	/** The lookup half of `noteNameFor`: the note or open PDF a page id belongs to, or null. */
@@ -1201,9 +1232,9 @@ export class ConfirmDeleteInkModal extends Modal {
 	}
 
 	async onOpen(): Promise<void> {
-		this.titleEl.setText(`Delete all ink on this ${this.noun}?`);
+		this.titleEl.setText(tl("Delete all ink on this {noun}?", { noun: this.noun }));
 		const trashDir = await this.trashDir();
-		const what = this.count === 1 ? "1 stroke" : `${this.count} strokes`;
+		const what = this.count === 1 ? "1 stroke" : tl("{count} strokes", { count: this.count });
 		// The promises differ because the recovery paths do. Note ink is one
 		// pane's history away; pdf ink is wiped across every page and its
 		// history is cleared with it, so the trash copy is the whole net and
@@ -1211,20 +1242,16 @@ export class ConfirmDeleteInkModal extends Modal {
 		this.contentEl.createEl("p", {
 			text:
 				this.noun === "note"
-					? `${what} will be removed. Undo (Ctrl+Z) restores them while the ` +
-						"note stays open, and a copy of the saved ink is kept in the " +
-						`vault's ${trashDir} folder.`
-					: `${what} will be removed from every page of this document. ` +
-						"A copy of the saved ink is kept in the vault's " +
-						`${trashDir} folder.`,
+					? tl("{what} will be removed. Undo (Ctrl+Z) restores them while the note stays open, and a copy of the saved ink is kept in the vault's {trashDir} folder.", { what, trashDir })
+					: tl("{what} will be removed from every page of this document. A copy of the saved ink is kept in the vault's {trashDir} folder.", { what, trashDir }),
 		});
 		const row = this.contentEl.createDiv({ cls: "modal-button-container" });
-		const del = row.createEl("button", { text: "Delete all ink", cls: "mod-warning" });
+		const del = row.createEl("button", { text: tl("Delete all ink"), cls: "mod-warning" });
 		del.addEventListener("click", () => {
 			this.close();
 			this.onConfirm();
 		});
-		const cancel = row.createEl("button", { text: "Cancel" });
+		const cancel = row.createEl("button", { text: tl("Cancel") });
 		cancel.addEventListener("click", () => this.close());
 		cancel.focus();
 	}

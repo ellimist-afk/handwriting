@@ -509,3 +509,49 @@ describe("the re-take at an Enter reads no member it carried before whose line n
 		expect(now, `each member's anchor at the save, against the pane that read every member at every Enter ${info}`).toEqual(twin);
 	});
 });
+
+/**
+ * One member on line 10 waiting on its line's first box read (a box read on line 1 before it was committed), carried by an
+ * Enter on line 5, then the measure loop. Returns the pane and the carried anchor with its top as carried.
+ */
+function carriedWaiting(path: string) {
+	const p = onePane(path, 20, [strokeAt("m", 40, 9 * LH + 5)], [{ id: "wait-group", line: 10, members: ["m"] }], () => true, { boxes: new Map([[1, 0]]) });
+	const taken = byId(p, "m").lineAnchor;
+	const e = enter(path, p, 5);
+	const carried = byId(p, "m").lineAnchor!;
+	const m = measureAfter(path, p, 5);
+	const info = JSON.stringify({ taken, carried, e, m });
+	expect([e.carried, carried !== taken, byId(p, "m").lineAnchor === carried, carried.line], `premise: the Enter carried the member onto line 11 and the measure kept that anchor ${info}`).toEqual([1, true, true, 11]);
+	return { p, carried, top: carried.top, info };
+}
+
+/** Line `n`'s box read at `box` (world units) through the surface, then the member's anchor read as the overlay reads it. */
+function readLine(path: string, p: Pane, n: number, box: number): number | null {
+	p.a.boxesRead(path, p.src, new Map([[n, box]]), 1);
+	const s = byId(p, "m");
+	return s.lineAnchor ? inner(p.a).honoured.call(p.a, s, s.lineAnchor, p.st.layout) : null;
+}
+
+describe("a carried member waiting on its line's first box read keeps the map it was drawn against", () => {
+	it("a layout with the line's map moved since the take, its box off the map, read twice: the carried anchor's top stays", () => {
+		// Defect: the carried copy loses where the map put the line at the take; the two agreeing reads in a layout that is not
+		// the take's settle the line and the anchor takes that layout's box less map.
+		const path = "retake-carried-wait-layout.md";
+		const { p, carried, top, info } = carriedWaiting(path);
+		p.st.layout = layoutOf(p.doc, topOf(11, 25));
+		p.a.layoutChanged(path, p.src, "transaction");
+		const box = p.st.layout.lineTop(11) + 30;
+		const dys = [readLine(path, p, 11, box), readLine(path, p, 11, box)];
+		expect(byId(p, "m").lineAnchor, `premise: the carried anchor is read ${info}`).toBe(carried);
+		expect(r6(carried.top), `the carried anchor's top after two agreeing reads in the moved layout ${JSON.stringify({ dys })} ${info}`).toBe(r6(top));
+	});
+
+	it("control: the line read 3 px off its map twice in the layout of the take: the carried anchor moves 3 px onto the box", () => {
+		const path = "retake-carried-wait-same.md";
+		const { p, carried, top, info } = carriedWaiting(path);
+		const box = p.st.layout.lineTop(11) + 3;
+		const dys = [readLine(path, p, 11, box), readLine(path, p, 11, box)];
+		expect(byId(p, "m").lineAnchor, `premise: the carried anchor is read ${info}`).toBe(carried);
+		expect(r6(carried.top - top), `the carried anchor's move after two agreeing reads in the take's layout ${JSON.stringify({ dys })} ${info}`).toBe(3);
+	});
+});

@@ -1,12 +1,12 @@
 /**
  * PAGE GUIDES' DASHED OUTLINE ON SCREEN, on the real note rig (noteViewportCameraPage.ts, Infinite Canvas on, paper none,
- * white page, border token #777), page deviceScaleFactor 2, at note zoom 1 and 0.25:
+ * white page, faint text token #777, border token #ccc), page deviceScaleFactor 2, at note zoom 1 and 0.25:
  *
  * 1. SIDE X: the box's left at the text column's left edge (the first line's rect), within 1 px; its right one page
  *    width away (the larger of Letter's 739.2 px and the column, times the zoom), within 1 px, where that fits in the
  *    note's area; where it does not, the box stops at the area's edge and carries the cut class.
  * 2. THE STYLE, READ FROM THE COMPUTED STYLE: each side line's gradient is a dash then a gap of 4 SCREEN px each, so 4
- *    over the zoom in the box's layout px, the dash in the border token at half strength (alpha 0.5, the token's own
+ *    over the zoom in the box's layout px, the dash in the faint text token (alpha 1, the token's own
  *    channels); the page ends' tile is a dash and a gap wide.
  * 3. A DASH AT EACH LINE'S START, READ FROM THE SCREEN, 4 css px (8 device px) at every zoom: the left line's first
  *    device rows are ink, then a gap, then ink;
@@ -49,7 +49,7 @@ async function openRig(id: string, zoom: number) {
 	const page = await browser.newPage({ viewport: { width: 700, height: 540 }, deviceScaleFactor: DPR });
 	const errors: string[] = [];
 	page.on("pageerror", e => errors.push(String(e.message).slice(0, 200)));
-	await page.setContent(`<!doctype html><body style="--background-modifier-border:#777; background:white"></body>`);
+	await page.setContent(`<!doctype html><body style="--background-modifier-border:#ccc; --text-faint:#777; background:white"></body>`);
 	await page.addStyleTag({ content: css + readFileSync(fileURLToPath(new URL("./noteViewportCamera.css", import.meta.url)), "utf8") });
 	await page.addScriptTag({ content: viewportScript });
 	await page.evaluate(i => (window as any).viewportFixture.setup(i, "empty"), id);
@@ -102,7 +102,7 @@ function stops(gradient: string): { c: ReturnType<typeof colour>; at: number }[]
 const lum = (d: Decoded, x: number, y: number) => { const i = (y * d.width + x) * d.channels; return (d.px[i]! + d.px[i + 1]! + d.px[i + 2]!) / 3; };
 const INK = (v: number) => v < 235, CLEAR = (v: number) => v > 250;
 
-for (const zoom of [1, 0.25]) it(`page guides outline at zoom ${zoom}: side lines at the column edge and one page on, dashed 4 and 4 screen px at half the border token, a dash at each line's start`, async () => {
+for (const zoom of [1, 0.25]) it(`page guides outline at zoom ${zoom}: side lines at the column edge and one page on, dashed 4 and 4 screen px in the faint text token, a dash at each line's start`, async () => {
 	const id = `guides-outline-${zoom}`;
 	const { page, errors, committed } = await openRig(id, zoom);
 	try {
@@ -135,8 +135,8 @@ for (const zoom of [1, 0.25]) it(`page guides outline at zoom ${zoom}: side line
 		side.forEach((p, i) => expect(p.at, `side line stop ${i}: dash 4, gap 4 screen px at k ${g.k} ${img[0]}`).toBeCloseTo(want[i]!, 2));
 		for (const p of side.slice(0, 2)) {
 			expect(p.c, img[0]).not.toBeNull();
-			expect(p.c!.a, `dash at half strength ${img[0]}`).toBeCloseTo(0.5, 3);
-			for (const ch of [p.c!.r, p.c!.g, p.c!.b]) expect(ch, `the border token's channels ${img[0]}`).toBeCloseTo(0x77 / 255, 2);
+			expect(p.c!.a, `dash at full strength ${img[0]}`).toBeCloseTo(1, 3);
+			for (const ch of [p.c!.r, p.c!.g, p.c!.b]) expect(ch, `the faint text token's channels ${img[0]}`).toBeCloseTo(0x77 / 255, 2);
 		}
 		for (const p of side.slice(2)) expect(p.c?.a, `the gap is clear ${img[0]}`).toBe(0);
 		expect(img[1], "the right line").toBe(g.open ? "none" : img[0]);
@@ -169,8 +169,8 @@ for (const zoom of [1, 0.25]) it(`page guides outline at zoom ${zoom}: side line
 			// box's right edge. The columns read go in the label.
 			const a = col(X(g.box.right) - 1), b = col(X(g.box.right) - 2);
 			const rightCol = a.map((v, j) => Math.min(v, b[j]!));
-			// Logged at every zoom, pass or fail: the two columns and the darkest dash pixel as an alpha of the border
-			// token over white (1 = the token itself, 0.5 = the line's own strength at full coverage).
+			// Logged at every zoom, pass or fail: the two columns and the darkest dash pixel as an alpha of the faint
+			// text token over white (1 = the token itself, the line's own strength at full coverage).
 			const alpha = (255 - Math.min(...rightCol.slice(0, dash))) / (255 - 0x77);
 			const leftAlpha = (255 - Math.min(...leftCol.slice(0, dash))) / (255 - 0x77);
 			// What else is on those rows: a column 3 device px past the box, and one midway between the lines.

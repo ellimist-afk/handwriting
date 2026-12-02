@@ -170,14 +170,14 @@ function session(vault: Vault, settings: Record<string, unknown> = { pageOwners:
 	const moves: [string, string][] = [];
 	const real = store.keepAsideUnder.bind(store);
 	let failNext = opts.failFirstMove === true;
-	store.keepAsideUnder = (async (from: string, to: string, own?: string, named?: () => boolean) => {
+	store.keepAsideUnder = (async (from: string, to: string, own?: string, named?: () => boolean, copy?: boolean) => {
 		moves.push([from, to]);
 		opts.onMove?.(from, to, store);
 		if (failNext) {
 			failNext = false;
 			throw new Error("the move threw");
 		}
-		return real(from, to, own, named);
+		return real(from, to, own, named, copy);
 	}) as PageStore["keepAsideUnder"];
 	const plugin: any = Object.assign(Object.create(HandwritingPlugin.prototype) as object, {
 		pageIdWatchReady: true,
@@ -591,13 +591,20 @@ describe("a note on a PDF's id, locked, its copy deleted after the cache dropped
 	}
 });
 
+/** The note's Slides file under the PDF's id, found case-blind: its name and its bytes. */
+function pdfDeckFile(files: Map<string, string>): { path: string; bytes: string | undefined } {
+	const path = [...files.keys()].find((k) => k.toLowerCase() === file(slidesSidecarId(P)).toLowerCase()) ?? file(slidesSidecarId(P));
+	return { path, bytes: files.get(path) };
+}
+
 /**
- * The note's deck page (stroke `strokeId`) followed the note onto `id`: in one file, `id`'s Slides file when `id` had
- * none (`theirs` undefined), else a copy beside that file (`<id's Slides name>.conflict-<mtime>.json`, which fix ink
- * de-sync lists) with that file as it was. Nothing is left under the PDF id's Slides name, asked case-blind.
+ * The note's deck page (stroke `strokeId`) followed the note onto `id`: in `id`'s Slides file when `id` had none
+ * (`theirs` undefined), else in one copy beside that file (`<id's Slides name>.conflict-<mtime>.json`, which fix ink
+ * de-sync lists) with that file as it was. The note's Slides file under the PDF's id (`kept`) stays under its name as
+ * it was, the only file under that name, asked case-blind, and no third file holds the page.
  */
-function expectDeckPageFollowed(r: Rig, id: string, strokeId: string, theirs?: string): void {
-	const held = holders(r, strokeId);
+function expectDeckPageFollowed(r: Rig, id: string, strokeId: string, kept: { path: string; bytes: string | undefined }, theirs?: string): void {
+	const held = holders(r, strokeId).filter((p) => p !== kept.path);
 	const live = file(slidesSidecarId(id));
 	if (theirs === undefined) {
 		expect.soft(held, "the note's deck page is not the edited id's Slides file").toEqual([live]);
@@ -606,7 +613,8 @@ function expectDeckPageFollowed(r: Rig, id: string, strokeId: string, theirs?: s
 		expect.soft(held.length === 1 && held[0]!.startsWith(beside), `the note's deck page is not one copy beside the edited id's Slides file: [${held.join(", ")}]`).toBe(true);
 		expect.soft(r.fake.files.get(live), "the edited id's own Slides file changed").toBe(theirs);
 	}
-	expect.soft(namedFor(r, slidesSidecarId(P)), "a Slides file is left under the PDF's id, where nothing names it").toEqual([]);
+	expect.soft(r.fake.files.get(kept.path), "the note's Slides file under the PDF's id is not under its name as it was").toBe(kept.bytes);
+	expect.soft(namedFor(r, slidesSidecarId(P)), "another file is under the PDF id's Slides name").toEqual([kept.path]);
 }
 
 /**
@@ -615,15 +623,15 @@ function expectDeckPageFollowed(r: Rig, id: string, strokeId: string, theirs?: s
  * A note whose line names a PDF's id and draws in its presentation saves that deck page under the id's Slides name. No
  * PDF ever has a Slides file, so that file is always a note's own. When the note's id line then changes to another id
  * (a fix of a pasted id, a merge, a synced edit), the deck page goes with the note, as for any id: it becomes the new
- * id's Slides file, or a copy beside the one the new id already has, which fix ink de-sync lists. None of it is left
- * under the PDF's id, where nothing names it and the presentation opens without it. The PDF's own file still never
- * moves. Open note (its record on the PDF's id: the follow's road) and closed note (no record: the leave's road), each
- * past every timer.
+ * id's Slides file, or a copy beside the one the new id already has, which fix ink de-sync lists. The note's Slides
+ * file under the PDF's id stays under its name as it was, and no third file holds the page. The PDF's own file still
+ * never moves. Open note (its record on the PDF's id: the follow's road) and closed note (no record: the leave's road),
+ * each past every timer.
  */
 describe("a note on a PDF's id with its own Slides page, its id line edited off it", () => {
 	for (const open of [true, false]) {
 		for (const live of [false, true]) {
-			it(`${open ? "open" : "closed"} note, the edited id ${live ? "has" : "has no"} Slides file: the note's deck page follows it, none left under the PDF's id`, async () => {
+			it(`${open ? "open" : "closed"} note, the edited id ${live ? "has" : "has no"} Slides file: the note's deck page follows it, and its file under the PDF's id stays`, async () => {
 				const r = rig(P, PA, {
 					[P]: pdfPage(P, ["p1"]),
 					[slidesSidecarId(P)]: slidesPage(P, "ps1"),
@@ -638,10 +646,11 @@ describe("a note on a PDF's id with its own Slides page, its id line edited off 
 				} else {
 					expect(inlineInk.pageIdOf(TARGET), "precondition: the note is closed, with no record").toBeNull();
 				}
+				const kept = pdfDeckFile(r.fake.files);
 				r.texts.set(TARGET, note(E, "Target body"));
 				r.plugin.checkPageIdentity(TARGET);
 				await settled(r);
-				expectDeckPageFollowed(r, E, "ps1", theirs);
+				expectDeckPageFollowed(r, E, "ps1", kept, theirs);
 				expectPdfWhole(r, before);
 				expect.soft(holders(r, "p1"), "the PDF's strokes are in a file under or beside the note's id").toEqual([file(P)]);
 				expect.soft(r.plugin.pageIds.owner(P), "the note did not let the PDF's id go").toBeUndefined();
@@ -650,16 +659,17 @@ describe("a note on a PDF's id with its own Slides page, its id line edited off 
 		}
 	}
 
-	it("open note naming the PDF's id in capitals, on a disk blind to case: the note's deck page follows it, none left under the PDF's id", async () => {
+	it("open note naming the PDF's id in capitals, on a disk blind to case: the note's deck page follows it, and its file under the PDF's id stays", async () => {
 		const r = rig(P_CAPS, PA, { [P]: pdfPage(P, ["p1"]), [slidesSidecarId(P_CAPS)]: slidesPage(P_CAPS, "ps1") }, new CaseBlindAdapter());
 		const before = r.fake.files.get(file(P))!;
 		expect(r.plugin.pageIds.owner(P_CAPS), "precondition: the census made the note the capital id's owner").toBe(TARGET);
 		await inlineInk.ensureLoaded(TARGET);
 		expect(inlineInk.pageIdOf(TARGET), "precondition: the note's record is on the capital id").toBe(P_CAPS);
+		const kept = pdfDeckFile(r.fake.files);
 		r.texts.set(TARGET, note(E, "Target body"));
 		r.plugin.checkPageIdentity(TARGET);
 		await settled(r);
-		expectDeckPageFollowed(r, E, "ps1");
+		expectDeckPageFollowed(r, E, "ps1", kept);
 		expectPdfWhole(r, before);
 		expect.soft(holders(r, "p1"), "the PDF's strokes are in a file under or beside the note's id").toEqual([file(P)]);
 		expect.soft(r.plugin.pageIds.owner(P_CAPS), "the note did not let the capital id go").toBeUndefined();
@@ -725,10 +735,11 @@ describe("a PDF's pane saves under its id while a note's deck page moves off it"
 				await inlineInk.ensureLoaded(TARGET);
 				expect(inlineInk.pageIdOf(TARGET), "precondition: the note's record is on the PDF's id").toBe(P);
 			}
+			const kept = pdfDeckFile(r.fake.files);
 			r.texts.set(TARGET, note(E, "Target body"));
 			r.plugin.checkPageIdentity(TARGET);
 			await settled(r);
-			expectDeckPageFollowed(r, E, "ps1");
+			expectDeckPageFollowed(r, E, "ps1", kept);
 			expect.soft(r.plugin.pageIds.owner(P), "the note did not let the PDF's id go").toBeUndefined();
 			if (open) expect.soft(inlineInk.pageIdOf(TARGET), "the note's record did not follow its edited id").toBe(E);
 			expect.soft(partDone(r)[TARGET], "the move is still kept part done").toBeUndefined();
@@ -750,9 +761,10 @@ describe("the launch finishes a note's Slides move off a PDF's id left part done
 	it("the note's deck page goes to the new id's Slides file, and the PDF's file stays", async () => {
 		const v = vaultWith(E, PA, { [P]: pdfPage(P, ["p1"]), [slidesSidecarId(P)]: slidesPage(P, "ps1") });
 		const before = v.fake.files.get(file(P))!;
+		const kept = pdfDeckFile(v.fake.files);
 		const r = session(v, keptFollow(P, E));
 		await settled(r);
-		expectDeckPageFollowed(r, E, "ps1");
+		expectDeckPageFollowed(r, E, "ps1", kept);
 		expectPdfWhole(r, before);
 		expect.soft(holders(r, "p1"), "the PDF's strokes are in a file under or beside the note's id").toEqual([file(P)]);
 		expect.soft(partDone(r)[TARGET], "the kept move outlived the launch").toBeUndefined();
@@ -763,9 +775,10 @@ describe("the launch finishes a note's Slides move off a PDF's id left part done
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const v = vaultWith(E, PA, { [P]: pdfPage(P, ["p1"]), [slidesSidecarId(P)]: slidesPage(P, "ps1") });
 		const before = v.fake.files.get(file(P))!;
+		const kept = pdfDeckFile(v.fake.files);
 		const r = session(v, keptFollow(P, E), { failFirstMove: true });
 		await settled(r);
-		expectDeckPageFollowed(r, E, "ps1");
+		expectDeckPageFollowed(r, E, "ps1", kept);
 		expectPdfWhole(r, before);
 		expect.soft(holders(r, "p1"), "the PDF's strokes are in a file under or beside the note's id").toEqual([file(P)]);
 		expect.soft(partDone(r)[TARGET], "the kept move outlived the launch").toBeUndefined();
@@ -817,13 +830,14 @@ describe("a move off a PDF's id left part done is kept under the two Slides ids"
 		const seen = keptSnapshots(r);
 		await inlineInk.ensureLoaded(TARGET);
 		expect(inlineInk.pageIdOf(TARGET), "precondition: the note's record is on the PDF's id").toBe(P);
+		const kept = pdfDeckFile(r.fake.files);
 		r.texts.set(TARGET, note(E, "Target body"));
 		r.plugin.checkPageIdentity(TARGET);
 		await settled(r);
 		expect(seen.length, "precondition: a round was kept part done for the launch").toBeGreaterThan(0);
 		expectNoPdfIdKept(seen);
 		expect.soft(seen[0], "the kept move does not name the two Slides ids").toEqual({ held: slidesSidecarId(P), id: slidesSidecarId(E) });
-		expectDeckPageFollowed(r, E, "ps1");
+		expectDeckPageFollowed(r, E, "ps1", kept);
 		expectPdfWhole(r, before);
 		expect.soft(partDone(r)[TARGET], "the kept move outlived the finished move").toBeUndefined();
 		expect.soft(inlineInk.pageIdOf(TARGET), "the note's record did not follow its edited id").toBe(E);
@@ -839,13 +853,14 @@ describe("a move off a PDF's id left part done is kept under the two Slides ids"
 			const before = v.fake.files.get(file(P))!;
 			const r = session(v, undefined, { failFirstMove: true });
 			const seen = keptSnapshots(r);
+			const kept = pdfDeckFile(r.fake.files);
 			r.texts.set(TARGET, note(E, "Target body"));
 			r.plugin.checkPageIdentity(TARGET);
 			await settled(r);
 			expect(seen.length, "precondition: a round was kept part done for the launch").toBeGreaterThan(0);
 			expectNoPdfIdKept(seen);
 			expect.soft(seen[0], "the kept move does not name the two Slides ids").toEqual({ held: slidesSidecarId(id), id: slidesSidecarId(E) });
-			expectDeckPageFollowed(r, E, "ps1");
+			expectDeckPageFollowed(r, E, "ps1", kept);
 			expectPdfWhole(r, before);
 			expect.soft(partDone(r)[TARGET], "the kept move outlived the finished move").toBeUndefined();
 		});
@@ -871,9 +886,10 @@ describe("a move off a PDF's id left part done is kept under the two Slides ids"
 	it("the launch reads its own kept move, the two Slides ids: it finishes the Slides move, and the PDF's file stays", async () => {
 		const v = vaultWith(E, PA, { [P]: pdfPage(P, ["p1"]), [slidesSidecarId(P)]: slidesPage(P, "ps1") });
 		const before = v.fake.files.get(file(P))!;
+		const kept = pdfDeckFile(v.fake.files);
 		const r = session(v, keptFollow(slidesSidecarId(P), slidesSidecarId(E)));
 		await settled(r);
-		expectDeckPageFollowed(r, E, "ps1");
+		expectDeckPageFollowed(r, E, "ps1", kept);
 		expectPdfWhole(r, before);
 		expect.soft(holders(r, "p1"), "the PDF's strokes are in a file under or beside the note's id").toEqual([file(P)]);
 		expect.soft(partDone(r)[TARGET], "the kept move outlived the launch").toBeUndefined();

@@ -277,7 +277,7 @@ declare module "./InkOverlay" {
   // THE GUTTER'S RESERVE, host-local, read where the column is: at the takeover and in each unowned layout, never per frame.
   // Minimal makes `.cm-gutters` `position: absolute !important`: out of the flow, so the content starts at the
   // gutter's own left and the theme keeps the text clear of the numbers only by the readable-line-length margin. Zoomed
-  // in, that margin goes to 0 and every line slides under the numbers (Alan's device, d1-trace/orion-v3: 42.5 px clear at
+  // in, that margin goes to 0 and every line slides under the numbers (on a Surface Pro, d1-trace v3: 42.5 px clear at
   // 100%, meeting at k 1.158, 191.4 px covered at k 5.981). The reserve is how far the gutter reaches past the content's
   // left; the own-lines margin never goes below it (applyViewportBox, appliedColumnMargin). A gutter in the flow - CodeMirror's
   // sticky, Obsidian's default theme - ends where the content starts, and its reserve is 0.
@@ -363,7 +363,7 @@ declare module "./InkOverlay" {
  }
 
  /**
-  * THE SCROLLER'S BAR KEEPS ITS 100 PERCENT WIDTH at every note zoom (Alan, 2026-10-02: thick zoomed in). Obsidian's
+  * THE SCROLLER'S BAR KEEPS ITS 100 PERCENT WIDTH at every note zoom (2026-10-02: it was thick zoomed in). Obsidian's
   * styled bar (`body.styled-scrollbars ::-webkit-scrollbar`, every desktop platform but macOS) is sized in the
   * scroller's own px, so both host forms scaled it with the note: 21.5 CSS px at 1.79 and 6 at 0.5 for 12. The factor
   * returned here is written on the host with the `handwriting-scrollbar-unscaled` token, and the stylesheet sizes the
@@ -572,7 +572,7 @@ declare module "./InkOverlay" {
      // The five canvases were placed for the zoom form - the plain band box,
      // no transform - and the host has just moved to the other one, where the
      // layer that matters is the band times k stretched back. Left alone they
-     // stay full-band compositor layers (five of 19900x22380 on Orion), which
+     // stay full-band compositor layers (five of 19900x22380 on a Surface Pro), which
      // is the cost `canvasLayerBox` exists to cap. Re-placed from the cached
      // box and scale: no DOM read, and nothing to do until one exists.
      this.placeCanvasLayers();

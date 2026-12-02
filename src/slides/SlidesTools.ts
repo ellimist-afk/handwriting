@@ -15,12 +15,13 @@ import {
 	pickStripColor, getToolbarCorner,
 } from "../inline/InkOverlay";
 import { slideActionAvailable, type SlidesAction, type SlidesActions } from "./SlidesActions";
+import { tl } from "../i18n/tl";
 
 export const SLIDES_COMMANDS = [
-	{ id: "slides-undo", name: "Presentation: undo ink", action: "undo" },
-	{ id: "slides-redo", name: "Presentation: redo ink", action: "redo" },
-	{ id: "slides-clear-current", name: "Clear ink on this slide", action: "clear-current" },
-	{ id: "slides-clear-all", name: "Clear all presentation ink", action: "clear-all" },
+	{ id: "slides-undo", name: tl("Presentation: undo ink"), action: "undo" },
+	{ id: "slides-redo", name: tl("Presentation: redo ink"), action: "redo" },
+	{ id: "slides-clear-current", name: tl("Clear ink on this slide"), action: "clear-current" },
+	{ id: "slides-clear-all", name: tl("Clear all presentation ink"), action: "clear-all" },
 ] as const;
 
 export function requestSlidesAction(app: App, actions: SlidesActions, action: SlidesAction): void {
@@ -30,11 +31,11 @@ export function requestSlidesAction(app: App, actions: SlidesActions, action: Sl
 	if (!slideActionAvailable(status, action)) return;
 	class ClearPresentationModal extends Modal {
 		onOpen(): void {
-			this.contentEl.createEl("h2", { text: "Clear all presentation ink?" });
-			this.contentEl.createEl("p", { text: `Remove ${status.totalCount} strokes from every slide, including retained ink on unmatched slides. You can undo this while the presentation stays open.` });
-			const cancel = this.contentEl.createEl("button", { text: "Cancel" });
+			this.contentEl.createEl("h2", { text: tl("Clear all presentation ink?") });
+			this.contentEl.createEl("p", { text: tl("Remove {totalCount} strokes from every slide, including retained ink on unmatched slides. You can undo this while the presentation stays open.", { totalCount: status.totalCount }) });
+			const cancel = this.contentEl.createEl("button", { text: tl("Cancel") });
 			cancel.addEventListener("click", () => this.close());
-			const clear = this.contentEl.createEl("button", { text: "Clear all presentation ink" });
+			const clear = this.contentEl.createEl("button", { text: tl("Clear all presentation ink") });
 			clear.addEventListener("click", () => {
 				const current = actions.status();
 				if (current.revision === status.revision && !current.pendingGesture) actions.run(action);
@@ -104,8 +105,8 @@ function buildSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App,
 	}, {
 		supportedCommands,
 		additionalButtons: [
-			{ commandId: "handwriting:slides-clear-current", label: "Clear ink on this slide", icon: "eraser", glyph: "Cl", isEnabled: () => slideActionAvailable(actions.status(), "clear-current") },
-			{ commandId: "handwriting:slides-clear-all", label: "Clear all presentation ink", icon: "trash-2", glyph: "All", isEnabled: () => slideActionAvailable(actions.status(), "clear-all") },
+			{ commandId: "handwriting:slides-clear-current", label: tl("Clear ink on this slide"), icon: "eraser", glyph: "Cl", isEnabled: () => slideActionAvailable(actions.status(), "clear-current") },
+			{ commandId: "handwriting:slides-clear-all", label: tl("Clear all presentation ink"), icon: "trash-2", glyph: "All", isEnabled: () => slideActionAvailable(actions.status(), "clear-all") },
 		],
 	});
 	for (const control of root.querySelectorAll<HTMLElement>(".handwriting-mobile-tools, .handwriting-pen-pill")) {
@@ -120,7 +121,7 @@ function buildSlidesTools(parent: HTMLElement, actions: SlidesActions, app: App,
 		if (nextCorner !== corner) { corner = nextCorner; strip.setCorner(corner); }
 		strip.refresh();
 		const current = actions.status();
-		status.textContent = [current.undoLabel && `Undo: ${current.undoLabel}`, current.redoLabel && `Redo: ${current.redoLabel}`].filter(Boolean).join(" · ") || "Presentation ink";
+		status.textContent = [current.undoLabel && tl("Undo: {undoLabel}", { undoLabel: current.undoLabel }), current.redoLabel && tl("Redo: {redoLabel}", { redoLabel: current.redoLabel })].filter(Boolean).join(" · ") || tl("Presentation ink");
 	};
 	const off = actions.onChange(refresh);
 	const offShared = addStripSurface(refresh, () => actions.finishGesture(), undefined, undefined, () => actions.finishGesture());

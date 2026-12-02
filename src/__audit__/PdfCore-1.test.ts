@@ -24,6 +24,7 @@ import { transformSync } from "esbuild";
 import mainSource from "../main.ts?raw";
 import pluginSettingsSource from "../settings/PluginSettings.ts?raw";
 import claimsSource from "../pdf/PdfClaims.ts?raw";
+import takeBackSource from "../pdf/PdfTakeBack.ts?raw";
 import { PageStore } from "../persistence/PageStore";
 import { FakeAdapter } from "../persistence/FakeAdapter";
 import { emptyPage, parsePage, serializePage, type PageData } from "../model/PageData";
@@ -37,6 +38,7 @@ import type { InkStroke } from "../ink/Stroke";
 const source = mainSource.replace(/\r\n/g, "\n");
 const settingsSource = pluginSettingsSource.replace(/\r\n/g, "\n");
 const claims = claimsSource.replace(/\r\n/g, "\n");
+const takeBack = takeBackSource.replace(/\r\n/g, "\n");
 
 function sliceMethod(startMarker: string): string {
 	expect(claims.split(startMarker)).toHaveLength(2);
@@ -240,6 +242,8 @@ describe("PdfCore-1: reopening a PDF after another device wrote its sidecar", ()
 		expect(claims).not.toMatch(/pdfStore\.reloadExternal\(/);
 		expect(settingsSource).not.toMatch(/pdfStore\.forget\(/);
 		expect(settingsSource).not.toMatch(/pdfStore\.reloadExternal\(/);
+		expect(takeBack).not.toMatch(/\.forget\(/);
+		expect(takeBack).not.toMatch(/\.reloadExternal\(/);
 	});
 
 	it("control 1: a pane left open adopts the iPad revision through the poll, and the next stroke keeps it", async () => {

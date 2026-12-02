@@ -77,7 +77,8 @@ describe("the PDF delete-all refusals carry their trailing period", () => {
 		// And each needle really is the sentence that ships, so a green below
 		// cannot come from a mistyped needle.
 		for (const { name, body } of REFUSALS) {
-			const found = files.filter(([, src]) => src.includes(body + PERIOD));
+			// The English table (src/i18n/en.ts) holds a routed sentence a second time; count the code sites.
+			const found = files.filter(([p, src]) => !p.endsWith("/src/i18n/en.ts") && src.includes(body + PERIOD));
 			expect(found.length, `${name}: the punctuated sentence is not in any shipped file`).toBe(1);
 		}
 	});

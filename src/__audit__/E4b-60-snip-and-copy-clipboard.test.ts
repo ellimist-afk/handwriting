@@ -38,6 +38,7 @@ vi.mock("obsidian", async (importOriginal) => {
 
 import { Notice } from "obsidian";
 import { DiagnosticTextModal } from "../diag/DiagnosticTextModal";
+import { tl } from "../i18n/tl";
 
 const source = snipsSource.replace(/\r\n/g, "\n");
 function slice(startMarker: string): string {
@@ -90,6 +91,7 @@ function world(withPopout: boolean) {
 	const main = clipWindow("main", () => focused, board);
 	const popout = clipWindow("popout", () => focused, board);
 	const deps: Record<string, unknown> = {
+		tl,
 		Notice,
 		console: { error() {}, warn() {}, log() {} },
 		navigator: main.navigator,

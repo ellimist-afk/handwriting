@@ -83,3 +83,4 @@ export function normalizePath(path: string): string {
 export function setIcon(): void {}
 export function displayTooltip(): void {}
 export function getIcon(): null { return null; }
+export function getLanguage(): string { return "en"; }

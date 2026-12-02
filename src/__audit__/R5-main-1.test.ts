@@ -27,6 +27,7 @@ import {
 } from "../inline/PenToolsMode";
 import { setNoteZoomControlsMode } from "../inline/NoteZoomControlsMode";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
+import { tl } from "../i18n/tl";
 
 // The command registrations live in commands/RegisterCommands.ts, read here with main.ts.
 const source = [mainSource, commandsSource].join("\n").replace(/\r\n/g, "\n");
@@ -66,6 +67,7 @@ function register() {
 		},
 	};
 	const deps: Record<string, unknown> = {
+		tl,
 		setPenToolsMode,
 		setNoteZoomControlsMode,
 		// The command decides from what is on screen: the real rule, on a desktop platform.

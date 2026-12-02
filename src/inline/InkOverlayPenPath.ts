@@ -148,7 +148,7 @@ declare module "./InkOverlay" {
 		// was already mapped by the router against the box as it stands, and
 		// moving it now would leave that ONE point in a different coordinate
 		// frame from every sample that follows - which draws as a straight
-		// line from nowhere into the stroke (alan, hardware: writing near the
+		// line from nowhere into the stroke (seen on hardware: writing near the
 		// bottom of a page, where the end-of-document clamp makes the move a
 		// large one). Nothing is lost by leaving it: the band is guaranteed to
 		// cover the viewport at every scroll position that has been checked,
@@ -162,7 +162,7 @@ declare module "./InkOverlay" {
 		// A gesture is starting, whichever one: the strip steps aside and its
 		// drop-down chrome closes. This sat in the ink branch alone, so the
 		// toolbar stayed put under an eraser and covered the ink being
-		// rubbed out (alan, 2026-08-27). penUp restores it for every gesture
+		// rubbed out (2026-08-27). penUp restores it for every gesture
 		// already, so only the hide was one-sided. Shared with the pdf
 		// surface (StripPenChrome.ts, §5o) so the two cannot diverge again.
 		stripPenDown(this.mobileTools, this.noteZoomControls);
@@ -199,7 +199,7 @@ declare module "./InkOverlay" {
 			return;
 		}
 		// A bare tip landing INSIDE an active selection drags it - OneNote's
-		// grammar (alan, 2026-08-27): the side button selects, then either
+		// grammar (2026-08-27): the side button selects, then either
 		// the tip or the held side button moves. Outside, the tip dissolves the
 		// selection and inks, same as always. Esc backs out without a move.
 		//
@@ -262,8 +262,8 @@ declare module "./InkOverlay" {
 				// eraser scrub re-lands the nib every few hundred ms (each
 				// re-land a fresh pointerdown, and so a fresh toast), and a
 				// note whose sidecar has not been read yet holds zero strokes
-				// here while showing ink on screen. Both halves of Alan's
-				// 1.4.12 report - the spam, and "even though there is" - are
+				// here while showing ink on screen. Both halves of the
+				// 1.4.12 report - the spam, and "empty" on a page with ink - are
 				// in this one line; the rules are in EmptyPageNotice.ts and
 				// `InlineInkStore.inkPresence`.
 				this.sayIfPageEmpty(here, "erase");
@@ -289,8 +289,8 @@ declare module "./InkOverlay" {
 			// NO RETICLE THROUGH A PAN, unlike the eraser and the lasso above.
 			// The ring used to be driven from here and from every raw batch,
 			// and it flung itself away from the nib as the drag went on
-			// (alan, 2026-09-05, hardware: "pan reticle allows you to like
-			// fling it away from the point of pan and it flickers"). The whole
+			// (2026-09-05, on hardware: the pan reticle could be flung away
+			// from the point of the pan, and it flickered). The whole
 			// mechanism, and the rule that replaced it, is written down once
 			// at `penReticleShown` (PenCursor.ts); the short version is that a
 			// pan is the one gesture that scrolls the overlay out from under
@@ -496,7 +496,7 @@ declare module "./InkOverlay" {
 			// that made the ring fly, because `samples` are mapped through the
 			// rect the router froze at pen-down and this line is what scrolls
 			// the overlay out from under it. `penReticleShown` (PenCursor.ts)
-			// carries the reasoning and Alan's rule; `GestureReticlePersists.test.ts`
+			// carries the reasoning and the rule; `GestureReticlePersists.test.ts`
 			// drives a real pan drag and fails if the ring paints mid-drag.
 			this.panMove(ev);
 			return;
@@ -825,7 +825,7 @@ declare module "./InkOverlay" {
 		// every branch is done, and the page is at 100 percent before any
 		// stranded pan resumes below.
 		this.retryCanvasOffReset();
-		// Alan: nothing moves unless the page is past its edge, then it eases
+		// Nothing moves unless the page is past its edge, then it eases
 		// back - no infinite blank standing forever. A pen that catches a bounce mid-flight and draws holds
 		// the page still for the stroke (the fold, unchanged); after it lifts, a page still standing past
 		// its bound resumes the same way the touch side does. A page already inside its room has nowhere to
@@ -1051,7 +1051,7 @@ declare module "./InkOverlay" {
 					// where it stopped while the button comes up, so an
 					// ordinary deliberate stroke always clears DWELL_MS and
 					// the figure was being replaced by one nobody asked for
-					// ("it's correcting into a straight line", alan,
+					// (strokes were being corrected into straight lines,
 					// 2026-09-05). The same two facts - the hold and a fit the
 					// recognizer will stand behind - become an OFFER instead.
 					// SnapChip.ts carries the reasoning and the ruling; the
@@ -1130,7 +1130,7 @@ declare module "./InkOverlay" {
 				const extentHeld = this.extentHoldsStore(path);
 				const ov = this.overviewBuild ?? this.overview, overviewHeld = !!ov && this.overviewHolds(ov, this.freeStrokes(path));
 				// Each new stroke remembers the line under it, as laid out now.
-				for (const s of strokes) this.lineAnchors.anchorNew(path, s);
+				this.anchorNewInk(path, strokes);
 				// The freehand a snap replaced sits on the shape's line, so an undo puts it back there.
 				if (snapReplaced && strokes[0]?.lineAnchor) this.lineAnchors.inherit(snapReplaced, strokes[0]);
 				inlineInk.commitGesture(path, strokes);
@@ -1161,7 +1161,7 @@ declare module "./InkOverlay" {
 			// and nobody can tell. The highlighter is not - both its canvases
 			// carry opacity 0.35, so an overlap composites two translucent
 			// copies of one stroke into something much darker, and a quick
-			// series of strokes strobes (alan, 2026-08-27). Taking the wet
+			// series of strokes strobes (2026-08-27). Taking the wet
 			// element out of the composite in the SAME frame the committed
 			// stroke lands keeps the atomicity without the double-paint: the
 			// style write and the draw are presented together, and the

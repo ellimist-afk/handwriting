@@ -11,11 +11,13 @@ import {
 	listForks,
 	refusalFor,
 } from "./ForkResolution";
+import { REPLACE_WORDS } from "../recover/ReplaceInk";
+import { tl } from "../i18n/tl";
 
 /**
  * The list of notes waiting for a decision, and the three ways to answer.
  *
- * EVERY STRING HERE IS ALAN'S AND APPROVED. They live in
+ * EVERY STRING HERE IS APPROVED. They live in
  * `FORK_COPY_PLACEHOLDER`, which is where to change one - not here. THE
  * AUTHORITY IS THE RECORDED DECISION, not this comment: the ten words were approved in
  * the entry stamped 2026-09-09 10:04 CDT, and the trailing period was removed
@@ -23,13 +25,13 @@ import {
  * that decision.
  *
  * `ForkCopyApproved.test.ts` pins all ten verbatim and reds if any is
- * reworded, so a change to the wording is a decision that goes back to him
- * rather than an edit.
+ * reworded, so a change to the wording is a decision that needs a new
+ * approval rather than an edit.
  *
- * The exceptions are the defaults in `FORK_COPY_DEFAULTS`: words he was asked
- * for and had no words for, shown where his would be untrue (a pair this
- * device cannot place) or wrong (a refused take-the-other). They are pinned as
- * a second list and are his to change on sight.
+ * The exceptions are the defaults in `FORK_COPY_DEFAULTS`: words asked for
+ * where none were given, shown where the approved ones would be untrue (a
+ * pair this device cannot place) or wrong (a refused take-the-other). They are
+ * pinned as a second list and may change on sight.
  *
  * The modal owns no logic. It asks `describeFork` what each side holds and
  * hands the user's choice to `applyForkDecision`; both are executed under test
@@ -94,7 +96,7 @@ export class ForkResolutionModal extends Modal {
 
 		const side = (label: string, s: ForkAccount["mine"], only: number): void => {
 			const line = s.readable
-				? `${label}: ${s.strokes} strokes, ${only} not in the other, modified ${new Date(s.mtime).toLocaleString()}`
+				? tl("{label}: {strokes} strokes, {only} not in the other, modified {toLocaleString}", { label, strokes: s.strokes, only, toLocaleString: new Date(s.mtime).toLocaleString() })
 				: `${label}: ${COPY.unreadable}`;
 			box.createEl("p", { text: line });
 		};
@@ -129,7 +131,7 @@ export class ForkResolutionModal extends Modal {
 			void applyForkDecision(this.host, rec, decision)
 				.then((out) => {
 					if (out.kind === "refused") {
-						new Notice(refusalFor(rec, decision));
+						new Notice(out.why === "busy" ? REPLACE_WORDS.pdfBusy : refusalFor(rec, decision));
 						enable(true);
 						return;
 					}

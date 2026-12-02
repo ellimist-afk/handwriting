@@ -380,7 +380,7 @@ export const NOTE_CHECK_COVERAGE_DENOMINATOR = 4;
  * reader adding to this list has to check there too - a comment left in the
  * note's first section put "rel" at the head of the needle, the deck's text
  * began "slide one", and the whole presentation's ink was parked in memory
- * (owner's console, 2026-09-06).
+ * (a device console, 2026-09-06).
  *
  * Separators are dropped rather than collapsed to a space, because the two
  * sides do not agree on where a space belongs. The rendered side is a
@@ -397,6 +397,56 @@ export function normaliseSectionText(text: string, limit: number = NOTE_CHECK_CH
 		.slice(0, limit);
 }
 
+/** A reference definition line, `[label]: destination "optional title"`; the label is group 1. */
+const LINK_DEFINITION = /^[ \t]{0,3}\[(?!\^)([^\]\n]+)\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t\r]*$/gm;
+
+/** A reference label as CommonMark matches it: trimmed, inner spaces collapsed, case folded. */
+const referenceLabel = (label: string): string => label.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** The named character references the reduction reads: HTML 4's names, `apos`, and the names of characters that draw nothing. `name:code points in hex`. */
+const NAMED_REFERENCES =
+	"AElig:c6 Aacute:c1 Acirc:c2 Agrave:c0 Alpha:391 ApplyFunction:2061 Aring:c5 Atilde:c3 Auml:c4 Beta:392 Ccedil:c7 Chi:3a7 Dagger:2021 Delta:394 ETH:d0 " +
+	"Eacute:c9 Ecirc:ca Egrave:c8 Epsilon:395 Eta:397 Euml:cb Gamma:393 Iacute:cd Icirc:ce Igrave:cc InvisibleComma:2063 InvisibleTimes:2062 Iota:399 " +
+	"Iuml:cf Kappa:39a Lambda:39b MediumSpace:205f Mu:39c NegativeMediumSpace:200b NegativeThickSpace:200b NegativeThinSpace:200b " +
+	"NegativeVeryThinSpace:200b NewLine:a NoBreak:2060 NonBreakingSpace:a0 Ntilde:d1 Nu:39d OElig:152 Oacute:d3 Ocirc:d4 Ograve:d2 Omega:3a9 Omicron:39f " +
+	"Oslash:d8 Otilde:d5 Ouml:d6 Phi:3a6 Pi:3a0 Prime:2033 Psi:3a8 Rho:3a1 Scaron:160 Sigma:3a3 THORN:de Tab:9 Tau:3a4 Theta:398 ThickSpace:205f_200a " +
+	"ThinSpace:2009 Uacute:da Ucirc:db Ugrave:d9 Upsilon:3a5 Uuml:dc VeryThinSpace:200a Xi:39e Yacute:dd Yuml:178 ZeroWidthSpace:200b Zeta:396 aacute:e1 " +
+	"acirc:e2 acute:b4 aelig:e6 af:2061 agrave:e0 alefsym:2135 alpha:3b1 amp:26 and:2227 ang:2220 apos:27 aring:e5 asymp:2248 atilde:e3 auml:e4 bdquo:201e " +
+	"beta:3b2 brvbar:a6 bull:2022 cap:2229 ccedil:e7 cedil:b8 cent:a2 chi:3c7 circ:2c6 clubs:2663 cong:2245 copy:a9 crarr:21b5 cup:222a curren:a4 dArr:21d3 " +
+	"dagger:2020 darr:2193 deg:b0 delta:3b4 diams:2666 divide:f7 eacute:e9 ecirc:ea egrave:e8 empty:2205 emsp:2003 emsp13:2004 emsp14:2005 ensp:2002 " +
+	"epsilon:3b5 equiv:2261 eta:3b7 eth:f0 euml:eb euro:20ac exist:2203 fnof:192 forall:2200 frac12:bd frac14:bc frac34:be frasl:2044 gamma:3b3 ge:2265 " +
+	"gt:3e hArr:21d4 hairsp:200a harr:2194 hearts:2665 hellip:2026 iacute:ed ic:2063 icirc:ee iexcl:a1 igrave:ec image:2111 infin:221e int:222b iota:3b9 " +
+	"iquest:bf isin:2208 it:2062 iuml:ef kappa:3ba lArr:21d0 lambda:3bb lang:27e8 laquo:ab larr:2190 lceil:2308 ldquo:201c le:2264 lfloor:230a lowast:2217 " +
+	"loz:25ca lrm:200e lsaquo:2039 lsquo:2018 lt:3c macr:af mdash:2014 micro:b5 middot:b7 minus:2212 mu:3bc nabla:2207 nbsp:a0 ndash:2013 ne:2260 ni:220b " +
+	"not:ac notin:2209 nsub:2284 ntilde:f1 nu:3bd numsp:2007 oacute:f3 ocirc:f4 oelig:153 ograve:f2 oline:203e omega:3c9 omicron:3bf oplus:2295 or:2228 " +
+	"ordf:aa ordm:ba oslash:f8 otilde:f5 otimes:2297 ouml:f6 para:b6 part:2202 permil:2030 perp:22a5 phi:3c6 pi:3c0 piv:3d6 plusmn:b1 pound:a3 prime:2032 " +
+	"prod:220f prop:221d psi:3c8 puncsp:2008 quot:22 rArr:21d2 radic:221a rang:27e9 raquo:bb rarr:2192 rceil:2309 rdquo:201d real:211c reg:ae rfloor:230b " +
+	"rho:3c1 rlm:200f rsaquo:203a rsquo:2019 sbquo:201a scaron:161 sdot:22c5 sect:a7 shy:ad sigma:3c3 sigmaf:3c2 sim:223c spades:2660 sub:2282 sube:2286 " +
+	"sum:2211 sup:2283 sup1:b9 sup2:b2 sup3:b3 supe:2287 szlig:df tau:3c4 there4:2234 theta:3b8 thetasym:3d1 thinsp:2009 thorn:fe tilde:2dc times:d7 " +
+	"trade:2122 uArr:21d1 uacute:fa uarr:2191 ucirc:fb ugrave:f9 uml:a8 upsih:3d2 upsilon:3c5 uuml:fc weierp:2118 xi:3be yacute:fd yen:a5 yuml:ff zeta:3b6 " +
+	"zwj:200d zwnj:200c";
+
+let namedReferences: Map<string, string> | null = null;
+
+/** A code point as a slide's text carries it: a control reads as a space, a number that is no character as U+FFFD. */
+function shownCodePoint(code: number): string {
+	if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return String.fromCodePoint(0xfffd);
+	return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? " " : String.fromCodePoint(code);
+}
+
+/** What a character reference shows, `body` being the text between its `&` and `;`; null for a name not in the list. */
+function shownReference(body: string): string | null {
+	if (body.startsWith("#")) {
+		const hex = body[1] === "x" || body[1] === "X";
+		return shownCodePoint(Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10));
+	}
+	namedReferences ??= new Map(NAMED_REFERENCES.split(" ").map((entry): [string, string] => {
+		const [name = "", codes = ""] = entry.split(":");
+		return [name, codes.split("_").map((code) => shownCodePoint(Number.parseInt(code, 16))).join("")];
+	}));
+	return namedReferences.get(body) ?? null;
+}
+
 /**
  * The note's Markdown, reduced to the text the presenter shows for it, before
  * the fingerprint above is taken.
@@ -407,23 +457,29 @@ export function normaliseSectionText(text: string, limit: number = NOTE_CHECK_CH
  * hidden and new ink was never saved. A code block shows its code, never its
  * fences or their language tag; inline code keeps its text (the backticks
  * go); a callout shows its title, never its `[!type]` marker; an image,
- * Markdown or embed, shows no text; a link shows its text, and an aliased
+ * Markdown (brackets in its file name too), reference or embed, shows no
+ * text, nor does a reference definition line; a link shows its text, and an aliased
  * wikilink its alias; a task's checkbox shows no text; inline HTML shows its
  * text, never its tags (a tag opens with a letter or a slash, so a < or >
  * in a sentence stays text); math, a `$$` block or inline `$...$`, is
  * typeset and its source letters never reach the slide's text. Inline math follows
  * Obsidian's rule - no space just inside either `$` - so "$5 and $6" stays
  * text. An ordered list's numbers (`1.`, `2)`) and a block id (`^abc`) at the
- * end of a block are not text of the slide either.
+ * end of a block are not text of the slide either. A character reference
+ * (`&nbsp;`, `&#160;`) shows its character, never its name; outside code.
  */
 export function renderedNoteText(text: string): string {
 	// Code shows its text literally, so it is set aside before the tag and math
 	// strips can reach a `<span>` or a `$x$` inside it, and put back after.
 	const code: string[] = [];
 	const setAside = (kept: string): string => `\u0001${code.push(kept) - 1}\u0001`;
-	return text
+	const kept = text
 		.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm, (_m, _fence, body: string) => setAside(body))
-		.replace(/`{1,3}([^`]*)`{1,3}/g, (_m, body: string) => setAside(body))
+		.replace(/`{1,3}([^`]*)`{1,3}/g, (_m, body: string) => setAside(body));
+	// Labels this text defines; a reference picture shows no text only when its label is defined.
+	const defined = new Set(Array.from(kept.matchAll(LINK_DEFINITION), (m) => referenceLabel(m[1] ?? "")));
+	return kept
+		.replace(LINK_DEFINITION, "")
 		.replace(/<\/?[A-Za-z][^<>]*>/g, " ")
 		.replace(/\$\$[\s\S]*?\$\$/g, " ")
 		.replace(/\$(?=\S)[^$\n]*?\S\$/g, " ")
@@ -432,7 +488,8 @@ export function renderedNoteText(text: string): string {
 		.replace(/!\[\[[^\]]*\]\]/g, " ")
 		.replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, "$1")
 		.replace(/\[\[([^\]]*)\]\]/g, "$1")
-		.replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+		.replace(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, " ")
+		.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?/g, (m: string, alt: string, ref: string | undefined) => (defined.has(referenceLabel(ref !== undefined && ref.trim() !== "" ? ref : alt)) ? " " : m))
 		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/^(\s*(?:[-*+]|\d+[.)])\s+)\[[ xX]\]\s/gm, "$1")
 		// An ordered list shows its items and never their numbers (the browser
@@ -441,6 +498,8 @@ export function renderedNoteText(text: string): string {
 		// which needs the marker, and before the code put-back below.
 		.replace(/^([ \t]*(?:>[ \t]*)*)\d{1,9}[.)][ \t]+/gm, "$1")
 		.replace(/(?:^|[ \t])\^[A-Za-z0-9-]+[ \t\r]*$/gm, "")
+		// A character reference shows its character; read once, after every strip above.
+		.replace(/&(#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]*);/g, (whole: string, body: string) => shownReference(body) ?? whole)
 		// eslint-disable-next-line no-control-regex -- U+0001 is the set-aside marker setAside writes above; note text never carries it.
 		.replace(/\u0001(\d+)\u0001/g, (_m, i: string) => code[Number(i)] ?? "");
 }
@@ -467,7 +526,8 @@ export function renderedNoteText(text: string): string {
  *
  * An empty section on either side (a title slide that is only an image, say)
  * proves nothing either way and is not counted; when no section is counted,
- * the count alone decides rather than a blank string being read as a mismatch.
+ * the count alone decides rather than a blank string being read as a mismatch,
+ * unless a section with words has a slide that shows none.
  *
  * What it cannot do: two notes whose rendered text agrees on more than 3 in 4
  * of every slide's opening letters cannot be told apart, and a title-only
@@ -481,9 +541,18 @@ export function noteMatchesDeck(
 	sectionTexts: readonly string[],
 	deckTexts: readonly string[]
 ): boolean {
-	if (sectionTexts.length !== deckTexts.length) return false;
+	return noteMatchKind(sectionTexts, deckTexts) !== null;
+}
+
+/** How a note passes the deck: on counted letters, on the slide count alone, or not at all (null). */
+export function noteMatchKind(
+	sectionTexts: readonly string[],
+	deckTexts: readonly string[]
+): "letters" | "count" | null {
+	if (sectionTexts.length !== deckTexts.length) return null;
 	let counted = 0;
 	let covered = 0;
+	let unshown = false;
 	for (let i = 0; i < sectionTexts.length; i++) {
 		const note = normaliseSectionText(renderedNoteText(sectionTexts[i] ?? ""));
 		const deck = normaliseSectionText(deckTexts[i] ?? "", UNCUT);
@@ -492,12 +561,16 @@ export function noteMatchesDeck(
 		// 0 (kept on purpose, see above), and the deck's first section is
 		// frontmatter-only, which the gather above strips to "" too. Neither
 		// side says anything, so the section is not counted either way.
-		if (note === "" || deck === "") continue;
+		if (note === "" || deck === "") {
+			// A section with words whose slide shows none: the count alone cannot pass this note.
+			if (note !== "") unshown = true;
+			continue;
+		}
 		counted += note.length;
 		covered += coveredLetters(note, deck);
 	}
-	if (counted === 0) return true;
-	return covered * NOTE_CHECK_COVERAGE_DENOMINATOR >= counted * NOTE_CHECK_COVERAGE_NUMERATOR;
+	if (counted === 0) return unshown ? null : "count";
+	return covered * NOTE_CHECK_COVERAGE_DENOMINATOR >= counted * NOTE_CHECK_COVERAGE_NUMERATOR ? "letters" : null;
 }
 
 /**

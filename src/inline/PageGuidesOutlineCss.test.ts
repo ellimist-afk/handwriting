@@ -2,7 +2,7 @@
  * The page guides' dashed outline as styles.css writes it on the box the overlay places (PageGuides.test.ts holds the
  * box's place and size; test/render/PageGuidesOutline.test.ts reads the same from the computed style and the screen).
  *
- * The line style is in one place on the box rule: the ink (the border token at half strength), the dash (4 px) and
+ * The line style is in one place on the box rule: the ink (the faint text token), the dash (4 px) and
  * the gap (4 px). Three background layers draw every line from those: the left and right side lines (a column the
  * paper's rule wide at each edge, dashed down from the top) and the page ends (a tile a dash and a gap wide and a page
  * tall, its dash in the bottom left corner). The cut class drops the right line only; a preview and the setting off
@@ -29,12 +29,12 @@ const BOX = ".handwriting-page-guides";
 const box = () => decls(rule(BOX));
 
 describe("the line style, one place", () => {
-	it("ink: the border token at half strength; dash 4 px; gap 4 px", () => {
+	it("ink: the faint text token; dash 4 px; gap 4 px", () => {
 		const d = box();
-		expect(d.get("--handwriting-page-guide-ink")).toBe("color-mix(in srgb, var(--background-modifier-border) 50%, transparent)");
+		expect(d.get("--handwriting-page-guide-ink")).toBe("var(--text-faint)");
 		expect(d.get("--handwriting-page-guide-dash")).toBe("4px");
 		expect(d.get("--handwriting-page-guide-gap")).toBe("4px");
-		expect(rule(BOX).match(/\d+%/g), "no other strength in the box rule").toEqual(["50%", "100%", "100%"]);
+		expect(rule(BOX).match(/\d+%/g), "no strength in the box rule, only the side lines' full height").toEqual(["100%", "100%"]);
 	});
 	it("a side line: dashed from its top, a dash then a gap, in the guides' ink", () => {
 		expect(box().get("--handwriting-page-guide-side")).toBe("repeating-linear-gradient(to bottom, var(--handwriting-page-guide-ink) 0px, var(--handwriting-page-guide-ink) var(--handwriting-page-guide-dash), transparent var(--handwriting-page-guide-dash), transparent calc(var(--handwriting-page-guide-dash) + var(--handwriting-page-guide-gap)))");

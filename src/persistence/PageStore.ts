@@ -5,7 +5,7 @@ import {
 	parsePage,
 	serializePage,
 } from "../model/PageData";
-import { installPageStoreLoad } from "./PageStoreLoad";
+import { carrierSucceeds, installPageStoreLoad } from "./PageStoreLoad";
 import { installPageStorePaths } from "./PageStorePaths";
 import { installPageStoreAdopt } from "./PageStoreAdopt";
 import { installPageStoreWrite } from "./PageStoreWrite";
@@ -480,12 +480,7 @@ export class PageStore {
 	 * sidecar for a note that no longer exists. See `recycleFailedWrite`.
 	 */
 	removals = new Map<string, number>();
-	/**
-	 * The `removals` count at which `remove` recycled a queued state. That
-	 * state was scheduled after any write already running, so it is newer
-	 * than that write's payload: a write that fails after such a removal is
-	 * filed as a tagged generation, which a restore never opens over it.
-	 */
+	/** The `removals` count at which `remove` saw a newer state, queued or waiting in the chain: a write failing after it is filed tagged. */
 	removedWithQueued = new Map<string, number>();
 	/**
 	 * A delete whose move of the live file into the trash failed after its queued page went there tries the move
@@ -528,6 +523,7 @@ export class PageStore {
 		const left = (this.outstandingWrites.get(pageId) ?? 0) - 1;
 		if (left > 0) this.outstandingWrites.set(pageId, left);
 		else this.outstandingWrites.delete(pageId);
+		this.writesEnded.set(pageId, (this.writesEnded.get(pageId) ?? 0) + 1);
 	}
 
 	/**
@@ -575,6 +571,10 @@ export class PageStore {
 	/** Whether this page's own write has landed (landedPages). */
 	hasLanded(page: PageData): boolean {
 		return this.landedPages.has(page);
+	}
+	/** A mark of the page's live file as this session knows it: it moves when a save of it is asked or lands, or new bytes are read. */
+	fileMark(pageId: string): string {
+		return `${this.scheduled.get(pageId) ?? 0}|${this.hasQueuedWrite(pageId)}|${this.knownMtime.get(pageId) ?? ""}|${this.knownHash.get(pageId) ?? ""}`;
 	}
 	/** Bound same-mtime content reads to once per five seconds per polled page. */
 	contentCheckedAt = new Map<string, number>();
@@ -650,6 +650,8 @@ export class PageStore {
 	 * now keeps such a file as a conflict copy before it reuses the name.
 	 */
 	ownTmp = new Set<string>();
+	/** A `.tmp` this store wrote whole and has not renamed in: the stamp and writer of those bytes. */
+	wholeTmp = new Map<string, { stamp: string; writer: PageWriter | undefined }>();
 	/** This install's id, written into the pairs it preserves (see ADOPTED_BY_KEY). */
 	deviceId: string | null = null;
 
@@ -735,7 +737,7 @@ export class PageStore {
 	 *
 	 * `restoredTo` IS NOT A KEPT COPY. It is where the ink now lives, which is
 	 * the same value the old call passed; only the claim made about it was
-	 * wrong. Alan's wording ("the file is at ...") is accurate for it as it
+	 * wrong. The approved wording ("the file is at ...") is accurate for it as it
 	 * stands, so no path is chosen or invented here.
 	 */
 	onInkTrashRestored: ((pageId: string, restoredTo: string) => void) | null = null;
@@ -960,14 +962,32 @@ export class PageStore {
 		return this.externalChangeObservations.get(pageId) ?? "unchanged";
 	}
 
-	/** The claims `readPdfClaim` last read for each id this session, with the file's mtime and size at that read. */
-	private readonly pdfClaimsRead = new Map<string, { mtime: number; size: number | undefined; paths: string[] }>();
+	/** The claims `readPdfClaim` last read for each id this session, with the file's mtime and size and the id's ended writes at that read. */
+	private readonly pdfClaimsRead = new Map<string, { mtime: number; size: number | undefined; writes: number; paths: string[] }>();
+	/** Each id's count of this store's write attempts ended (endOutstandingWrite) and of a load's puts at its name ended (putAtLiveName). */
+	private readonly writesEnded = new Map<string, number>();
+	/** Each id's count of a load's puts at its name still out (putAtLiveName). */
+	private readonly livePutsOut = new Map<string, number>();
+
+	/** Runs a load's put of other bytes at the id's name: readPdfClaim answers from no kept read while it is out, nor after it from one made before it. */
+	async putAtLiveName<T>(pageId: string, put: () => Promise<T>): Promise<T> {
+		this.livePutsOut.set(pageId, (this.livePutsOut.get(pageId) ?? 0) + 1);
+		try {
+			return await put();
+		} finally {
+			const left = (this.livePutsOut.get(pageId) ?? 0) - 1;
+			if (left > 0) this.livePutsOut.set(pageId, left);
+			else this.livePutsOut.delete(pageId);
+			this.writesEnded.set(pageId, (this.writesEnded.get(pageId) ?? 0) + 1);
+		}
+	}
 
 	/**
 	 * `readPdfPaths` for a scan over many sidecars, with the file's mtime. The
 	 * file is stat'ed first; when its mtime and size are what they were at this
 	 * session's last read of it, the paths read then are returned and the file
 	 * is not read or parsed again. Null when there is no live sidecar.
+	 * Not while a write of the id or a load's put at its name is out, nor once one has ended since that read.
 	 *
 	 * Only claims that were read are kept. `readPdfPaths` answers null for a read that failed (a read that threw, an
 	 * `exists` that answered false on an error after the good stat) as well as for a damaged file, and cannot say which.
@@ -997,19 +1017,26 @@ export class PageStore {
 		};
 		try {
 			const final = await this.resolvePath(pageId);
+			const putOutAsked = this.livePutsOut.has(pageId);
+			const endedAsked = this.writesEnded.get(pageId) ?? 0;
 			const st = await stat(final);
 			if (!st) {
 				for (const folder of this.searchFolders()) {
 					const other = this.pathIn(folder, pageId);
 					if (other !== final && (await stat(other))) return failedLook;
 				}
+				// No file while a put of the id was out at any point in the look, or a store save of it is out now: a failed look, not "not there".
+				if (putOutAsked || this.livePutsOut.has(pageId) || (this.writesEnded.get(pageId) ?? 0) !== endedAsked || (this.outstandingWrites.get(pageId) ?? 0) > 0) return failedLook;
 				this.pdfClaimsRead.delete(pageId);
 				return null;
 			}
 			const known = this.pdfClaimsRead.get(pageId);
-			if (known && known.mtime === st.mtime && known.size === st.size) return { paths: known.paths, mtime: st.mtime };
+			// The ended writes, counted after the stat and before the file read.
+			const writes = this.writesEnded.get(pageId) ?? 0;
+			const out = (this.outstandingWrites.get(pageId) ?? 0) > 0 || this.livePutsOut.has(pageId);
+			if (known && !out && known.writes === writes && known.mtime === st.mtime && known.size === st.size) return { paths: known.paths, mtime: st.mtime };
 			const paths = await this.readPdfPaths(pageId);
-			if (paths !== null) this.pdfClaimsRead.set(pageId, { mtime: st.mtime, size: st.size, paths });
+			if (paths !== null) this.pdfClaimsRead.set(pageId, { mtime: st.mtime, size: st.size, writes, paths });
 			return { paths, mtime: st.mtime };
 		} catch {
 			return failedLook;
@@ -1032,6 +1059,24 @@ export class PageStore {
 			if (!(await adapter.exists(final))) return null;
 			const result = parsePage(await adapter.read(final), pageId);
 			return result.damaged ? null : (result.data.pdfPaths ?? []);
+		} catch {
+			return null;
+		}
+	}
+
+	/** The vault paths a cut save of this page claims, picked as its load would put it back; read only, null when none. */
+	async readCutSavePaths(pageId: string): Promise<string[] | null> {
+		const adapter = this.app.vault.adapter;
+		try {
+			const final = await this.resolvePath(pageId);
+			if (await adapter.exists(final)) return await this.readPdfPaths(pageId);
+			const save = await this.findInterruptedSave(pageId, final);
+			const whole = save !== null && !save.result.damaged ? save : null;
+			const carrierPath = this.carrierFor(whole?.live ?? final);
+			const carried = (await adapter.exists(carrierPath)) ? this.parseCarrier(await adapter.read(carrierPath), pageId) : null;
+			if (whole === null) return carried === null ? null : (carried.page.pdfPaths ?? []);
+			if (carried !== null && carrierSucceeds(carried, whole.text, pageId)) return carried.page.pdfPaths ?? [];
+			return whole.result.data.pdfPaths ?? [];
 		} catch {
 			return null;
 		}

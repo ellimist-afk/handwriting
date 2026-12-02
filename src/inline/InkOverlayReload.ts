@@ -18,6 +18,8 @@ import { canvasForNote } from "./CanvasNoteOverride";
 import { installMethods } from "./InstallMethods";
 import { onPageIdClaim } from "./InlineInkStorePersist";
 import { bodyFromOf } from "./LineAnchor";
+import { anchorTop } from "./DocumentTop";
+import { isOpaqueAttachment } from "./InkAttachments";
 import { enabled, inlineInk, instances, scrollExpansionEnabled, type InkOverlayPlugin, type InlineReloadBinding } from "./InkOverlay";
 
 declare module "./InkOverlay" {
@@ -159,15 +161,44 @@ declare module "./InkOverlay" {
 		return textAt === null ? null : { pos, offset: textAt - top };
 	}
 
+	/** One page id write, shared by every editor of the note armed for it: the ink's move, world units, once the first hold decides it. */
+	interface ClaimWrite { dy: number | null }
+
+	/** An armed editor's write and its ink layer's top before the write, px below the scroller's top, the frame the text hold uses. */
+	interface ClaimInk { claim: ClaimWrite; layerTop: number }
+
+	/** The ink side of each editor's waiting anchor. */
+	const claimInk = new WeakMap<InkOverlayPlugin, ClaimInk>();
+
+	/** How far the ink layer must move on screen, px, for the ink to move with it. */
+	const LAYER_MOVED_PX = 0.5;
+
+	/** The ink layer's top on screen now, px, read as the camera reads it; null when it cannot be read. */
+	function inkLayerTop(pane: InkOverlayPlugin): number | null {
+		try {
+			if (!pane.container) return null;
+			const anchor = pane.anchorCameraY(pane.container.getBoundingClientRect().top);
+			const top = anchor ? anchor.impliedTop : anchorTop(pane.view, pane.contentStyle?.paddingTop, pane.cssScale);
+			return Number.isFinite(top) ? top : null;
+		} catch {
+			return null;
+		}
+	}
+
 	/** Note the anchor of one editor of the note. */
-	function armClaimAnchor(pane: InkOverlayPlugin, path: string, pageId: string): void {
+	function armClaimAnchor(pane: InkOverlayPlugin, path: string, pageId: string, write: ClaimWrite): void {
 		claimAnchors.delete(pane);
+		claimInk.delete(pane);
 		if (!pane.showsPath(path) || !pane.ownsMarkdownEditorRoot()) return;
 		try {
 			const anchor = topAnchor(pane.view);
 			const doc = pane.view.state.doc;
 			const from = bodyStart(doc);
-			if (anchor && anchor.pos >= from) claimAnchors.set(pane, { path, pageId, doc, ...anchor, fromBody: anchor.pos - from, scrollTop: pane.view.scrollDOM.scrollTop, at: performance.now() });
+			if (anchor && anchor.pos >= from) {
+				claimAnchors.set(pane, { path, pageId, doc, ...anchor, fromBody: anchor.pos - from, scrollTop: pane.view.scrollDOM.scrollTop, at: performance.now() });
+				const layerTop = inkLayerTop(pane);
+				if (layerTop !== null) claimInk.set(pane, { claim: write, layerTop: layerTop - pane.view.scrollDOM.getBoundingClientRect().top });
+			}
 		} catch (err) {
 			console.error("[handwriting] reading the text at the top before the page id write failed", err);
 		}
@@ -175,10 +206,11 @@ declare module "./InkOverlay" {
 
 	/** Before our page id write: note the anchor of each open editor of the note, after any update it is inside. */
 	function anchorTextForClaim(path: string, pageId: string): void {
+		const write: ClaimWrite = { dy: null };
 		for (const pane of instances) {
 			if (!pane.showsPath(path)) continue;
-			if (editorUpdating(pane)) queueMicrotask(() => armClaimAnchor(pane, path, pageId));
-			else armClaimAnchor(pane, path, pageId);
+			if (editorUpdating(pane)) queueMicrotask(() => armClaimAnchor(pane, path, pageId, write));
+			else armClaimAnchor(pane, path, pageId, write);
 		}
 	}
 
@@ -187,7 +219,10 @@ declare module "./InkOverlay" {
 		if (written) return;
 		for (const pane of instances) {
 			const anchor = claimAnchors.get(pane);
-			if (anchor && anchor.path === path && anchor.pageId === pageId) claimAnchors.delete(pane);
+			if (anchor && anchor.path === path && anchor.pageId === pageId) {
+				claimAnchors.delete(pane);
+				claimInk.delete(pane);
+			}
 		}
 	}
 
@@ -205,6 +240,8 @@ declare module "./InkOverlay" {
 		const anchor = claimAnchors.get(pane);
 		if (!anchor || !u.docChanged) return;
 		claimAnchors.delete(pane);
+		const ink = claimInk.get(pane);
+		claimInk.delete(pane);
 		if (performance.now() - anchor.at > CLAIM_KEEP_MS || pane.filePath() !== anchor.path || u.startState.doc !== anchor.doc) return;
 		if (!insertsHolding(u.changes, anchor.pageId)) return;
 		if (Math.abs(pane.view.scrollDOM.scrollTop - anchor.scrollTop) > 1) return;
@@ -214,37 +251,89 @@ declare module "./InkOverlay" {
 		const len = Math.min(CLAIM_TEXT_CHECK, anchor.doc.length - anchor.pos);
 		if (pos + len > doc.length || doc.sliceString(pos, pos + len) !== anchor.doc.sliceString(anchor.pos, anchor.pos + len)) return;
 		if (drawnInParts(pane.view, doc, from) || drawnInParts(pane.view, doc, pos)) return;
-		queueMicrotask(() => askClaimText(pane, anchor.path, doc, pos, anchor.offset));
+		queueMicrotask(() => askClaimText(pane, anchor.path, doc, pos, anchor.offset, ink));
 	}
 
-	/** The requests this file made after a page id write, by their own object, each with its anchor's offset from the view's top, px. */
-	const claimRequests = new WeakMap<object, number>();
+	/** One request after a page id write: its anchor's offset from the view's top, px, and the editor, note and ink side that asked. */
+	interface ClaimRequest { offset: number; pane: InkOverlayPlugin; path: string; ink: ClaimInk | undefined }
+
+	/** The requests this file made after a page id write, by their own object. */
+	const claimRequests = new WeakMap<object, ClaimRequest>();
 
 	/** In the editor's scroll handler, inside its update: our page id write's own request moves only the editor's scroll top, putting the anchor's text back at its offset, and never reaches the default; false for any other request, a lookalike too. */
 	export function scrollClaimText(view: EditorView, range: SelectionRange, request: object | undefined): boolean {
-		const offset = request === undefined ? undefined : claimRequests.get(request);
-		if (offset === undefined) return false;
+		const asked = request === undefined ? undefined : claimRequests.get(request);
+		if (asked === undefined) return false;
+		let boxTop: number;
 		try {
 			const scroller = view.scrollDOM;
 			if (scroller.clientHeight === 0) return true;
 			const at = textTop(view, range.head);
 			if (at === null) return true;
 			const box = scroller.getBoundingClientRect();
-			const move = (at - box.top - offset) / screenScale(box.height, scroller.offsetHeight);
+			boxTop = box.top;
+			const move = (at - box.top - asked.offset) / screenScale(box.height, scroller.offsetHeight);
 			if (move !== 0) scroller.scrollTop += move;
 		} catch (err) {
 			console.error("[handwriting] keeping the text after the page id write failed", err);
+			return true;
 		}
+		keepInkOnScreen(asked, boxTop);
 		return true;
 	}
 
+	/** After the hold: the note's ink moves once per write by how far the hold moved the ink layer against the scroller's top `boxTop`, attached groups aside. */
+	function keepInkOnScreen(asked: ClaimRequest, boxTop: number): void {
+		const ink = asked.ink;
+		if (!ink) return;
+		try {
+			if (ink.claim.dy === null) {
+				const now = inkLayerTop(asked.pane);
+				if (now === null) return;
+				const moved = ink.layerTop - (now - boxTop), scale = asked.pane.scale;
+				ink.claim.dy = Math.abs(moved) >= LAYER_MOVED_PX && scale > 0 ? moved / scale : 0;
+				if (ink.claim.dy !== 0) moveNoteInk(asked.path, ink.claim.dy);
+			}
+			if (ink.claim.dy !== 0) paintBeforeFrame(asked.pane);
+		} catch (err) {
+			console.error("[handwriting] keeping the ink after the page id write failed", err);
+		}
+	}
+
+	/** Move every stroke of the note but attached groups' members, which follow their text, by `dy` world units, and save. */
+	function moveNoteInk(path: string, dy: number): void {
+		const members = new Set<string>();
+		for (const a of inlineInk.attachments(path)) if (!isOpaqueAttachment(a)) for (const id of a.strokeIds) members.add(id);
+		const ids = inlineInk.strokes(path).filter((s) => !members.has(s.id)).map((s) => s.id);
+		if (ids.length === 0) return;
+		inlineInk.moveStrokes(path, ids, 0, dy);
+		for (const p of instances) {
+			if (p.filePath() !== path) continue;
+			p.indexDirty = true;
+			p.scheduleRepaint();
+		}
+		inlineInk.save(path);
+	}
+
+	/** Paint a pane now, before this frame shows, when no stroke is live and its repaint waits for a frame. */
+	function paintBeforeFrame(pane: InkOverlayPlugin): void {
+		if (!pane.container || pane.builder !== null || pane.mode !== "ink" || pane.inkPaintAwaitsMeasure) return;
+		if (pane.frame.locked || !pane.repaintQueued || pane.inQueuedFrame) return;
+		pane.inQueuedFrame = true;
+		try {
+			pane.repaint();
+		} finally {
+			pane.inQueuedFrame = false;
+		}
+	}
+
 	/** Ask the editor once for the anchor's text at its offset. */
-	function askClaimText(pane: InkOverlayPlugin, path: string, doc: Text, pos: number, offset: number): void {
+	function askClaimText(pane: InkOverlayPlugin, path: string, doc: Text, pos: number, offset: number, ink: ClaimInk | undefined): void {
 		const view = pane.view;
 		if (!pane.showsPath(path) || view.state.doc !== doc || view.scrollDOM.clientHeight === 0) return;
 		try {
 			const ask = EditorView.scrollIntoView(EditorSelection.cursor(pos, 1), { y: "start", yMargin: offset });
-			claimRequests.set(ask.value as object, offset);
+			claimRequests.set(ask.value as object, { offset, pane, path, ink });
 			view.dispatch({
 				effects: ask,
 				annotations: [claimScrollKept.of(true), Transaction.addToHistory.of(false)],

@@ -1145,8 +1145,7 @@ describe("a poll: a deck never locked, c saved, another device's page without c 
 		await drainMicrotasks();
 	}
 
-	// Expected to fail: a poll's read does not keep recovery copies yet (1.5.1's read). Goes red the day it does.
-	it.fails("c is kept in a recovery copy beside the incoming page's copy before the file is taken", async () => {
+	it("c is kept in a recovery copy beside the incoming page's copy before the file is taken", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const sid = slidesSidecarId(SHARED);
 		const { deck, f, x, c } = await savedUnlocked(v, sid);
@@ -1223,8 +1222,43 @@ describe("a poll: a deck never locked, c saved, another device's page without c 
 		expect(onDisk(v.adapter, sid)?.slice().sort(), "d was not saved after the incoming page was taken").toEqual(want);
 	});
 
-	// Expected to fail: a poll's read does not keep recovery copies yet (1.5.1's read). Goes red the day it does.
-	it.fails("the copy's lock arrives while the poll keeps c in a recovery copy: the read takes nothing, and at the lift c is kept once, on the deck and in the file", async () => {
+	it("a poll's read throws, d is drawn while writes are held, and the retry lands another device's page without c: the deck's recovery copy holds c, d stays on the deck, and d is saved after", async () => {
+		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
+		const sid = slidesSidecarId(SHARED);
+		const { deck, show, f, x, c } = await savedUnlocked(v, sid);
+		v.adapter.externalWrite(sidecarPath(sid), serializePage(v.slidesPage(SHARED, [f, x, line("orig-later", 400, 100, 500, 150)])));
+		const reads = throwingReads(v, sid);
+		const polled = slidesReloadCandidate();
+		expect(polled, "precondition: the deck takes the poll").toBe(sid);
+		await reloadSlidesExternal(polled!);
+		expect(reads.count, "precondition: the poll's read was made and threw").toBeGreaterThan(0);
+		show.draw(420, 340);
+		const d = deckModel(deck).find((s) => !s.id.startsWith("file-") && s.id !== c.id);
+		expect(d, "precondition: d drawn while writes are held").toBeDefined();
+		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
+		await v.store.flush();
+		await drainMicrotasks();
+		expect(onDisk(v.adapter, sid), "precondition: d was held, the file is the other device's page").toEqual(["file-f", "file-x", "orig-later"]);
+		reads.on = false;
+
+		const retry = slidesReloadCandidate();
+		expect(retry, "precondition: the held deck takes the retry poll").toBe(sid);
+		await reloadSlidesExternal(retry!);
+		for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(2_000);
+		await v.store.flush();
+		await drainMicrotasks();
+
+		const copies = recoveryCopies(v.adapter, sid);
+		expect(copies.outgoing.length, "no recovery copy of the deck's page was kept").toBe(1);
+		expect(copies.incoming.length, "no recovery copy of the incoming page was kept").toBe(1);
+		expect(idsIn(v.adapter, copies.outgoing[0]!), "the deck's recovery copy does not hold c").toContain(c.id);
+		expect(idsIn(v.adapter, copies.incoming[0]!), "the incoming recovery copy is not the incoming page").toEqual(["file-f", "file-x", "orig-later"]);
+		const want = ["file-f", "file-x", "orig-later", d!.id].sort();
+		expect(deckModel(deck).map((s) => s.id).sort(), "d left the deck, or the incoming page was not taken").toEqual(want);
+		expect(onDisk(v.adapter, sid)?.slice().sort(), "d was not saved after the incoming page was taken").toEqual(want);
+	});
+
+	it("the copy's lock arrives while the poll keeps c in a recovery copy: the read takes nothing, and at the lift c is kept once, on the deck and in the file", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const sid = slidesSidecarId(SHARED);
 		const { deck, f, x, c } = await savedUnlocked(v, sid);
@@ -1306,8 +1340,7 @@ describe("the word for the note left on the id, on a deck never locked: not a li
 		expect(onDisk(v.adapter, sid), "another device's whole erase of c was undone in the file").toEqual(["file-f", "file-x"]);
 	});
 
-	// Expected to fail: a poll's read does not keep recovery copies yet (1.5.1's read). Goes red the day it does.
-	it.fails("the same read keeps c in a recovery copy beside the incoming page's copy before c leaves the deck", async () => {
+	it("the same read keeps c in a recovery copy beside the incoming page's copy before c leaves the deck", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const sid = slidesSidecarId(SHARED);
 		const { deck, c } = await wordAfterErase(v, sid);
@@ -1371,8 +1404,8 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 	function moveSteps(v: Vault, after?: (from: string, kind: string) => void): string[] {
 		const steps: string[] = [];
 		const real = v.store.keepAsideUnder.bind(v.store);
-		vi.spyOn(v.store, "keepAsideUnder").mockImplementation(async (from, to, own, named) => {
-			const out = await real(from, to, own, named);
+		vi.spyOn(v.store, "keepAsideUnder").mockImplementation(async (from, to, own, named, copy) => {
+			const out = await real(from, to, own, named, copy);
 			steps.push(`${from}:${out.kind}`);
 			after?.(from, out.kind);
 			return out;
@@ -1395,9 +1428,10 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 
 	const ids = (deck: SlidesDeck): string[] => deckModel(deck).map((s) => s.id).sort();
 
-	it("the deck drew nothing: what it shows is saved under the old id once, and reopened it shows it", async () => {
+	it("the deck drew nothing: it shows the old id's Slides file, which stays, nothing is saved under the old id, and reopened it shows it", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const { deck, sid } = await lockedCopyDeck(v);
+		const before = v.adapter.files.get(sidecarPath(sid));
 		const steps = moveSteps(v);
 		const saves = savesUnder(v, sid);
 
@@ -1407,15 +1441,16 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 		expect(onDisk(v.adapter, slidesSidecarId(EDITED)), "precondition: the owner's deck file went to its new id").toEqual(["file-f", "file-x"]);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy left alone is unlocked").toBe(false);
 		expect(ids(deck), "precondition: the copy's deck still shows the shared strokes").toEqual(["file-f", "file-x"]);
-		expect.soft(onDisk(v.adapter, sid), "the strokes the copy's deck shows are in no file under its id").toEqual(["file-f", "file-x"]);
-		expect.soft(saves(), "the deck's page was not saved under its id once").toBe(1);
+		expect.soft(onDisk(v.adapter, sid), "the old id's Slides file does not hold the strokes the copy's deck shows").toEqual(["file-f", "file-x"]);
+		expect.soft(v.adapter.files.get(sidecarPath(sid)), "the old id's Slides file is not under its name as it was").toBe(before);
+		expect.soft(saves(), "the deck saved under the old id with nothing changed").toBe(0);
 		expect.soft(v.adapter.files.has(sidecarPath(SHARED)), "an inline file was written under the old id for a Slides move").toBe(false);
 
-		// Once: nothing more is written under the id until the deck changes, the close included.
+		// Nothing is written under the id until the deck changes, the close included.
 		await settle(v);
-		expect.soft(saves(), "the deck saved again with nothing changed").toBe(1);
+		expect.soft(saves(), "the deck saved under the old id a grace later with nothing changed").toBe(0);
 		await closeDeck(v, deck);
-		expect.soft(saves(), "the close saved again with nothing changed").toBe(1);
+		expect.soft(saves(), "the close saved under the old id with nothing changed").toBe(0);
 		// The presentation goes off screen: the next present mounts a new deck, which reads the file.
 		setSlidesInk(false);
 		await drainMicrotasks();
@@ -1424,12 +1459,13 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 		expect.soft(ids(again.deck), "reopened, the copy's deck is blank").toEqual(["file-f", "file-x"]);
 	});
 
-	it("the move left part done just after it moved the Slides file: the round a grace later finds it gone, and the deck's page is saved under the old id once", async () => {
+	it("the follow left part done just after it copied the Slides file: the round a grace later finishes, the old id's Slides file stays, and nothing is saved under it", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const { deck, sid } = await lockedCopyDeck(v);
+		const before = v.adapter.files.get(sidecarPath(sid));
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
-		// A save under the old Slides id seen queued once, just after that file moved: the round stops and the timer tries
-		// again a grace later, when the old id has no Slides file left to move.
+		// A save under the old Slides id seen queued once, just after that file was copied: the round stops and the timer
+		// tries again a grace later, the old Slides file still under its name.
 		let queuedOnce = false;
 		const steps = moveSteps(v, (from, kind) => {
 			if (from === sid && kind === "moved") queuedOnce = true;
@@ -1446,12 +1482,13 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 
 		await ownerEdits(v);
 
-		expect(steps, "precondition: the first round moved the Slides file and stopped; the next found it gone").toEqual([`${SHARED}:absent`, `${sid}:moved`, `${SHARED}:absent`, `${sid}:absent`]);
+		expect(steps, "precondition: the first round copied the Slides file and stopped; the next found it done").toEqual([`${SHARED}:absent`, `${sid}:moved`, `${SHARED}:absent`]);
 		expect(onDisk(v.adapter, slidesSidecarId(EDITED)), "precondition: the owner's deck file went to its new id").toEqual(["file-f", "file-x"]);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy left alone is unlocked").toBe(false);
 		expect(ids(deck), "precondition: the copy's deck still shows the shared strokes").toEqual(["file-f", "file-x"]);
-		expect.soft(onDisk(v.adapter, sid), "the strokes the copy's deck shows are in no file under its id").toEqual(["file-f", "file-x"]);
-		expect.soft(saves(), "the deck's page was not saved under its id once").toBe(1);
+		expect.soft(onDisk(v.adapter, sid), "the old id's Slides file does not hold the strokes the copy's deck shows").toEqual(["file-f", "file-x"]);
+		expect.soft(v.adapter.files.get(sidecarPath(sid)), "the old id's Slides file is not under its name as it was").toBe(before);
+		expect.soft(saves(), "the deck saved under the old id with nothing changed").toBe(0);
 	});
 
 	it("pin: the deck drew c while locked: what it shows and c are saved under the old id", async () => {
@@ -1494,7 +1531,7 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 		const real = v.store.load.bind(v.store);
 		let put = 0;
 		vi.spyOn(v.store, "load").mockImplementation(async (id, options) => {
-			if (id === sid && put === 0 && !v.adapter.files.has(sidecarPath(sid))) {
+			if (id === sid && put === 0) {
 				put++;
 				v.adapter.externalWrite(sidecarPath(sid), serializePage(landed));
 			}
@@ -1504,7 +1541,7 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 
 		await ownerEdits(v);
 
-		expect(put, "precondition: the file did not land before the deck's read").toBe(1);
+		expect(put, "precondition: the file was not replaced before the deck's read").toBe(1);
 		expect(steps, "precondition: the move found no inline file and moved the Slides file").toEqual([`${SHARED}:absent`, `${sid}:moved`]);
 		expect(onDisk(v.adapter, slidesSidecarId(EDITED)), "precondition: the owner's deck file went to its new id").toEqual(["file-f", "file-x"]);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy left alone is unlocked").toBe(false);
@@ -1513,9 +1550,10 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 		expect.soft(saves(), "the deck wrote under the old id though its read found a file").toBe(0);
 	});
 
-	it("pin: the shared Slides file holds no stroke: the move takes it, the deck shows nothing, and nothing is written under the old id", async () => {
+	it("pin: the shared Slides file holds no stroke: the follow copies it, the deck shows nothing, and the old file stays as it was", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const { deck, sid } = await lockedCopyDeck(v, false, []);
+		const before = v.adapter.files.get(sidecarPath(sid));
 		const steps = moveSteps(v);
 		const saves = savesUnder(v, sid);
 
@@ -1524,19 +1562,19 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 		expect(steps, "precondition: the move found no inline file and moved the Slides file").toEqual([`${SHARED}:absent`, `${sid}:moved`]);
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy left alone is unlocked").toBe(false);
 		expect(ids(deck), "precondition: the copy's deck shows nothing").toEqual([]);
-		expect.soft(onDisk(v.adapter, sid), "a file under the old id was written for a deck that shows nothing").toBeNull();
+		expect.soft(v.adapter.files.get(sidecarPath(sid)), "the old id's Slides file is not under its name as it was, for a deck that shows nothing").toBe(before);
 		expect.soft(saves(), "the deck saved under the old id with nothing to show").toBe(0);
 	});
 
-	it("pin: after the deck's page is saved under the old id, a later lift no move made, the file removed outside: nothing more is written", async () => {
+	it("pin: after the deck reads the old id's Slides file, which stays, a later lift, the file removed outside: nothing is written", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const { deck, sid } = await lockedCopyDeck(v);
 		const saves = savesUnder(v, sid);
 		await ownerEdits(v);
-		expect(saves(), "precondition: the deck's page was not saved under the old id once").toBe(1);
+		expect(saves(), "precondition: the deck saved under the old id with nothing changed").toBe(0);
 
 		// Locked again by another hand; the file goes by another hand (a sync mid-replace); the lock clears as a clear
-		// site clears it. No move of this session took the file this time.
+		// site clears it. No step of this session took the file.
 		inlineInk.markDuplicateLocked(COPY, ORIG);
 		await v.adapter.remove(sidecarPath(sid));
 		inlineInk.clearDuplicateLock(COPY);
@@ -1545,22 +1583,22 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 		await settle(v);
 
 		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is unlocked").toBe(false);
-		expect.soft(onDisk(v.adapter, sid), "a file under the old id was written at a later lift no move made").toBeNull();
-		expect.soft(saves(), "the deck saved again under the old id at a later lift").toBe(1);
+		expect.soft(onDisk(v.adapter, sid), "a file under the old id was written at a later lift after the file was removed outside").toBeNull();
+		expect.soft(saves(), "the deck saved under the old id at a later lift").toBe(0);
 		await closeDeck(v, deck);
-		expect.soft(onDisk(v.adapter, sid), "the close wrote under the old id after a later lift no move made").toBeNull();
+		expect.soft(onDisk(v.adapter, sid), "the close wrote under the old id after the file was removed outside").toBeNull();
 	});
 
-	it("pin: the lock comes back while the deck's lift read is out, after the move took the Slides file: the page is held, and saved at the next lift", async () => {
+	it("pin: the lock comes back as the deck's lift read finds the old id's Slides file, which stays: nothing is held, and nothing is saved", async () => {
 		const v = vault({ [ORIG]: SHARED, [COPY]: SHARED });
 		const { deck, sid } = await lockedCopyDeck(v);
-		// The deck's lift read finds no file; as it lands the copy is locked again (another copy appears), so the
-		// save that read asks for is held, not handed to the store.
+		const before = v.adapter.files.get(sidecarPath(sid));
+		// The deck's lift read finds the file; as it lands the copy is locked again (another copy appears).
 		const real = v.store.load.bind(v.store);
 		let relocked = 0;
 		vi.spyOn(v.store, "load").mockImplementation(async (id, options) => {
 			const out = await real(id, options);
-			if (id === sid && relocked === 0 && !v.adapter.files.has(sidecarPath(sid)) && !inlineInk.isDuplicateLocked(COPY)) {
+			if (id === sid && relocked === 0 && v.adapter.files.has(sidecarPath(sid)) && !inlineInk.isDuplicateLocked(COPY)) {
 				relocked++;
 				inlineInk.markDuplicateLocked(COPY, ORIG);
 			}
@@ -1570,19 +1608,22 @@ describe("the copy's deck left on an id its owner edited away: saved under the o
 
 		await ownerEdits(v);
 
-		expect(relocked, "precondition: the lock came back during the deck's read").toBe(1);
-		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is locked again").toBe(true);
-		expect(onDisk(v.adapter, sid), "precondition: nothing written while locked again").toBeNull();
-		expect(saves(), "precondition: no save asked for while locked again").toBe(0);
-		expect(ids(deck), "precondition: the deck still shows the strokes it read").toEqual(["file-f", "file-x"]);
+		expect(before, "precondition: the old id's Slides file was there before the edit").toBeDefined();
+		expect(relocked, "precondition: the lock came back as the deck's read landed with the file found").toBe(1);
+		expect.soft(inlineInk.isDuplicateLocked(COPY), "the copy is not locked again").toBe(true);
+		expect.soft(saves(), "a save was asked for under the old id while locked again").toBe(0);
+		expect.soft(v.adapter.files.get(sidecarPath(sid)), "the old id's Slides file is not under its name as it was, while locked again").toBe(before);
+		expect.soft(ids(deck), "the deck does not show the strokes it read, while locked again").toEqual(["file-f", "file-x"]);
 
-		// The lock clears again, as a clear site clears it; no move this time.
+		// The lock clears again, as a clear site clears it.
 		inlineInk.clearDuplicateLock(COPY);
 		slidesLockLifted(COPY);
 		slidesNoteIdChanged(COPY);
 		await settle(v);
 
-		expect(inlineInk.isDuplicateLocked(COPY), "precondition: the copy is unlocked").toBe(false);
-		expect.soft(onDisk(v.adapter, sid), "the page held by the relock was not saved at the next lift").toEqual(["file-f", "file-x"]);
+		expect.soft(inlineInk.isDuplicateLocked(COPY), "the copy is not unlocked after the next lift").toBe(false);
+		expect.soft(saves(), "a save was asked for under the old id at the next lift").toBe(0);
+		expect.soft(v.adapter.files.get(sidecarPath(sid)), "the old id's Slides file is not under its name as it was, after the next lift").toBe(before);
+		expect.soft(ids(deck), "the deck does not show the strokes it read, after the next lift").toEqual(["file-f", "file-x"]);
 	});
 });

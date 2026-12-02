@@ -3,6 +3,7 @@
  * extent of the scrollable area with its sideways shrink and left reserve, and the scroll-axis guard. They are methods of InkOverlayPlugin,
  * installed on its prototype when InkOverlay.ts loads.
  */
+import { Platform } from "obsidian";
 import { growDocumentAnchorLadder } from "./DocumentAnchor";
 import { penSeenThisSession } from "./PenToolsMode";
 import { PenSample } from "../input/PointerRouter";
@@ -98,7 +99,7 @@ declare module "./InkOverlay" {
 			// A stroke owns the frame. The band may stay where it is ONLY while
 			// every pixel the viewport shows is inside it: deferring past that
 			// point leaves the pen walking off the canvas edge, drawing wet ink
-			// nowhere (Orion 2026-09-13, 10% far down and right: the mark that
+			// nowhere (2026-09-13, 10% far down and right: the mark that
 			// lands before the frame that would have followed the last scroll
 			// sits on a band one scroll behind, and its right-hand end is never
 			// painted). A size change is still deferred: a reallocation blanks
@@ -134,8 +135,8 @@ declare module "./InkOverlay" {
 		// horizontally scrollable, which INK causes, not a resize. The
 		// container widened to hold the margin while the canvases stayed at
 		// their old width, so every stroke past the old right edge was drawn
-		// outside the canvas and simply never appeared (alan, hardware:
-		// "drawing breaks on the right extended canvas ... no ink comes out").
+		// outside the canvas and simply never appeared (seen on hardware:
+		// drawing on the extended right side put no ink down).
 		const resized = this.band === null || this.band.width !== band.width || this.band.height !== band.height;
 		// A MOVE OF THE SAME BOX CARRIES ITS PIXELS, AT REST AS UNDER A STROKE. Placing the box and re-rastering the
 		// world cost 7 to 10 ms per move with 1500 strokes on the pane, four moves per 300 px fling (ScrollCost, the
@@ -145,7 +146,11 @@ declare module "./InkOverlay" {
 		// for its repaint), or one painted when the store held a different number of strokes (a load that asked for no
 		// repaint). The full redraw of the old path is what showed that ink; a carry would keep it missing for good.
 		const last = this.lastPaintCam;
-		if (!resized && last) {
+		if (!resized && last && restCarryRedraws(this)) {
+			this.damage.addAll();
+			// Inside a camera commit or its settle measure's write, the commit's own payment paints the layer before the task ends.
+			if ((this.commitDepth || 0) > 0) this.commitRepaintOwed = true;
+		} else if (!resized && last) {
 			const held = this.camera.snapshot, path = this.filePath();
 			if (cameraWithin(last.x, last.y, last.zoom, held.x, held.y, held.zoom, this.committedBacking ?? 0, CAMERA_STILL_BACKING_PX)
 				&& this.paintedStrokeCount === (path ? this.freeStrokes(path).length : 0)) {
@@ -201,7 +206,7 @@ declare module "./InkOverlay" {
 	/**
 	 * A BAKE AT THE SAME ZOOM CARRIES ITS PIXELS, as a band move does. The bake moved the camera by the snapped raster
 	 * pan (rasterPanTarget), a whole number of backing px, so the painted pixels slide by that much, exactly, and only
-	 * the strips the slide uncovers are owed. Orion at 34 percent: every whole-layer bake redrew 28,358 strokes in 130
+	 * the strips the slide uncovers are owed. At 34 percent: every whole-layer bake redrew 28,358 strokes in 130
 	 * to 270 ms, at the start of every edge bounce among them; a band move that carries costs 2.5 to 16 ms.
 	 *
 	 * The guard is syncBand's: a raster of the zoom now held, painted while the store held this many strokes.
@@ -225,9 +230,15 @@ declare module "./InkOverlay" {
 		const at = { x: last.x + dx, y: last.y + dy, zoom: cam.zoom };
 		const plan = shiftPlan(dx, dy, cam.zoom, at.x, at.y, this.cssWidth, this.cssHeight);
 		if (plan === null) return;
+		if (restCarryRedraws(this)) { this.damage.addAll(); return; }
 		this.slideCommittedPixels(plan.shiftX, plan.shiftY, backing);
 		this.lastPaintCam = at;
 		for (const rect of plan.exposed) this.damage.addRect(rect);
+	}
+
+	/** On an iPad in Infinite Canvas a carry at rest redraws the whole layer instead of copying a canvas onto itself. */
+	function restCarryRedraws(overlay: InkOverlayPlugin): boolean {
+		return overlay.canvasMode && Platform.isIosApp && Platform.isTablet;
 	}
 
 	/** Slide the committed and highlight layers by (shiftX, shiftY) css px, a whole number of backing px. */
@@ -550,8 +561,8 @@ declare module "./InkOverlay" {
 		// axis then stayed shut for the life of the note, and the only things
 		// that re-arm it are teardown and handleResize's reallocation, which is
 		// exactly why toggling the setting off and on was the cure and nothing
-		// else was (alan: "i cannot scroll to the right because i havent toggled
-		// infinite canvas off and then on").
+		// else was (as reported: scrolling right stayed stuck until infinite
+		// canvas was toggled off and then on).
 		//
 		// Left ink only, which is what made it look arbitrary: the surface never
 		// goes negative, so ink to the RIGHT is reachable without granting an x

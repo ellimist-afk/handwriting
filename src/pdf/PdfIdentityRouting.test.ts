@@ -287,15 +287,16 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 		const s2 = session(v);
 		const n = await s2.open(COPY);
 		const ink = s2.pdfStore.strokes(n.id).map((s) => s.id);
-		expect(ink, "new copy on the reused name opened wearing the deleted copy's ink").toEqual([]);
-		expect([...v.adapter.files.keys()].some((p) => p.includes("/trash/") && p.includes(c.id))).toBe(true);
+		expect(ink, "the same bytes at the name the trash copy claims open with that ink (take-back)").toEqual(["copy-stroke"]);
+		expect([...v.adapter.files.keys()].some((p) => p.includes("/trash/") && p.includes(c.id))).toBe(false);
 	});
 
 	it("a new same-family path created in the grace inherits ink, even after the old template opens", async () => {
 		const v = vault();
 		v.files.add(TEMPLATE);
 		v.files.add(COPY);
-		const first = session(v);
+		// Both sessions save and restore the deletions and claim writes that wait, as the plugin does at load.
+		const first = session(v, { pendingStore: true });
 		const copy = await first.open(COPY);
 		first.draw(copy.id, stroke(50, "copy-stroke"));
 		await first.store.flush();
@@ -310,11 +311,18 @@ describe("a deleted PDF's ink must not reach the next file with the same bytes",
 			await vi.advanceTimersByTimeAsync(10_001);
 			await vi.waitFor(() => expect(first.pdfStore.pendingClaims().has(COPY)).toBe(false));
 			await first.store.flush();
+			// The quit: the first session's timers stop with it. The new session's open stays inside the claim write's wait;
+			// the disk reads wait it out.
+			vi.useRealTimers();
+			vi.useFakeTimers();
+			const second = session(v, { pendingStore: true });
+			const moved = await second.open("Moved.pdf");
+			expect(moved.id).toBe(copy.id);
+			await vi.advanceTimersByTimeAsync(150_000);
+			await second.store.flush();
 		} finally {
 			vi.useRealTimers();
 		}
-		const moved = await session(v).open("Moved.pdf");
-		expect(moved.id).toBe(copy.id);
 		expect(v.sidecar(copy.id)?.pdfPaths).toContain("Moved.pdf");
 		expect(v.sidecar(copy.id)?.pdfPaths).not.toContain(COPY);
 	});
@@ -428,6 +436,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await vi.advanceTimersByTimeAsync(gap);
 		await s.deleteFile(OLD);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		if (outcome === "keeps") {
 			expect(v.inTrash(old), "the renamed file's ink went to the trash").toBe(false);
@@ -487,6 +496,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await vi.advanceTimersByTimeAsync(3_000);
 		await s.createFile(NEW);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(old)?.pdfPaths).toEqual([NEW]);
 		await expectOpens(v, NEW, old, ["ink-0"]);
@@ -519,6 +529,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		// 91 s after New's create: past a create's 90 s, but the first delete left New out.
 		await s.deleteFile(OLD);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.inTrash(old)).toBe(false);
 		expect(v.sidecar(old)?.pdfPaths).toEqual([NEW]);
@@ -541,6 +552,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await vi.advanceTimersByTimeAsync(1_000);
 		await next.deleteFile(OLD);
 		await settleGrace(next);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.inTrash(old)).toBe(false);
 		expect(v.sidecar(old)?.pdfPaths).toEqual([NEW]);
@@ -586,6 +598,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 				await deletes();
 			}
 			await settleGrace(s);
+			await vi.advanceTimersByTimeAsync(91_000);
 			vi.useRealTimers();
 			expect(v.sidecar(a)?.pdfPaths).toEqual(["Two/A.pdf"]);
 			expect(v.sidecar(b)?.pdfPaths).toEqual(["Two/B.pdf"]);
@@ -604,6 +617,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await s.createFile("Two/A.pdf");
 		await s.createFile("One/C.pdf");
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Two/A.pdf"]);
 		expect(v.sidecar(b)?.pdfPaths).toEqual(["One/C.pdf"]);
@@ -668,6 +682,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		s.close(opened.root);
 		s.plugin.releasePdfId(opened.id);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)).toBeUndefined();
 		expect(v.inTrash(a)).toBe(true);
@@ -693,6 +708,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		s.close(opened.root);
 		s.plugin.releasePdfId(opened.id);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Z/A/x.pdf"]);
 		expect(v.sidecar(b), "B's ink went to a file that ties another").toBeUndefined();
@@ -713,6 +729,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await s.createFile("Two/B.pdf");
 		await s.createFile("X/C.pdf");
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a), "A's ink went to a file whose name matched nothing").toBeUndefined();
 		expect(v.inTrash(a)).toBe(true);
@@ -812,6 +829,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		expect(s.pdfStore.strokes(opened.id).map((x) => x.id)).toEqual([]);
 		// The pane stays open through the grace, and its blank instance with it.
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "A's ink moved to the other tied file by elimination").toBeUndefined();
 		expect(v.inTrash(a)).toBe(true);
@@ -838,6 +856,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await s.store.flush();
 		expect(v.sidecar(opened.id)?.pdfPaths, "precondition: the blank instance's claim is on disk").toEqual(["Two/A.pdf"]);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "A's ink moved to the other tied file by elimination").toBeUndefined();
 		expect(v.inTrash(a)).toBe(true);
@@ -862,6 +881,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		expect(opened.id, "Two/A.pdf took A's ink while Three/A.pdf ties it").not.toBe(a);
 		await s.createFile("Z/One/A.pdf");
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Z/One/A.pdf"]);
 		expect(v.sidecar(b)?.pdfPaths).toEqual(["Two/B.pdf"]);
@@ -888,6 +908,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		const next = session(v, { pendingStore: true });
 		expect(next.pdfStore.pendingClaims().size, "precondition: both deletions resumed").toBe(2);
 		await settleGrace(next);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "A's ink moved to the other tied file after the quit").toBeUndefined();
 		expect(v.inTrash(a)).toBe(true);
@@ -1001,6 +1022,7 @@ describe("a PDF renamed on another device keeps its ink when the new file lands 
 		await s.createFile("Two/A.pdf");
 		await s.createFile("Three/A.pdf");
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "a lone deletion was paired by name").toEqual(["Two/A.pdf"]);
 		await expectOpens(v, "Two/A.pdf", a, ["ink-0"]);
@@ -1244,6 +1266,7 @@ describe("a tied open's blank instance held through the grace", () => {
 		// A's old path comes back: A's deletion ends with no open and no pairing, so nothing else marks B.
 		await s.createFile("One/A.pdf");
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		const out = `b.pdfPaths=${JSON.stringify(v.sidecar(b)?.pdfPaths)} b.inTrash=${v.inTrash(b)} a.pdfPaths=${JSON.stringify(v.sidecar(a)?.pdfPaths)}`;
 		expect(v.sidecar(b)?.pdfPaths, `B, alone, did not pair by name (${out})`).toEqual(["Two/B.pdf"]);
@@ -1472,6 +1495,7 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 	it("an ink file claiming one deleted and one live path, and another deleted ink, left alone: the retirement pairs by name and A takes Two/A.pdf", async () => {
 		const { v, s, a, b } = await aClaimsALivePathToo();
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Keep/X.pdf", "Two/A.pdf"]);
 		expect(v.sidecar(b)).toBeUndefined();
@@ -1523,6 +1547,7 @@ describe("an open gives a waiting ink only where its retirement would", () => {
 		s.close(kept.root);
 		s.close(opened.root);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Keep/X.pdf", "Two/A.pdf"]);
 		expect(v.sidecar(b), "B's ink file was kept and given a name").toBeUndefined();
@@ -1615,6 +1640,7 @@ describe("a new PDF that cannot be read at an open decides nothing there", () =>
 		s.close(opened.root);
 		s.plugin.releasePdfId(opened.id);
 		await settleGrace(s);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "A's ink was kept off its one best name by a hold an unreadable path made").toEqual(["Two/A.pdf"]);
 		expect(v.inTrash(b)).toBe(true);
@@ -1719,6 +1745,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		expect(v.sidecar(b)?.pdfPaths).toEqual(["One/B.pdf"]);
 		u.readable();
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		expect(v.sidecar(a)?.pdfPaths, "A's ink is not on its new name after U read").toEqual(["Two/A.pdf"]);
 		expect(v.sidecar(b)?.pdfPaths, "B's ink is not on its new name after U read").toEqual(["Two/B.pdf"]);
 		expect([...s.pdfStore.pendingClaims().keys()]).toEqual([]);
@@ -1769,6 +1796,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 	it("C renamed to D after X deferred, at the retirement: D is not opened; C's retirement gives C's ink to D, nothing tied, nothing of C's trashed", async () => {
 		const { v, s, x, c } = await xDeferredThenCToD();
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(c)?.pdfPaths, "C's retirement tied D with X, though D was made after X deferred").toEqual(["One/D.pdf"]);
 		expect(v.inTrash(c)).toBe(false);
@@ -1787,6 +1815,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		s.plugin.releasePdfId(copy.id);
 		two.readable();
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "A's ink is not on its new name after it read").toEqual(["Two/A.pdf"]);
 		expect(v.inTrash(a)).toBe(false);
@@ -1804,6 +1833,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		expect(v.inTrash(a)).toBe(false);
 		two.readable();
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Two/A.pdf"]);
 		expect(v.inTrash(a)).toBe(false);
@@ -1823,6 +1853,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		expect(v.inTrash(a)).toBe(false);
 		two.readable();
 		await advance(next, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths).toEqual(["Two/A.pdf"]);
 		await expectBlank(v, "Copy/A.pdf");
@@ -1833,6 +1864,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		two.readable();
 		await s.renameFile("Two/A.pdf", "Three/A.pdf");
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect(v.sidecar(a)?.pdfPaths, "A's ink did not follow its new name's vault rename").toEqual(["Three/A.pdf"]);
 		expect(v.inTrash(a)).toBe(false);
@@ -1915,6 +1947,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 	it("a deferred PDF's file comes back and a sync moves it before the retry: that second delete is a new one, and X's ink follows the file to Two/X", async () => {
 		const { v, s, x } = await xBackThenMoved();
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect({ paths: v.sidecar(x)?.pdfPaths, trash: v.inTrash(x) }, "X's ink did not follow its file's move").toEqual({ paths: ["Two/X.pdf"], trash: false });
 		await expectOpens(v, "Two/X.pdf", x, ["ink-0"]);
@@ -1976,6 +2009,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		const r = await xDeferredThenCopy();
 		await xBackAndGone(r, "Two/X.pdf");
 		await advance(r.s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect({ paths: r.v.sidecar(r.x)?.pdfPaths, trash: r.v.inTrash(r.x) }, "X's ink did not follow its file's move past the copy").toEqual({ paths: ["Two/X.pdf"], trash: false });
 		await expectOpens(r.v, "Two/X.pdf", r.x, ["ink-0"]);
@@ -1991,6 +2025,7 @@ describe("a deferred deletion is tried again without a relaunch, offered what wa
 		expect([...s.pdfStore.pendingClaims().keys()], "precondition: A's second delete waits").toEqual(["One/A.pdf"]);
 		two.readable();
 		await advance(s, RETRY);
+		await vi.advanceTimersByTimeAsync(91_000);
 		vi.useRealTimers();
 		expect({ paths: v.sidecar(a)?.pdfPaths, trash: v.inTrash(a) }, "A's ink did not follow to its new name").toEqual({ paths: ["Two/A.pdf"], trash: false });
 		await expectOpens(v, "Two/A.pdf", a, ["ink-0"]);

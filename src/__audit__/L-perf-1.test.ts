@@ -192,10 +192,17 @@ interface Rig {
 	hlCtx: CtxStats;
 	mountError: unknown;
 	hasContentObserver: boolean;
+	heldPosts(): number;
 }
 
 function makeRig(): Rig {
 	const raf: Array<() => void> = [];
+	// Overview and extent pieces post to the window's channel; held here, so none runs on a stand-in canvas after the tests.
+	let heldPosts = 0;
+	class HeldChannel {
+		port1 = { onmessage: null as unknown, close: noop };
+		port2 = { postMessage: () => void heldPosts++ };
+	}
 	const win: El = {
 		setTimeout: () => 1,
 		clearTimeout: noop,
@@ -207,6 +214,7 @@ function makeRig(): Rig {
 			return raf.length;
 		},
 		cancelAnimationFrame: noop,
+		MessageChannel: HeldChannel,
 		devicePixelRatio: 1,
 		matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
 	};
@@ -302,6 +310,7 @@ function makeRig(): Rig {
 		overlay,
 		mountError,
 		hasContentObserver: contentObserver !== undefined,
+		heldPosts: () => heldPosts,
 		penCtx,
 		hlCtx,
 		fireContentResize: () => {
@@ -357,6 +366,10 @@ describe("L-perf-1: .cm-content resize with a still camera", () => {
 		expect(rig.hasContentObserver).toBe(true);
 		expect(rig.overlay.lastPaintCam).not.toBeNull();
 		expect(rig.penCtx.calls.fill ?? 0).toBeGreaterThan(0);
+	});
+
+	it("setup: the first paint's background piece waits on the stand-in window, not on a real task that outlives the tests", () => {
+		expect(rig.heldPosts()).toBeGreaterThan(0);
 	});
 
 	it("control: a scroll-via repaint with nothing moved draws nothing (the rig is quiet)", () => {

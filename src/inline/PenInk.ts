@@ -28,9 +28,9 @@
  * their router - `penOff: () => !penInkEnabled()` - so one switch answers for
  * the pane the user is looking at, whichever it is.
  *
- * This was note-only for two days and the owner reversed it: "i think the dude
- * was having trouble with his keyboard coming up on pdf when he didnt want it
- * to? so why would you take keyboard mode away from pdf". The reasoning that
+ * This was note-only for two days and then reversed: the reporter's trouble
+ * was the keyboard coming up on a pdf when it was not wanted, so keyboard
+ * mode belongs on the pdf too. The reasoning that
  * excluded pdfs - that there is nothing to type into on one - was the wrong
  * half of the question. The state is not "give the note to the keyboard", it
  * is "stop claiming the pen", and a reader who wants their pen to select text,
@@ -57,8 +57,8 @@ export function penInkEnabled(): boolean {
 }
 
 /**
- * OFF ALSO PUTS THE TOOL DOWN (2026-09-05, the tightening of "the button is
- * the truth"). "A tool is lit" is now pen ink enabled AND a tool picked
+ * OFF ALSO PUTS THE TOOL DOWN (2026-09-05, the tightening of the rule that
+ * the button tells the truth). "A tool is lit" is now pen ink enabled AND a tool picked
  * (`toolIsLit`, MouseInk.ts), and keyboard mode is the user saying the tip
  * does nothing here - so it unpicks rather than merely masking. The
  * difference shows on the way BACK: masking would have keyboard mode off,

@@ -3,37 +3,37 @@
  *
  * WHAT IT IS FOR. On a narrow pane the strip cannot show thirteen buttons, so
  * named ones move behind a "More" chevron in a fixed order (`StripOverflow.ts`).
- * That order became a setting on 2026-09-05 - alan: "maybe we can have a way
- * you can rearrange the symbols in the fold list, for some customization" -
+ * That order became a setting on 2026-09-05, so the symbols in the fold list
+ * can be rearranged for some customization -
  * and this is the control that sets it. The model landed first and on purpose:
  * `stripFoldOrder`, `normalizeFoldOrder` and `applyStripFoldOrder` all exist
  * already, so this file adds a way to SAY something the plugin already knows
  * how to hear, and adds no second store to disagree with the first.
  *
- * THE OWNER'S RULINGS, verbatim, because three of them removed things a
+ * THE RULINGS, because three of them removed things a
  * builder would otherwise reach for:
- *  - "i personally prefer drag handles, like most people.... i dont want
- *    both". So: drag handles, and NO up/down arrow buttons anywhere - not on
+ *  - Drag handles, as most people prefer, and never both handles and
+ *    arrows. So: drag handles, and NO up/down arrow buttons anywhere - not on
  *    hover, not on touch, not as a fallback. The keyboard path lives on the
  *    focused grip (ArrowUp/ArrowDown) and draws nothing; it is accessibility,
  *    not a second control.
- *  - "the first row of icons is not colored in ... is there another way?" So
+ *  - The first row of icons is drawn in colour, not left uncoloured. So
  *    the six never-folding buttons are drawn at full strength, the two nibs
  *    wearing their real ink - never dimmed.
- *  - "a toolbar width is insane lol. can we autodetect so it doesnt have ugly
- *    presets?", and again on the third mock, "no slider presets is sick". So
+ *  - No toolbar width setting: detect the width instead, with no presets
+ *    (asked again on the third mock: no slider presets). So
  *    there is NO width slider and NO presets. The preview folds at the width
  *    the real strip has on this device right now.
- *  - "the preview is a fantastic idea, definitely keep that".
+ *  - The preview stays.
  *
  * AND TWO MORE, on the third mock (2026-09-05 18:06), both of which this file
  * is written against rather than tidied towards afterwards:
- *  - "get rid of the pin and the caption suxxxxxxxxxxxxxxx, why do you write
- *    like a bonehead". There is no pin glyph. The six fixed buttons are marked
+ *  - No pin, and a caption that reads plainly; the old one read badly.
+ *    There is no pin glyph. The six fixed buttons are marked
  *    fixed by having no grip, and by nothing else at all. Every string in this
  *    file is short, plain, and says one thing once; no sentence explains the
  *    mechanism a second time and none of them hedge.
- *  - "it's too wide" / "it is the whole thing look to the right". The card and
+ *  - It was too wide, the whole thing stretching to the right. The card and
  *    the preview box are capped at 600px and left-aligned under the setting
  *    name - nothing spans the settings column - and the list itself is 400px,
  *    which is as wide as its own content. Only the preview STRIP is the
@@ -43,16 +43,16 @@
  * AND TWO MORE, on the fourth and fifth mocks, which are why the line is
  * always drawn and why the word "fold" is not in this control anywhere a user
  * can read it:
- *  - "what happened to the purple line, it syas everything fits on this screen
- *    at the botttm, i read that to mean all 6 of those tools are going to
- *    appear on the fold"; "how are they going to tell which one is kept on the
- *    toolbar?". A line that disappeared whenever nothing moved took the only
+ *  - The purple line went missing, and the caption at the bottom saying
+ *    everything fits on this screen was read to mean all 6 of those tools
+ *    would appear on the fold; nothing told which one is kept on the
+ *    toolbar. A line that disappeared whenever nothing moved took the only
  *    mark of WHERE THE SPLIT IS off the list, and left a caption underneath to
  *    be read as a statement about the whole list. So the line is drawn at every
  *    width - under the last row when everything fits - and it carries its own
  *    label, "More", saying what lives below it.
- *  - "can we improve wording o the caption? nothing folds on this screen isnt
- *    great... i dont even know what folding is as a noob". Nothing a user reads
+ *  - The caption wording, nothing folds on this screen, was poor, and a new
+ *    user does not know what folding is. Nothing a user reads
  *    says "fold". The setting is called "Toolbar buttons", and every string
  *    names the button on the screen rather than the mechanism behind it. Nor
  *    does anything a user reads say "narrow": a screen is SMALL, which is the
@@ -67,7 +67,7 @@
  * is a drawing, and a drawing is free to be wrong in exactly the case nobody
  * checks. The strip is inert here (see `previewStripHost`) and knows it is a
  * preview only so that it cannot write the session's collapsed state; every
- * other line of it is the strip Alan will see over his note.
+ * other line of it is the strip that will show over the note.
  */
 
 import { Platform, setIcon } from "obsidian";
@@ -84,6 +84,7 @@ import {
 } from "./MobileTools";
 import { type InkPreset } from "../ink/InkPresets";
 import { type ToolbarCorner } from "./ToolbarCorner";
+import { tl } from "../i18n/tl";
 
 /** One list row's height, and the gap under it: the step a drag counts in. */
 const ROW_HEIGHT = 36;
@@ -114,19 +115,19 @@ export function foldOrderFromPriority(priority: readonly string[]): string[] {
  * The caption under the list, in words.
  *
  * PURE, so the wording can be pinned by a test that reads it rather than by a
- * test that renders it at a width the suite has no way to produce. Alan
- * rejected the previous sentence for naming the mechanism - "i dont even know
- * what folding is as a noob" - so what this says is where the buttons ARE, in
- * terms of the button he can see.
+ * test that renders it at a width the suite has no way to produce. The
+ * previous sentence was rejected for naming the mechanism - a new user does
+ * not know what folding is - so what this says is where the buttons ARE, in
+ * terms of the button on the screen.
  */
 export function moreCaption(behind: number): string {
-	if (behind === 0) return "Drag to order. Everything fits on the screen.";
-	return "Drag to order. Buttons below this line will collapse when window narrows.";
+	if (behind === 0) return tl("Drag to order. Everything fits on the screen.");
+	return tl("Drag to order. Buttons below this line will collapse when window narrows.");
 }
 
 /** What one row's position means, for the screen reader that cannot see it. */
 export function rowFate(isBehind: boolean): string {
-	return isBehind ? "behind More on this screen" : "stays on the first row";
+	return isBehind ? tl("behind More on this screen") : tl("stays on the first row");
 }
 
 /**
@@ -323,13 +324,13 @@ export class FoldOrderControl {
 		// own what the whole thing is; the setting's name does.
 		this.root = parent.createDiv({
 			cls: "handwriting-fold-order",
-			attr: { role: "group", "aria-label": "Toolbar buttons" },
+			attr: { role: "group", "aria-label": tl("Toolbar buttons") },
 		});
 		this.win = this.root.ownerDocument.defaultView;
 		const card = this.root.createDiv({ cls: "handwriting-fold-card" });
 
 		// ---- the six that never move -------------------------------------
-		card.createDiv({ cls: "handwriting-fold-head", text: "Always shown" });
+		card.createDiv({ cls: "handwriting-fold-head", text: tl("Always shown") });
 		const fixedRow = card.createDiv({ cls: "handwriting-fold-fixed-row" });
 		// The strip's OWN class on the bar and the strip's own class on each
 		// button, so these are painted by the same rules the toolbar is painted
@@ -346,7 +347,7 @@ export class FoldOrderControl {
 			attr: {
 				// Named from the faces rather than typed out, so a build that
 				// changed which buttons stay cannot leave this reading the old six.
-				"aria-label": `Always shown: ${NEVER_FOLDING_FACES.map((f) => f.label).join(", ")}`,
+				"aria-label": tl("Always shown: {NEVER_FOLDING_FACES}", { NEVER_FOLDING_FACES: NEVER_FOLDING_FACES.map((f) => f.label).join(", ") }),
 			},
 		});
 		const barFace = bar.createDiv({ cls: "handwriting-mobile-tools-face" });
@@ -362,21 +363,21 @@ export class FoldOrderControl {
 			}
 		}
 		// ---- the list ----------------------------------------------------
-		card.createDiv({ cls: "handwriting-fold-head", text: "Keep on the toolbar" });
-		// NO SENTENCE ABOUT DIRECTION. Alan, on the sixth mock: "the caption,
-		// top stays out longest, bottom goes behind more first is like ooga
-		// booga talk that's insulting. just make it obvious from the design."
+		card.createDiv({ cls: "handwriting-fold-head", text: tl("Keep on the toolbar") });
+		// NO SENTENCE ABOUT DIRECTION, since the sixth mock: a caption saying
+		// top stays out longest, bottom goes behind More first talks down to
+		// the reader. The design itself has to make it obvious.
 		// What says it instead: the numbered rows, the dashed line with its
 		// "More" label sitting between the two halves, the caption under it,
 		// and the preview re-folding while a row is dragged.
 		this.list = card.createDiv({
 			cls: "handwriting-fold-list",
-			attr: { role: "list", "aria-label": "Keep on the toolbar" },
+			attr: { role: "list", "aria-label": tl("Keep on the toolbar") },
 		});
-		// ALWAYS DRAWN, at every width. Alan, on the fourth mock: "what
-		// happened to the purple line, it syas everything fits on this screen
-		// at the botttm, i read that to mean all 6 of those tools are going to
-		// appear" - a line that vanished when nothing moved left the list with
+		// ALWAYS DRAWN, at every width, since the fourth mock: with the purple
+		// line gone, the caption at the bottom saying everything fits on this
+		// screen was read to mean all 6 of those tools were going to
+		// appear on the fold - a line that vanished when nothing moved left the list with
 		// no mark at all, and the caption underneath was read as describing the
 		// whole list. When nothing goes behind More it sits UNDER the last row,
 		// which says the same thing the line always says: everything above me
@@ -392,7 +393,7 @@ export class FoldOrderControl {
 		const foot = card.createDiv({ cls: "handwriting-fold-foot" });
 		this.resetBtn = foot.createEl("button", {
 			cls: "handwriting-fold-reset",
-			text: "Reset to default",
+			text: tl("Reset to default"),
 			attr: { type: "button" },
 		});
 		this.resetBtn.addEventListener("click", () => this.reset());
@@ -400,8 +401,8 @@ export class FoldOrderControl {
 		// ---- the preview -------------------------------------------------
 		const preview = this.root.createDiv({ cls: "handwriting-fold-preview" });
 		const head = preview.createDiv({ cls: "handwriting-fold-preview-head" });
-		const title = head.createSpan({ cls: "handwriting-fold-preview-title", text: "Preview" });
-		title.createSpan({ cls: "handwriting-fold-preview-live", text: "Live" });
+		const title = head.createSpan({ cls: "handwriting-fold-preview-title", text: tl("Preview") });
+		title.createSpan({ cls: "handwriting-fold-preview-live", text: tl("Live") });
 		this.widthLabel = head.createSpan({ cls: "handwriting-fold-preview-width" });
 		this.stage = preview.createDiv({ cls: "handwriting-fold-preview-stage" });
 		this.previewPane = this.stage.createDiv({ cls: "handwriting-fold-preview-pane" });
@@ -459,7 +460,7 @@ export class FoldOrderControl {
 		row.createSpan({ cls: "handwriting-fold-index", attr: { "aria-hidden": "true" } });
 		const grip = row.createEl("button", {
 			cls: "handwriting-fold-grip",
-			attr: { type: "button", "aria-label": `Reorder ${face.label}` },
+			attr: { type: "button", "aria-label": tl("Reorder {label}", { label: face.label }) },
 		});
 		setIcon(grip, "grip-vertical");
 		if (!grip.querySelector("svg")) grip.setText("::");
@@ -589,7 +590,7 @@ export class FoldOrderControl {
 		// exactly one line that writes the setting - reversing an empty list is
 		// an empty list, so the two paths are the same call.
 		this.commit([]);
-		this.say("Order reset to default.");
+		this.say(tl("Order reset to default."));
 	}
 
 	/** Move one row by one place, from the keyboard. */
@@ -793,13 +794,7 @@ export class FoldOrderControl {
 			const grip = row.querySelector(".handwriting-fold-grip");
 			grip?.setAttribute(
 				"aria-label",
-				`Reorder ${stripButtonFace(id)?.label ?? id}, position ${i + 1} of ` +
-					`${this.priority.length}, ` +
-					rowFate(i >= kept) +
-					// The only place the keyboard path is discoverable at all:
-					// the visible hint came off with the third amendment, and a
-					// grip announces itself as a button with no keys attached.
-					". Drag, or press the up and down arrow keys."
+				tl("Reorder {label}, position {i} of {length}, {rowFate}. Drag, or press the up and down arrow keys.", { label: stripButtonFace(id)?.label ?? id, i: i + 1, length: this.priority.length, rowFate: rowFate(i >= kept) })
 			);
 		});
 	}
@@ -809,8 +804,7 @@ export class FoldOrderControl {
 		const folded = this.strip?.foldedIds.length ?? 0;
 		const kept = this.priority.length - folded;
 		this.say(
-			`${label} moved to position ${at + 1} of ${this.priority.length}. ` +
-				(at >= kept ? "Behind More on this screen." : "Stays on the first row.")
+			tl("{label} moved to position {at} of {length}. {value}", { label, at: at + 1, length: this.priority.length, value: at >= kept ? tl("Behind More on this screen.") : tl("Stays on the first row.") })
 		);
 	}
 
@@ -839,7 +833,7 @@ export class FoldOrderControl {
 			if (width > 0 && width !== this.width) {
 				this.width = width;
 				this.previewPane.setCssStyles({ width: `${width}px` });
-				this.widthLabel.setText(`Detected · ${width} px`);
+				this.widthLabel.setText(tl("Detected · {width} px", { width }));
 				// The strip's own observer would get to this on the next frame;
 				// `applyFoldOrder` does it now, so the fold line and the caption
 				// below are never one resize behind what is on screen. Closing

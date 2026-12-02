@@ -31,6 +31,7 @@
  */
 
 import { inflate, unpredict } from "./Flate";
+import { tl } from "../i18n/tl";
 
 /**
  * A read that names its reason for failing, because the user is shown it.
@@ -45,8 +46,8 @@ export type PdfRead<T> = { ok: true; value: T } | { ok: false; reason: string; r
  * Two refusals the Flatten notice words with "because" rather than a dash
  * (Snips.ts flattenPdf), so their text is named once, here.
  */
-export const ENCRYPTED_REASON = "the document is encrypted";
-export const XFA_REASON = "it's an XFA document";
+export const ENCRYPTED_REASON = tl("the document is encrypted");
+export const XFA_REASON = tl("it's an XFA document");
 
 /** Bytes as chars, one for one. Chunked: spreading megabytes blows the stack. */
 export function latin1(bytes: Uint8Array): string {
@@ -495,27 +496,27 @@ function decodeStream(raw: RawStream): Uint8Array | null {
  */
 function readXrefStream(src: Source, at: number): PdfRead<XrefSection> {
 	const raw = streamAt(src, at);
-	if (raw === null) return { ok: false, reason: "the cross-reference stream could not be read" };
+	if (raw === null) return { ok: false, reason: tl("the cross-reference stream could not be read") };
 	const d = dictEntries(raw.dict);
 	if (d.get("/Type") !== "/XRef") {
-		return { ok: false, reason: "the cross-reference offset points at no table" };
+		return { ok: false, reason: tl("the cross-reference offset points at no table") };
 	}
 	const data = decodeStream(raw);
 	if (data === null) {
-		return { ok: false, reason: "the cross-reference stream could not be decompressed" };
+		return { ok: false, reason: tl("the cross-reference stream could not be decompressed") };
 	}
 	const w = numbersIn(d.get("/W") ?? "");
-	if (w.length < 3) return { ok: false, reason: "the cross-reference stream declares no widths" };
+	if (w.length < 3) return { ok: false, reason: tl("the cross-reference stream declares no widths") };
 	const size = Number(d.get("/Size") ?? 0);
 	// /Size seeds the default /Index ([0, size]) when the table declares none -
 	// the same row-count attack as a huge /Index, one fewer step (design doc
 	// s3 A1).
 	if (!d.has("/Index") && size > MAX_XREF_ROWS) {
-		return { ok: false, reason: `the cross-reference stream declares more than ${MAX_XREF_ROWS} rows` };
+		return { ok: false, reason: tl("the cross-reference stream declares more than {MAX_XREF_ROWS} rows", { MAX_XREF_ROWS }) };
 	}
 	const index = d.has("/Index") ? numbersIn(d.get("/Index")!) : [0, size];
 	const width = w[0]! + w[1]! + w[2]!;
-	if (width <= 0) return { ok: false, reason: "the cross-reference stream declares no widths" };
+	if (width <= 0) return { ok: false, reason: tl("the cross-reference stream declares no widths") };
 	const offsets = new Map<number, number>();
 	const packed = new Map<number, Packed>();
 	let p = 0;
@@ -534,12 +535,12 @@ function readXrefStream(src: Source, at: number): PdfRead<XrefSection> {
 			if (rows++ >= MAX_XREF_ROWS) {
 				return {
 					ok: false,
-					reason: `the cross-reference stream declares more than ${MAX_XREF_ROWS} rows`,
+					reason: tl("the cross-reference stream declares more than {MAX_XREF_ROWS} rows", { MAX_XREF_ROWS }),
 					rowsTouched: rows,
 				};
 			}
 			if (p + width > data.length) {
-				return { ok: false, reason: "the cross-reference stream ends mid-row" };
+				return { ok: false, reason: tl("the cross-reference stream ends mid-row") };
 			}
 			const type = w[0] === 0 ? 1 : field(w[0]!);
 			const a = field(w[1]!);
@@ -575,12 +576,12 @@ function readXrefSection(src: Source, at: number): PdfRead<XrefSection> {
 			}
 			const head = /^(\d+)\s+(\d+)/.exec(text.slice(i, i + 48));
 			if (!head) {
-				return { value: { ok: false, reason: "a cross-reference subsection could not be read" } };
+				return { value: { ok: false, reason: tl("a cross-reference subsection could not be read") } };
 			}
 			let n = Number(head[1]);
 			const count = Number(head[2]);
 			if (count > 1e7) {
-				return { value: { ok: false, reason: "a cross-reference subsection is impossibly long" } };
+				return { value: { ok: false, reason: tl("a cross-reference subsection is impossibly long") } };
 			}
 			i = skipWs(text, i + head[0].length);
 			for (let k = 0; k < count; k++) {
@@ -589,13 +590,13 @@ function readXrefSection(src: Source, at: number): PdfRead<XrefSection> {
 				// small subsections is still one table.
 				if (rows++ >= MAX_XREF_ROWS) {
 					return {
-						value: { ok: false, reason: `the cross-reference table declares more than ${MAX_XREF_ROWS} rows` },
+						value: { ok: false, reason: tl("the cross-reference table declares more than {MAX_XREF_ROWS} rows", { MAX_XREF_ROWS }) },
 					};
 				}
 				if (i + 32 > text.length && !atEof) return null;
 				const entry = /^(\d{1,10})\s+(\d{1,5})\s+([nf])/.exec(text.slice(i, i + 32));
 				if (!entry) {
-					return { value: { ok: false, reason: "a cross-reference entry could not be read" } };
+					return { value: { ok: false, reason: tl("a cross-reference entry could not be read") } };
 				}
 				if (entry[3] === "n" && !offsets.has(n)) offsets.set(n, Number(entry[1]));
 				n++;
@@ -603,7 +604,7 @@ function readXrefSection(src: Source, at: number): PdfRead<XrefSection> {
 			}
 		}
 	});
-	if (got === null) return { ok: false, reason: "the cross-reference table runs past the end of the file" };
+	if (got === null) return { ok: false, reason: tl("the cross-reference table runs past the end of the file") };
 	if (got === "stream") return readXrefStream(src, at);
 	return got;
 }
@@ -631,9 +632,9 @@ export function readPdf(input: string | Uint8Array): PdfRead<PdfDoc> {
 		if (key >= 0 || from === 0 || tail > 1 << 20) break;
 		tail *= 8;
 	}
-	if (key < 0) return { ok: false, reason: "the file ends without a startxref" };
+	if (key < 0) return { ok: false, reason: tl("the file ends without a startxref") };
 	const m = /startxref\s+(\d+)/.exec(text.slice(key, key + 64));
-	if (!m) return { ok: false, reason: "startxref names no offset" };
+	if (!m) return { ok: false, reason: tl("startxref names no offset") };
 	const first = Number(m[1]);
 	const offsets = new Map<number, number>();
 	const packed = new Map<number, Packed>();
@@ -656,8 +657,8 @@ export function readPdf(input: string | Uint8Array): PdfRead<PdfDoc> {
 		}
 	};
 	while (at !== null) {
-		if (seen.has(at)) return { ok: false, reason: "the cross-reference chain points back at itself" };
-		if (seen.size > 64) return { ok: false, reason: "the cross-reference chain is too long to follow" };
+		if (seen.has(at)) return { ok: false, reason: tl("the cross-reference chain points back at itself") };
+		if (seen.size > 64) return { ok: false, reason: tl("the cross-reference chain is too long to follow") };
 		seen.add(at);
 		const section = readXrefSection(src, at);
 		if (!section.ok) return section;
@@ -681,8 +682,8 @@ export function readPdf(input: string | Uint8Array): PdfRead<PdfDoc> {
 		const prev = trailer.get("/Prev");
 		at = prev !== undefined && /^\d+$/.test(prev) ? Number(prev) : null;
 	}
-	if (rootNum < 0) return { ok: false, reason: "the trailer names no catalog" };
-	if (!Number.isInteger(size) || size <= 0) return { ok: false, reason: "the trailer declares no size" };
+	if (rootNum < 0) return { ok: false, reason: tl("the trailer names no catalog") };
+	if (!Number.isInteger(size) || size <= 0) return { ok: false, reason: tl("the trailer declares no size") };
 	return {
 		ok: true,
 		value: {
@@ -812,18 +813,35 @@ interface Inherited {
 	above: readonly string[];
 }
 
-/** A box as written, normalized: either corner may be given first. */
-function boxOf(value: string | null): { x: number; y: number; w: number; h: number } | null {
+/** A box as the viewer reads it, normalized (either corner first); null for a box the viewer sets aside. */
+function boxOf(doc: PdfDoc, value: string | null): { x: number; y: number; w: number; h: number } | null {
 	if (value === null) return null;
-	const n = numbersIn(value);
-	if (n.length < 4) return null;
+	const v = value.trim();
+	if (!v.startsWith("[") || !v.endsWith("]")) return null;
+	const n: number[] = [];
+	for (let i = skipWs(v, 1); i < v.length - 1; i = skipWs(v, i)) {
+		const end = valueEnd(v, i);
+		if (end <= i) return null;
+		const ref = asRef(v.slice(i, end));
+		const item = ref === null ? v.slice(i, end) : (objectBody(doc, ref) ?? "");
+		const num = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:[eE](?:([+-])(\d*)|(\d+)))?$/.exec(item);
+		if (!num) return null;
+		// As pdf.js multiplies it, not the token's own JavaScript number; a sign with no digits is no exponent.
+		const at = Number(num[1]) * 10 ** ((num[2] === "-" ? -1 : 1) * Number(num[3] || num[4] || "0"));
+		// Past the largest number (Infinity), the box is set aside.
+		if (!Number.isFinite(at)) return null;
+		n.push(at);
+		i = end;
+	}
+	if (n.length !== 4) return null;
 	const [x0, y0, x1, y1] = n as [number, number, number, number];
-	return {
+	const box = {
 		x: Math.min(x0, x1),
 		y: Math.min(y0, y1),
 		w: Math.abs(x1 - x0),
 		h: Math.abs(y1 - y0),
 	};
+	return box.w > 0 && box.h > 0 ? box : null;
 }
 
 /** Two boxes overlapped, or null when they do not meet. */
@@ -876,10 +894,10 @@ function pagesFromXfa(doc: PdfDoc, catalog: string): boolean {
  */
 export function pdfPages(doc: PdfDoc): PdfRead<PdfPageInfo[]> {
 	const catalog = objectBody(doc, doc.rootNum);
-	if (catalog === null) return { ok: false, reason: "the catalog is missing" };
+	if (catalog === null) return { ok: false, reason: tl("the catalog is missing") };
 	if (pagesFromXfa(doc, catalog)) return { ok: false, reason: XFA_REASON };
 	const rootNum = asRef(dictEntries(catalog).get("/Pages"));
-	if (rootNum === null) return { ok: false, reason: "the catalog names no page tree" };
+	if (rootNum === null) return { ok: false, reason: tl("the catalog names no page tree") };
 
 	const pages: PdfPageInfo[] = [];
 	const seen = new Set<number>();
@@ -900,17 +918,17 @@ export function pdfPages(doc: PdfDoc): PdfRead<PdfPageInfo[]> {
 	const walk = (num: number, from: Inherited, depth: number): void => {
 		if (failure !== null) return;
 		if (depth > 64) {
-			failure = "the page tree is nested too deeply";
+			failure = tl("the page tree is nested too deeply");
 			return;
 		}
 		if (seen.has(num)) {
-			failure = "the page tree points back at itself";
+			failure = tl("the page tree points back at itself");
 			return;
 		}
 		seen.add(num);
 		const body = objectBody(doc, num);
 		if (body === null) {
-			failure = `page tree object ${num} could not be read`;
+			failure = tl("page tree object {num} could not be read", { num });
 			return;
 		}
 		const d = dictEntries(body);
@@ -943,18 +961,13 @@ export function pdfPages(doc: PdfDoc): PdfRead<PdfPageInfo[]> {
 			return;
 		}
 		if (here.box === null) {
-			failure = `page ${pages.length + 1} declares no box`;
+			failure = tl("page {length} declares no box", { length: pages.length + 1 });
 			return;
 		}
-		const media = boxOf(here.box);
-		if (media === null) {
-			failure = `page ${pages.length + 1} has an unreadable box`;
-			return;
-		}
-		// A crop box that misses the page entirely is ignored rather than
-		// obeyed: an empty intersection is a broken file, and a viewer falls
-		// back to the media box there too.
-		const crop = boxOf(here.crop);
+		// A media box the viewer sets aside reads as a Letter page.
+		const media = boxOf(doc, here.box) ?? { x: 0, y: 0, w: 612, h: 792 };
+		// A crop box the viewer sets aside, or one that misses the page, is the media box.
+		const crop = boxOf(doc, here.crop);
 		const view = crop === null ? media : (clip(crop, media) ?? media);
 		// A negative or over-turned rotation is legal and means the same turn.
 		// A turn that is not a multiple of 90 is not one the spec allows; the
@@ -975,6 +988,6 @@ export function pdfPages(doc: PdfDoc): PdfRead<PdfPageInfo[]> {
 
 	walk(rootNum, { box: null, crop: null, rotate: 0, resources: null, above: [] }, 0);
 	if (failure !== null) return { ok: false, reason: failure };
-	if (pages.length === 0) return { ok: false, reason: "the document has no pages" };
+	if (pages.length === 0) return { ok: false, reason: tl("the document has no pages") };
 	return { ok: true, value: pages };
 }

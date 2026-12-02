@@ -12,7 +12,7 @@ import { armMouseInkQuietlyEverywhere, getInkSizeMult, getInlineTool, penReticle
 import { applyInkSize, applyToolbarPlacement, commitEraserRadius, getEraserRadiusPx, getEraserWholeStrokes, getInlineEraserMode, getInlineLassoMode, getInlinePanMode, getInlineSpaceMode, getToolbarCorner, persistEraserModeNow, setEraserRadiusPx, setEraserWholeStrokes, setInkSizeMult } from "../inline/InkOverlay";
 import { mouseInkEnabled } from "../inline/MouseInk";
 import { penInkEnabled } from "../inline/PenInk";
-import { MobileTools } from "../inline/MobileTools";
+import { MobileTools, type MobileToolsHost } from "../inline/MobileTools";
 import { clipboardSize } from "../inline/InkClipboard";
 import { colorsFor } from "../ink/InkColor";
 import { applyInkPreset, forgetInkPreset, inkPresetsFor, starInkPreset } from "../ink/InkPresets";
@@ -47,7 +47,7 @@ declare module "./PdfInkController" {
 	 * caller in the tree until 1.4.8, and it was not this one: this method
 	 * built a strip on the first pen contact and consulted nothing, so
 	 * Settings → Appearance → Pen toolbar → Hide hid the strip on notes and
-	 * left it floating over every PDF (alan, 2026-09-02). Sixth entry on
+	 * left it floating over every PDF (2026-09-02). Sixth entry on
 	 * StripPenChrome.ts's list, and the call below is now pinned by that
 	 * file's repo-wide sweep: any file constructing a MobileTools has to ask
 	 * the rule, or say in writing why it does not.
@@ -157,6 +157,7 @@ declare module "./PdfInkController" {
 			// enablement gate, and "lasso some ink first" over a visible
 			// lasso. One question, one answer.
 			hasInkSelection: () => this.hasSelection,
+			...pdfSelectionColour(this),
 			paletteFor: (tool) => colorsFor(tool as InkTool),
 			pickColor: (name, hex) => pickStripColor(name, hex),
 			// The same four as the note strip: one feature, two surfaces.
@@ -183,9 +184,9 @@ declare module "./PdfInkController" {
 			setEditorFocus: () => {},
 			// The same read the note host makes, because this router now
 			// gates on the same flag (`penOff`, below). It answered an
-			// unconditional `true` for two days, on the note-only rule the
-			// owner then reversed - "why would you take keyboard mode away
-			// from pdf" - and that left this strip's keyboard button dark
+			// unconditional `true` for two days, on the note-only rule that
+			// was then reversed - keyboard mode stays on pdf - and that left
+			// this strip's keyboard button dark
 			// while the pen it describes was off (MobileTools.ts's
 			// `penInksHere`).
 			penInksHere: () => penInkEnabled(),
@@ -310,7 +311,7 @@ declare module "./PdfInkController" {
 			// A zoom that lands MID-GESTURE breaks the frozen frame's whole
 			// contract: the wet preview keeps drawing in pre-zoom geometry on
 			// a canvas the page just stretched - offset ink and blurred lines
-			// until pen-up snapped it true (alan, 2026-08-30). The stroke's
+			// until pen-up snapped it true (2026-08-30). The stroke's
 			// samples are page units and survive the zoom untouched, so the
 			// honest move is to END the gesture at the moment its page
 			// provably resized, committing what was drawn. Checked against
@@ -531,6 +532,17 @@ declare module "./PdfInkController" {
 		this.warnedNoId = false;
 		this.warnedInkNotReady = false;
 	}
+
+/** The strip's selection reads and recolour for one PDF pane. */
+export function pdfSelectionColour(
+	controller: PdfInkController
+): Pick<MobileToolsHost, "strokeSelected" | "recolourSelected" | "inkGestureLive"> {
+	return {
+		strokeSelected: () => controller.hasSelection,
+		recolourSelected: (tool, hex) => controller.recolourInk(controller.selected, tool as InkTool, hex),
+		inkGestureLive: () => !controller.idle,
+	};
+}
 
 export function installPdfTools(proto: PdfInkController): void {
 	installMethods(proto, {

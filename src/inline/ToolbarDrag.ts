@@ -1,7 +1,7 @@
 /**
  * Dragging the pen toolbar to an anchor, decided without touching the DOM.
  *
- * Alan, 2026-09-05: "drag to anchor we can get out in 1.4.12? do it". The
+ * 2026-09-05: drag to anchor goes out in 1.4.12. The
  * convention is Apple's pencil palette: pick the thing up, put it anywhere,
  * and on release it flies to the nearest resting place. `ToolbarCorner.ts`
  * owns the nine-place vocabulary, so this module adds no second copy and no

@@ -5,9 +5,9 @@
  * set - there is no touch contact to route - and Obsidian reads that as its
  * "Quick font size adjustment". The plugin only followed the resulting font
  * change, so the pinch stopped where Obsidian's font range stops and the zoom
- * counter never moved with it (alan, device, 2026-09-20: "I can't pinch to
- * zoom any further in than 100%, and zooming out doesn't make the zoom counter
- * correspond").
+ * counter never moved with it (on device, 2026-09-20: a pinch could not
+ * zoom in past 100%, and zooming out did not move the zoom counter
+ * to match).
  *
  * This module is the arithmetic of that gesture and nothing else: wheel deltas
  * in, a ratio against the run's start out, plus the quiet-time question that
@@ -35,7 +35,7 @@
 export const WHEEL_ZOOM_K = 0.002;
 
 /**
- * Alan direct: the same travel under two fingers on a touchpad moves the
+ * The same travel under two fingers on a touchpad moves the
  * zoom 2.5 times as far as it does under a mouse wheel. A touchpad pinch
  * arrives as a stream of small pixel deltas and a mouse wheel as a few big
  * notches, and a hand that pinches expects the whole range within one gesture.

@@ -1,9 +1,10 @@
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
 
 /**
- * The instrument for "it is very very laggy to draw with a mouse on Orion".
+ * The instrument for a report that drawing with a mouse on a Surface Pro was
+ * very laggy.
  *
- * Orion is a Surface Pro at devicePixelRatio 2 with a 2560x1392 css reveal
+ * That Surface Pro runs at devicePixelRatio 2 with a 2560x1392 css reveal
  * viewport, so each of the three canvases the slides surface mounts carries a
  * 5120x2784 backing store. Nothing is felt on the dev PC, so the only way to
  * find out where the time goes is to make the machine that feels it say so.

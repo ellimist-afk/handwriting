@@ -48,6 +48,7 @@ import {
 	type TransformParams,
 } from "./LassoTransform";
 import { ATTACH_STRINGS, NO_CHROME, attachButtonAttached, attachChromeOf, attachPinsOf, hitPin, narrowedTo, overlayColours, paintAttachChrome, selectionChips, syncWithoutChrome, toggleAttach, draggedPinPoint, type AttachPin } from "./AttachDecoration";
+import { tl as tlText } from "../i18n/tl";
 
 /**
  * An insert space drag's moving ink, pen-down to release. The store does not move until the release; the committed layers
@@ -573,7 +574,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			const before = this.selectionBounds();
 			// THE TOP AND THE LEFT ARE WALLS. No scroll room exists above the
 			// note's top or left of the column's border, so ink dragged past
-			// either could not be seen, lassoed or fitted again (Alan: no
+			// either could not be seen, lassoed or fitted again (ruled: no
 			// infinite space up and left). The selection stops with its box at
 			// the wall; ink already past it may come back, never go further out.
 			const dx = Math.max(w.x - this.dragFrom.x, leftWallRoom(before));
@@ -911,7 +912,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		this.spaceSteps = [];
 		this.spaceBounds = boundsOf(here, this.spaceIds);
 		if (this.spaceIds.length === 0 && !this.view.state.doc.sliceString(plan.from).trim()) {
-			new Notice("Handwriting: no content below the line");
+			new Notice(tlText("Handwriting: no content below the line"));
 			this.spacePlan=null;this.spaceLineY=null;this.clearSpaceFeedback();
 		}
 		const pictured = this.spaceLineY !== null && this.spaceIds.length > 0 && this.beginSpaceSnapshot(here);
@@ -1278,7 +1279,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 				inlineInk.save(path);
 				this.frontierCache.invalidate(path);
 			}
-			new Notice("Handwriting: could not open the space, so the ink is back where it was.");
+			new Notice(tlText("Handwriting: could not open the space, so the ink is back where it was."));
 			this.scheduleRepaint();
 			this.repaintPath(path);
 			this.redrawSelectionUI();
@@ -1343,7 +1344,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	/**
 	 * A TOOL change puts a selection away too, not just the next contact.
 	 * Design §5o: leaving a lasso outline live after the strip's tool
-	 * changed read as "the lasso selector remains" (Alan, device finding
+	 * changed read as the lasso selector remaining (device finding
 	 * 2026-09-02). Exact idiom as the pen-contact clear at `:1919-1920`.
 	 *
 	 * The strip too, not just the canvas. The §5o listener refreshes every
@@ -1351,7 +1352,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	 * that is about to go; Delete and Copy are gated on `hasInkSelection()`
 	 * and stayed lit over nothing. Picking up Pan with ink selected is how
 	 * that shows: the ruling clears the selection (pan and lasso are
-	 * exclusive - alan, 2026-09-02) and the two buttons were left behind.
+	 * exclusive - 2026-09-02) and the two buttons were left behind.
 	 * `pasteInkHere` is the symmetric case and already does this - it selects
 	 * what it pasted and refreshes so the buttons light UP. The pdf's
 	 * `dissolveSelection` has ended in `refreshStrip()` all along; this is the
@@ -1490,13 +1491,13 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			// A drag reads it once at pen-down: the band does not move under a
 			// held contact, and a layout read per sample was a cost of its own.
 			const band=this.band,left=snap&&snap.band===band?snap.left:band?Math.max(0,this.view.scrollDOM.scrollLeft-band.left):0;
-			const label=preview.plan.blockFallback?"Block boundary":preview.plan.text===false?"Ink gap":"Text boundary";
-			this.tail.drawSpaceLabel(cam,preview.plan.y,label+(preview.moving.length?" · blue ink moves":"")+(preview.staying.length?" · amber ink stays":""),SELECTION_COLOR,this.cssScale,false,left);
+			const label=preview.plan.blockFallback?tlText("Block boundary"):preview.plan.text===false?tlText("Ink gap"):tlText("Text boundary");
+			this.tail.drawSpaceLabel(cam,preview.plan.y,label+(preview.moving.length?tlText(" · blue ink moves"):"")+(preview.staying.length?tlText(" · amber ink stays"):""),SELECTION_COLOR,this.cssScale,false,left);
 			if(this.spacePlan && this.spaceLineY!==null){
 				const {dy,lines}=this.spaceTextChange(this.spacePlan,this.spaceTotalDy);
 				const landing=this.spacePlan.y+dy;
-				const gap=this.spacePlan.text===false?`${Math.round(dy*10)/10} gap`:`${lines} lines`;
-				this.tail.drawSpaceLabel(cam,landing,`Release: ${gap}`,SELECTION_COLOR,this.cssScale,true,left);
+				const gap=this.spacePlan.text===false?tlText("{dy} gap", { dy: Math.round(dy*10)/10 }):tlText("{lines} lines", { lines });
+				this.tail.drawSpaceLabel(cam,landing,tlText("Release: {gap}", { gap }),SELECTION_COLOR,this.cssScale,true,left);
 			}
 		}
 		// A lasso drag's selected ink, as the grab's picture at the drag's offset.

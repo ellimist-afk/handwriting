@@ -709,6 +709,92 @@ describe("MobileTools: iPhone finger entry", () => {
 	});
 });
 
+describe("MobileTools: a finger tap lights the nib on a device that has had a pen", () => {
+	beforeEach(() => {
+		resetPenToolsForTest();
+		resetPenInkForTest();
+		clearToolPicked();
+	});
+	afterEach(() => {
+		resetPenInkForTest();
+		resetPenToolsForTest();
+		clearToolPicked();
+	});
+
+	/** A touch device that has held a pen, the pen away: one finger tap on a nib, read off the button's own light. */
+	function fingerTap(start: "pen" | "highlighter", nib: "pen" | "highlighter") {
+		clearToolPicked();
+		const doc = new FakeDoc();
+		const pane = new FakeEl("div", doc);
+		let active: string = start;
+		const host = fakeHost({
+			activeTool: () => active,
+			hasTouch: () => true,
+			exec: (id) => {
+				if (id === "handwriting:inline-tool-pen") active = "pen";
+				if (id === "handwriting:inline-tool-highlighter") active = "highlighter";
+				// The pick setInlineTool records for every nib command (InkOverlayToolState.ts).
+				if (id === "handwriting:inline-tool-pen" || id === "handwriting:inline-tool-highlighter") markToolPicked();
+			},
+		});
+		const strip = new MobileTools(pane as unknown as HTMLElement, host);
+		const button = pane.findByTipLabel(nib === "pen" ? "Pen" : "Highlighter");
+		if (!button) throw new Error(`no ${nib} button`);
+		const before = button.classList.contains("is-active");
+		button.fire("click", { pointerType: "touch" });
+		doc.flushFrames();
+		const seen = { before, tool: active, pop: strip.openNibSlider, lit: button.classList.contains("is-active") };
+		strip.destroy();
+		return seen;
+	}
+
+	it("tapping Pen or Highlighter with a finger, pen away, lights the button it picks", () => {
+		restorePenHardwareEverSeen();
+		expect(penHardwareEverSeen(), "premise: this device has had a pen").toBe(true);
+		expect(penHardwareSeen(), "premise: no pen has touched this session").toBe(false);
+		const highlighter = fingerTap("pen", "highlighter");
+		const pen = fingerTap("pen", "pen");
+		expect({ highlighter, pen }, "each tap picks its tool and opens its pop; the button goes from dark to lit").toEqual({
+			highlighter: { before: false, tool: "highlighter", pop: "highlighter", lit: true },
+			pen: { before: false, tool: "pen", pop: "pen", lit: true },
+		});
+	});
+
+	it("turning mouse ink off still darkens that button", () => {
+		restorePenHardwareEverSeen();
+		markToolPicked();
+		const host = fakeHost({ activeTool: () => "pen", mouseInkOn: () => false });
+		const picked = nibIsLit(host, "pen");
+		clearPenHardwareSeen();
+		expect({ picked, mouseInkOff: nibIsLit(host, "pen") }, "lit once picked, dark after mouse ink goes off").toEqual({
+			picked: true,
+			mouseInkOff: false,
+		});
+	});
+
+	it("on a device that never had a pen, a finger tap on the current nib changes nothing but its pop", () => {
+		expect(deviceHasNeverSeenAPen(), "premise: this device has never had a pen").toBe(true);
+		const seen: Record<string, unknown> = {};
+		for (const nib of ["pen", "highlighter"] as const) {
+			clearToolPicked();
+			const doc = new FakeDoc();
+			const pane = new FakeEl("div", doc);
+			const strip = new MobileTools(pane as unknown as HTMLElement, fakeHost({ activeTool: () => nib, hasTouch: () => true }));
+			const button = pane.findByTipLabel(nib === "pen" ? "Pen" : "Highlighter");
+			if (!button) throw new Error(`no ${nib} button`);
+			button.fire("click", { pointerType: "touch" });
+			doc.flushFrames();
+			const mouseDraws = mouseActsAsPen("mouse", toolIsLit(penInkEnabled()), deviceHasNeverSeenAPen());
+			seen[nib] = { lit: button.classList.contains("is-active"), picked: toolPickedHere(), mouseDraws, pop: strip.openNibSlider };
+			strip.destroy();
+		}
+		expect(seen, "no light, no pick, the mouse still selects text; the pop opens").toEqual({
+			pen: { lit: false, picked: false, mouseDraws: false, pop: "pen" },
+			highlighter: { lit: false, picked: false, mouseDraws: false, pop: "highlighter" },
+		});
+	});
+});
+
 class FakeDoc {
 	readonly listeners = new Map<string, Array<(ev: unknown) => void>>();
 	readonly frames: Array<() => void> = [];

@@ -719,7 +719,26 @@ describe("CONTROL: a PDF renamed while its claim move waits, the rest as before"
 			copy: { here: { failed: false, strokes: ["ink-0"] }, relaunch: { failed: false, strokes: ["ink-0"] } },
 			trash: [],
 		});
-		expect(v.sidecar(inked)?.pdfPaths ?? [], "the ink does not claim the file made in the grace").toContain("Copy.pdf");
+		// Inside the claim write's wait: the claim this session's record holds; the next cell reads the file after the wait.
+		expect(s.pdfStore.claimedInstances((i) => i === inked)[0]?.paths ?? [], "the ink does not claim the file made in the grace").toContain("Copy.pdf");
+	});
+
+	it("a same-bytes file made in the deletion's grace and opened once the claim write's wait is over takes the ink, here and after a relaunch, and the ink's file claims it", async () => {
+		const v = vault();
+		const { inked, s } = await renamedWhileUnlisted(v);
+		await s.deleteFile("Old.pdf");
+		await s.createFile("Copy.pdf", doc("notes"));
+		v.listingWorks();
+		await retirementRuns(s);
+		// Past the claim write's wait before the open.
+		await vi.advanceTimersByTimeAsync(60_000);
+		await minuteLater(s);
+		const copy = await opensOn(v, s, "Copy.pdf");
+		expect({ copy, trash: v.trashInk() }, "the same-bytes file made in the grace did not take the ink").toEqual({
+			copy: { here: { failed: false, strokes: ["ink-0"] }, relaunch: { failed: false, strokes: ["ink-0"] } },
+			trash: [],
+		});
+		expect(v.sidecar(inked)?.pdfPaths ?? [], "the ink's file does not claim the file made in the grace").toContain("Copy.pdf");
 	});
 
 	it("renamed onto a name whose deletion waits: that deletion's ink goes to the trash, and the renamed PDF keeps its own", async () => {
@@ -1293,6 +1312,8 @@ describe("a same-bytes copy that stood before a renamed PDF's delete, opened in 
 		await s.createFile("Copy.pdf", doc("notes"));
 		v.listingWorks();
 		const inGrace = await s.inkAt("Copy.pdf");
+		await retirementRuns(s);
+		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		await minuteLater(s);
 		const end = inkEnd(v, inked);
 		const copy = await opensOn(v, s, "Copy.pdf");
@@ -1320,6 +1341,8 @@ describe("a same-bytes copy that stood before a renamed PDF's delete, opened in 
 		await s.createFile("Copy.pdf", doc("notes"));
 		v.listingWorks();
 		const inGrace = await s.inkAt("Copy.pdf");
+		await retirementRuns(s);
+		expect(s.pdfStore.pendingClaims().has("Old.pdf"), "precondition: the deletion ended").toBe(false);
 		await minuteLater(s);
 		const end = inkEnd(v, inked);
 		const copy = await opensOn(v, s, "Copy.pdf");
@@ -1674,8 +1697,8 @@ async function bothGone(v: Vault, s: Session, inked: string, when: string) {
 	const back = await opensOn(v, s, "Notes.pdf");
 	expect(
 		{ ...end, onOldName, back },
-		`${when}: the ink is not in the trash once with no live file, or ink still claims the old name, or a same-bytes file saved there later did not open blank, here or after a relaunch`
-	).toEqual({ live: false, trash: [["ink-0"]], onOldName: [], back: { here: { failed: false, strokes: [] }, relaunch: { failed: false, strokes: [] } } });
+		`${when}: the ink is not in the trash once with no live file, or ink still claims the old name, or a same-bytes file saved there later did not open with that ink (take-back), here or after a relaunch`
+	).toEqual({ live: false, trash: [["ink-0"]], onOldName: [], back: { here: { failed: false, strokes: ["ink-0"] }, relaunch: { failed: false, strokes: ["ink-0"] } } });
 }
 
 // A same-bytes file renamed off the old name, its own

@@ -29,6 +29,7 @@ import { RECYCLE_GRACE_MS } from "./ink/RecycleOnDelete";
 import { installMethods } from "./inline/InstallMethods";
 import { hideOwnedNotices, type HandwritingPlugin } from "./main";
 import { ownedNoticeHiders } from "./OwnedNotices";
+import { tl } from "./i18n/tl";
 
 declare module "./main" {
 	interface HandwritingPlugin {
@@ -156,7 +157,7 @@ declare module "./main" {
 		if (this.legacyPressureNoticeDue === true) {
 			try {
 				new Notice(
-					"Handwriting: ink too wide? Settings, pen, pressure sensitivity, off.",
+					tl("Handwriting: ink too wide? Settings, pen, pressure sensitivity, off."),
 					20000
 				);
 			} catch (err) {
@@ -207,7 +208,7 @@ declare module "./main" {
 			this.recordingBadge = this.addStatusBarItem();
 			this.recordingBadge.addClass("handwriting-recording-badge");
 		}
-		this.recordingBadge.setText(diagnosticsEnabled() ? "● recording pen" : "");
+		this.recordingBadge.setText(diagnosticsEnabled() ? tl("● recording pen") : "");
 		this.recordingBadge.toggleClass("is-recording", diagnosticsEnabled());
 	}
 
@@ -229,8 +230,8 @@ declare module "./main" {
 		if (verdict === "proceed") return false;
 		new Notice(
 			verdict === "reproduce"
-				? "Handwriting: recording is on - reproduce the bug with the pen, then send"
-				: "Handwriting: nothing recorded - run Bug report: record first"
+				? tl("Handwriting: recording is on - reproduce the bug with the pen, then send")
+				: tl("Handwriting: nothing recorded - run Bug report: record first")
 		);
 		return true;
 	}
@@ -391,7 +392,7 @@ declare module "./main" {
 		// the read hung, or the file newer) is unsaved the same way.
 		if (gaveUp || this.store.hasAnyQueuedWrite() || pdfOwed(this)) {
 			new Notice(
-				"Handwriting: the newest ink may not have been saved. Open the note and check it before you close Obsidian."
+				tl("Handwriting: the newest ink may not have been saved. Open the note and check it before you close Obsidian.")
 			);
 		}
 		try {
@@ -475,13 +476,15 @@ declare module "./main" {
 			duplicateLockedWith: (path) => {
 				if (!inlineInk.isDuplicateLocked(path)) return null;
 				const id = this.notePageId(path);
-				return (id ? this.findOtherCarrier(id, path) : null) ?? "another note";
+				return (id ? this.findOtherCarrier(id, path) : null) ?? tl("another note");
 			},
 			claimId: (path, proposedId) => this.claimNotePageId(path, proposedId),
 			newPageId: () => newPageId(),
-			loadSidecar: (sidecarId) => this.store.load(sidecarId),
+			loadSidecar: (sidecarId, options) => this.store.load(sidecarId, options),
 			scheduleSidecar: (sidecarId, page) => this.store.schedule(sidecarId, page, writer),
 			hasQueuedSidecar: (sidecarId) => this.store.hasQueuedWrite(sidecarId),
+			prepareExternalAdoption: (sidecarId, outgoing, again) => this.store.prepareExternalAdoption(sidecarId, outgoing, "slides", again),
+			acceptExternalAdoption: (prepared) => this.store.acceptExternalAdoption(prepared),
 			saveSidecarNow: (sidecarId, page) => this.store.saveNow(sidecarId, page, writer),
 			nib: () => {
 				const tool = getInlineTool();

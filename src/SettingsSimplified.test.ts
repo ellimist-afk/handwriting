@@ -306,7 +306,7 @@ describe("placement keeps both writers; mouse ink keeps its command", () => {
 		expect(to, "anchor: the next addCommand after mouse-ink-toggle").toBeGreaterThan(from);
 		const block = MAIN.slice(from, to);
 		expect(block.length).toBeLessThan(12000);
-		expect(block).toContain('name: "Mouse on / off"');
+		expect(block).toContain('name: tl("Mouse on / off")');
 		expect(block).toContain("this.settings.mouseInk = on;");
 		expect(block).toContain('runDetached(this.persistSettings(), "save the mouse ink setting");');
 	});

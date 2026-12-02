@@ -3,11 +3,11 @@ import { DIAG_OFF_NOTE, diagnosticsEnabled } from "../diag/DiagSwitch";
 /**
  * The pdf Pan tool's move-path latency instrument.
  *
- * WHY IT EXISTS, because that decides what it records. Alan reports the pan
+ * WHY IT EXISTS, because that decides what it records. The pan was reported
  * lagging on a pdf; the same pan was measured on the development desktop
  * over six runs and two documents in A-B-A order and showed nothing at all -
  * about 0.015 ms of handler time per move and not one frame over 20 ms. Then
- * "pan on pdf was on orion", and "orion is the surface pro". So the machine
+ * the lagging pan turned out to be on a Surface Pro. So the machine
  * that lags is a Windows tablet with a pen and a touchscreen, and the
  * measurement that found nothing was a MOUSE on a 240 Hz desktop.
  *
@@ -27,7 +27,7 @@ import { DIAG_OFF_NOTE, diagnosticsEnabled } from "../diag/DiagSwitch";
  * not any more. The drag reads the scroller once at pen-down and carries the
  * position from there (`PdfInkController.panLast`, `PanScroll.ts`), so the
  * move path writes two offsets and reads none. Which also settles what this
- * trace was first framed to find: Alan panned with a MOUSE, one sample per
+ * trace was first framed to find: the reported pan was a MOUSE, one sample per
  * move, so batch size was never the lever - the per-move READ was, and that
  * one is per move whatever the pointer is.
  *
@@ -225,7 +225,7 @@ export function recordPdfPanMove(
  * and whether it scheduled a repaint.
  *
  * The other half of "the pan feels slow", and the half a pan trace alone
- * cannot see. Alan pans with a mouse and scrolls with a finger, and on a
+ * cannot see. The reported setup pans with a mouse and scrolls with a finger, and on a
  * touchscreen the finger scroll is the browser's own compositor work with our
  * scroll listener riding on top of it - so the question this answers is
  * narrow and answerable: how much of the frame is OURS. It is not "is the

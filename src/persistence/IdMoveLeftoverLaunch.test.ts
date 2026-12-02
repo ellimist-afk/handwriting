@@ -10,7 +10,7 @@
  * lists P.json or P.slides.json: the ink drawn after the last round and the whole deck are kept on disk and hidden.
  *
  * The cell: after a fresh plugin's launch the note shows the stroke drawn after the last round, the deck's file holds the deck's
- * saved stroke, and no plain P.json or P.slides.json is left that nothing names. A second cell is the same with the note opened
+ * saved stroke, and P.json and P.slides.json stay under their names. A second cell is the same with the note opened
  * before the launch's census runs, so its ink is already loaded from N.json when the census looks. The control is the same
  * session with the Slides save released after the first round, so the move completes before the quit: the same three checks
  * pass. That shows the checks can be met on this harness and read the move, not the rig.
@@ -27,14 +27,14 @@
  * A third cell opens the note and a real deck (mounted through the relaunched plugin's startSlidesInk on a fake presentation
  * DOM) before the census, draws one stroke on each and leaves both saves queued, then runs the census and the timers. Each
  * stroke, the late one, the deck's saved one and the two new ones, must be on screen and in the new id's live file after the
- * flush, or in a listed copy beside that file whose notice names it; no save may still be queued, and no old-id file may be left. The landed-save conflict notice is wired as onload wires it.
+ * flush, or in a listed copy beside that file whose notice names it; no save may still be queued, and the old id's files stay under their names. The landed-save conflict notice is wired as onload wires it.
  *
  * A fourth cell has a deck's closing save (saveNow under the old Slides id, as its teardown flush makes it) asked for right after
  * the launch's move took the old Slides file, by a remove or a rename of it. Its stroke must reach the new id's live Slides file
- * within the same session (a copy beside it is not enough: nothing would ever bring it live), and no old-id file may be left: the
- * move finishes, or tries again before the next launch.
+ * within the same session (a copy beside it is not enough: nothing would ever bring it live), and the old id's files stay under
+ * their names, the Slides file as the closing save left it.
  *
- * The launch's move is followed for a later save under the old id only while no note names that id. Two owner cells: another
+ * The launch's copy is followed for a later save under the old id only while no note names that id. Two owner cells: another
  * note (a sync conflict copy) carries the old id and saves under it, and the moved note's id is set back to the old one and it
  * saves. Each save must stay under the old id, the moved note's live file must stay as it was, and no round of the move may
  * run. Two more pin the late rounds: a round whose file does not parse keeps the move's last stamp, so the next late save still
@@ -362,7 +362,7 @@ async function sessionWithIdEdited() {
 	};
 }
 
-/** The three checks after the launch: the late stroke on screen, the deck's saved stroke in the deck's file, no unnamed old file. */
+/** The three checks after the launch: the late stroke on screen, the deck's saved stroke in the deck's file, the old files under their names. */
 async function expectWholeAfterLaunch(adapter: FakeAdapter, store: PageStore, late: string): Promise<void> {
 	const shown = inlineInk.strokes(NOTE).map((s) => s.id).sort();
 	const deck = await store.load(slidesSidecarId(inlineInk.pageIdOf(NOTE) ?? NEW));
@@ -370,7 +370,7 @@ async function expectWholeAfterLaunch(adapter: FakeAdapter, store: PageStore, la
 	const left = [sidecarPath(OLD), sidecarPath(slidesSidecarId(OLD))].filter((p) => adapter.files.has(p));
 	expect(shown, `the stroke drawn after the move gave up is not on screen after the launch (deck ${JSON.stringify(deckIds)}, left ${JSON.stringify(left)})`).toContain(late);
 	expect(deckIds, `the deck opens without its saved stroke (shown ${JSON.stringify(shown)}, left ${JSON.stringify(left)})`).toContain("d1");
-	expect(left, "a file stayed under the old id that nothing names").toEqual([]);
+	expect(left, "an old id's file is not under its name after the launch").toEqual([sidecarPath(OLD), sidecarPath(slidesSidecarId(OLD))]);
 }
 
 /**
@@ -431,7 +431,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(kept[NOTE], `the launch's settings, read from saveData's data, carry no part-done follow (${JSON.stringify(kept)})`).toMatchObject({ held: OLD, id: NEW });
 	}
 
-	it("every round stopped at a held Slides save, a stroke drawn after the last one, quit with no text edit: the launch shows the stroke and the deck, and leaves no unnamed old file", async () => {
+	it("every round stopped at a held Slides save, a stroke drawn after the last one, quit with no text edit: the launch shows the stroke and the deck, and keeps the old files", async () => {
 		const v = await partDoneAtQuit();
 		const next = await v.quitAndLaunch();
 		expect(inlineInk.pageIdOf(NOTE), "premise: the launch opened the note under the id its text carries").toBe(NEW);
@@ -440,7 +440,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expectMoveClosedAtLaunch(next);
 	});
 
-	it("the same, with the note opened before the launch's census: the launch shows the stroke and the deck, and leaves no unnamed old file", async () => {
+	it("the same, with the note opened before the launch's census: the launch shows the stroke and the deck, and keeps the old files", async () => {
 		const v = await partDoneAtQuit();
 		const next = await v.quitAndLaunch(true);
 		expect(inlineInk.pageIdOf(NOTE), "premise: the launch opened the note under the id its text carries").toBe(NEW);
@@ -449,7 +449,153 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expectMoveClosedAtLaunch(next);
 	});
 
-	it("the note and a real deck open before the launch's census, one stroke drawn on each with both saves still queued: every stroke is on screen and in the new id's file, or in a listed copy with its notice, and no old-id file is left", async () => {
+	/**
+	 * The launch finds the note not as the last round left it (its new id's file written since, or an edit since the launch):
+	 * the old page goes beside the new id's file. Ends: the screen as before the finish, the old page in one listed copy
+	 * beside that file, one notice naming the copy, and each stroke of the old page on screen or in that copy.
+	 */
+	function expectBeside(next: { adapter: FakeAdapter }, shownBefore: string[], oldPage: string[]): void {
+		const shown = inlineInk.strokes(NOTE).map((s) => s.id).sort();
+		const copies = copiesBeside(next.adapter, NEW);
+		const naming = (path: string): string[] => notices.filter((n) => n.includes(path) || n.includes(path.slice(path.lastIndexOf("/") + 1)));
+		const state = JSON.stringify({ shown, shownBefore, copies, notices, files: [...next.adapter.files.keys()].sort() });
+		expect(shown, `the screen changed at the launch's finish: ${state}`).toEqual(shownBefore);
+		expect(copies.map((c) => [...c.ids].sort()), `the old page is not in one listed copy beside the new id's file: ${state}`).toEqual([[...oldPage].sort()]);
+		const [copy] = copies;
+		expect(naming(copy?.path ?? ""), `not one notice names the copy: ${state}`).toHaveLength(1);
+		for (const id of oldPage) expect(shown.includes(id) || copy?.ids.includes(id) === true, `old-page stroke ${id} is neither on screen nor in the copy: ${state}`).toBe(true);
+	}
+
+	it("the new id's file written from outside after the last round, then the launch: that file stays byte-same, the old page is one listed copy beside it with one notice naming it, and the screen keeps what it showed", async () => {
+		const v = await partDoneAtQuit();
+		const outside = emptyPage(NEW);
+		outside.surface = "inline";
+		outside.strokes = [inlineStroke("s1"), inlineStroke("x1", 120, 120)];
+		const written = serializePage(outside);
+		v.adapter.externalWrite(sidecarPath(NEW), written);
+		let shownBefore: string[] = [];
+		const next = await v.quitAndLaunch(false, async ({ store }) => {
+			setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
+			// As onload wires it (PluginOnload.ts): a copy kept beside a page is announced, naming where it went.
+			store.onConflict = (pageId, keptAs) => void notices.push(`conflict ${pageId} kept as ${keptAs}`);
+			await inlineInk.ensureLoaded(NOTE);
+			await drainMicrotasks();
+			shownBefore = inlineInk.strokes(NOTE).map((s) => s.id).sort();
+			expect(shownBefore, "premise: the note opened on the new id's file as written from outside").toEqual(["s1", "x1"]);
+		});
+		expectBeside(next, shownBefore, ["s1", "s2"]);
+		expect(next.adapter.files.get(sidecarPath(NEW)), "the new id's file written from outside is not byte-same").toBe(written);
+	});
+
+	for (const edit of ["draw", "erase"] as const) {
+		it(`a stroke ${edit === "draw" ? "drawn" : "erased"} on the note after the launch, before the finish: the old page is one listed copy beside the new id's file with one notice naming it, and the screen keeps what it showed`, async () => {
+			const v = await partDoneAtQuit();
+			let shownBefore: string[] = [];
+			const next = await v.quitAndLaunch(false, async ({ store }) => {
+				setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
+				store.onConflict = (pageId, keptAs) => void notices.push(`conflict ${pageId} kept as ${keptAs}`);
+				await inlineInk.ensureLoaded(NOTE);
+				await drainMicrotasks();
+				expect(inlineInk.strokes(NOTE).map((s) => s.id), "premise: the note opened on the new id's file as the last round left it").toEqual(["s1"]);
+				if (edit === "draw") inlineInk.commit(NOTE, inlineStroke("s3", 80, 80));
+				else expect(inlineInk.applyRemove(NOTE, ["s1"]), "premise: s1 erased").toHaveLength(1);
+				shownBefore = inlineInk.strokes(NOTE).map((s) => s.id).sort();
+				expect(store.hasQueuedWrite(NEW), "premise: the edit's save is queued under the new id at the census").toBe(true);
+			});
+			expectBeside(next, shownBefore, ["s1", "s2"]);
+		});
+	}
+
+	it("the note closed at the launch, the new id's ink and Slides files both written from outside after the last round: each old file is one listed copy beside the new id's, one notice names each copy, and the new id's files stay byte-same", async () => {
+		const v = await partDoneAtQuit();
+		const outside = emptyPage(NEW);
+		outside.surface = "inline";
+		outside.strokes = [inlineStroke("x1", 120, 120)];
+		const written = serializePage(outside);
+		v.adapter.externalWrite(sidecarPath(NEW), written);
+		const deckOutside: PageData = {
+			...emptyPage(slidesSidecarId(NEW)), surface: "slides", coordSpace: "slide-logical", deck: { width: 960, height: 700 },
+			slides: sectionHashes(DECK_SOURCE).map((hash, index) => ({ index, hash })),
+			strokes: [stroke("e1", 120, 120, pageOfSlide(0))],
+		};
+		const deckWritten = serializePage(deckOutside);
+		v.adapter.externalWrite(sidecarPath(slidesSidecarId(NEW)), deckWritten);
+		const next = await v.quitAndLaunch(false, async ({ store }) => {
+			setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
+			store.onConflict = (pageId, keptAs) => void notices.push(`conflict ${pageId} kept as ${keptAs}`);
+		});
+		expect(inlineInk.pageIdOf(NOTE), "premise: the note was not opened at the launch").not.toBe(NEW);
+		const state = JSON.stringify({ notices, files: [...next.adapter.files.keys()].sort() });
+		const naming = (path: string): string[] => notices.filter((n) => n.endsWith(` kept as ${path}`));
+		const ink = copiesBeside(next.adapter, NEW);
+		const deck = copiesBeside(next.adapter, slidesSidecarId(NEW));
+		expect(ink.map((c) => [...c.ids].sort()), `the old ink page is not one listed copy beside the new id's file: ${state}`).toEqual([["s1", "s2"]]);
+		expect(deck.map((c) => c.ids), `the old Slides page is not one listed copy beside the new id's Slides file: ${state}`).toEqual([["d1"]]);
+		expect(naming(ink[0]?.path ?? ""), `not one notice names the ink copy: ${state}`).toHaveLength(1);
+		expect(naming(deck[0]?.path ?? ""), `not one notice names the Slides copy: ${state}`).toHaveLength(1);
+		expect(notices, `a notice names no copy, or a copy twice: ${state}`).toHaveLength(2);
+		expect(next.adapter.files.get(sidecarPath(NEW)), "the new id's ink file written from outside is not byte-same").toBe(written);
+		expect(next.adapter.files.get(sidecarPath(slidesSidecarId(NEW))), "the new id's Slides file written from outside is not byte-same").toBe(deckWritten);
+	});
+
+	for (const lifted of ["during", "before"] as const) {
+		it(`a stroke lifted on the note ${lifted === "during" ? "while the launch's copy runs" : "before the finish, its save out and not landed"}, the save landing as the copy reaches the new id's file: the stroke stays on screen and in that file, and the old page is one listed copy with one notice naming it`, async () => {
+			const v = await partDoneAtQuit();
+			let shownBefore: string[] = [];
+			let landed: Promise<unknown> | null = null;
+			let release: () => void = () => undefined;
+			let copying = false;
+			let fired = false;
+			const next = await v.quitAndLaunch(false, async ({ adapter, store }) => {
+				setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
+				store.onConflict = (pageId, keptAs) => void notices.push(`conflict ${pageId} kept as ${keptAs}`);
+				await inlineInk.ensureLoaded(NOTE);
+				await drainMicrotasks();
+				expect(inlineInk.strokes(NOTE).map((s) => s.id), "premise: the note opened on the new id's file as the last round left it").toEqual(["s1"]);
+				const out = new Promise<void>((r) => void (release = r));
+				const write = adapter.write.bind(adapter);
+				vi.spyOn(adapter, "write").mockImplementation(async (p: string, d: string) => {
+					if (p.includes("+from-")) copying = true;
+					else if (!fired && p === `${sidecarPath(NEW)}.tmp`) await out;
+					return write(p, d);
+				});
+				// The copy's first rename at the new id's file: the live file set aside, or the copy put beside it.
+				const rename = adapter.rename.bind(adapter);
+				vi.spyOn(adapter, "rename").mockImplementation(async (from: string, to: string) => {
+					if (copying && !fired && (from === sidecarPath(NEW) || from.includes("+from-"))) {
+						fired = true;
+						if (lifted === "during") {
+							inlineInk.commit(NOTE, inlineStroke("s3", 80, 80));
+							landed = store.writePending(NEW);
+						}
+						release();
+						await landed;
+					}
+					return rename(from, to);
+				});
+				if (lifted === "before") {
+					inlineInk.commit(NOTE, inlineStroke("s3", 80, 80));
+					landed = store.writePending(NEW);
+					await drainMicrotasks();
+					expect(store.hasQueuedWrite(NEW), "premise: the stroke's save is out and not landed at the census").toBe(true);
+				}
+				shownBefore = inlineInk.strokes(NOTE).map((s) => s.id).sort();
+			});
+			expect(fired, "premise: the save landed as the copy reached the new id's file").toBe(true);
+			const shown = inlineInk.strokes(NOTE).map((s) => s.id).sort();
+			const copies = copiesBeside(next.adapter, NEW);
+			const state = JSON.stringify({ shown, shownBefore, live: onDisk(next.adapter, NEW), copies, notices });
+			expect(shown, `the lifted stroke is not on screen: ${state}`).toContain("s3");
+			for (const id of shownBefore) expect(shown, `stroke ${id}, on screen before the finish, is gone: ${state}`).toContain(id);
+			expect(onDisk(next.adapter, NEW), `the lifted stroke is not in the new id's file on disk: ${state}`).toContain("s3");
+			const old = copies.filter((c) => [...c.ids].sort().join() === "s1,s2");
+			expect(old, `the old page is not in one listed copy: ${state}`).toHaveLength(1);
+			expect(notices.filter((n) => n.endsWith(` kept as ${old[0]?.path ?? ""}`)), `not one notice names the old page's copy: ${state}`).toHaveLength(1);
+			for (const c of copies.filter((x) => x !== old[0])) for (const id of c.ids) expect(shown, `another copy, ${c.path}, holds stroke ${id} the screen lacks: ${state}`).toContain(id);
+		});
+	}
+
+	it("the note and a real deck open before the launch's census, one stroke drawn on each with both saves still queued: every stroke is on screen and in the new id's file, or in a listed copy with its notice, and the old id's files stay", async () => {
 		const v = await partDoneAtQuit();
 		let deck: SlidesDeck | null = null;
 		let drawnOnDeck: string[] = [];
@@ -495,38 +641,31 @@ describe("an id move left part done at quit, then the next launch", () => {
 		for (const id of ["d1", ...drawnOnDeck]) expect(kept(id, onDeck, deckLive, deckCopies), `deck stroke ${id} is neither on screen and in the new id's Slides file, nor in a listed copy with its notice: ${disk} ${state}`).toBe(true);
 		expect(next.store.hasQueuedWrite(NEW) || next.store.hasQueuedWrite(slidesSidecarId(NEW)), `a save is still queued under the new ids after the flush: ${state}`).toBe(false);
 		const left = [sidecarPath(OLD), sidecarPath(slidesSidecarId(OLD))].filter((p) => next.adapter.files.has(p));
-		expect(left, `a file stayed under the old id that nothing names: ${state}`).toEqual([]);
+		expect(left, `an old id's file is not under its name: ${state}`).toEqual([sidecarPath(OLD), sidecarPath(slidesSidecarId(OLD))]);
 	});
 
-	it("a deck's closing save under the old id lands while the launch moves the Slides file: its stroke reaches the new id's live Slides file in this session, and no old-id file is left", async () => {
+	it("a deck's closing save under the old id lands while the launch copies the Slides file: its stroke reaches the new id's live Slides file in this session, and the old id's files stay", async () => {
 		const v = await partDoneAtQuit();
 		const deckOld = sidecarPath(slidesSidecarId(OLD));
 		let flushed: Promise<void> | null = null;
 		const next = await v.quitAndLaunch(false, async ({ adapter, store }) => {
 			setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
-			// The deck closing as the launch's move takes its file: its teardown flush saves at once under the id it was opened
-			// with, the old one (saveSidecarNow), right after the move has taken the old Slides file and before the move asks
-			// what was saved under the old ids meanwhile. The move takes the file by a remove or by a rename to a copy name: the first
-			// of the two with the old Slides path as its source fires it.
+			// The deck closing as the launch's follow copies its file: its teardown flush saves at once under the id it was opened
+			// with, the old one (saveSidecarNow), right after the follow has read the old Slides file to copy it and before the
+			// follow asks what was saved under the old ids meanwhile. The first read of the old Slides path fires it.
 			const closeOn = (from: string, bytes: string | undefined) => {
 				if (flushed !== null || from !== deckOld || bytes === undefined) return;
 				const page = parsePage(bytes, slidesSidecarId(OLD)).data;
 				flushed = store.saveNow(slidesSidecarId(OLD), { ...page, strokes: [...page.strokes, stroke("deck-closing", 400, 400, pageOfSlide(0))] });
 			};
-			const remove = adapter.remove.bind(adapter);
-			vi.spyOn(adapter, "remove").mockImplementation(async (p: string) => {
-				const bytes = adapter.files.get(p);
-				await remove(p);
+			const read = adapter.read.bind(adapter);
+			vi.spyOn(adapter, "read").mockImplementation(async (p: string) => {
+				const bytes = await read(p);
 				closeOn(p, bytes);
-			});
-			const rename = adapter.rename.bind(adapter);
-			vi.spyOn(adapter, "rename").mockImplementation(async (from: string, to: string) => {
-				const bytes = adapter.files.get(from);
-				await rename(from, to);
-				closeOn(from, bytes);
+				return bytes;
 			});
 		});
-		expect(flushed, "premise: the deck's closing save was asked for as the launch's move removed or renamed the old Slides file").not.toBeNull();
+		expect(flushed, "premise: the deck's closing save was asked for as the launch's follow read the old Slides file").not.toBeNull();
 		await flushed;
 		for (let i = 0; i < 12; i++) {
 			await vi.advanceTimersByTimeAsync(5_000);
@@ -536,14 +675,15 @@ describe("an id move left part done at quit, then the next launch", () => {
 		await drainMicrotasks();
 		const deckLive = onDisk(next.adapter, slidesSidecarId(NEW)) ?? [];
 		const deckCopies = copiesBeside(next.adapter, slidesSidecarId(NEW));
-		const left = [sidecarPath(OLD), deckOld].filter((p) => next.adapter.files.has(p));
+		const left = { inline: next.adapter.files.has(sidecarPath(OLD)), slides: onDisk(next.adapter, slidesSidecarId(OLD)) };
 		const state = JSON.stringify({ deckLive, deckCopies, left, partDone: next.after.partDoneFollows ?? null, files: [...next.adapter.files.keys()].sort() });
 		expect(deckLive, `the deck's closing stroke is not in the new id's live Slides file after a minute of this session: ${state}`).toContain("deck-closing");
-		expect(left, `a file stayed under the old id that nothing names until a later launch: ${state}`).toEqual([]);
+		expect(left, `the old id's files are not under their names, the Slides file as the closing save left it: ${state}`).toEqual({ inline: true, slides: ["d1", "deck-closing"] });
 	});
 
 	/**
-	 * The join cell's launch, the deck's closing save fired as the move takes the old Slides file, then a minute of the session.
+	 * The join cell's launch, the deck's closing save fired as the follow reads the old Slides file to copy it, then a minute of
+	 * the session.
 	 * `late` counts the rounds a landed save under the old Slides id started (keepAsideUnder called from writePending, not from
 	 * the move itself).
 	 */
@@ -559,7 +699,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 			launchedAs = { plugin, texts };
 			setSlidesLiveDeck(() => ({ noteIdChanged: () => undefined }) as never);
 			const keep = store.keepAsideUnder.bind(store);
-			vi.spyOn(store, "keepAsideUnder").mockImplementation(async (oldId: string, newId: string, own?: string, remember?: Parameters<PageStore["keepAsideUnder"]>[3]) => {
+			vi.spyOn(store, "keepAsideUnder").mockImplementation(async (oldId: string, newId: string, own?: string, remember?: Parameters<PageStore["keepAsideUnder"]>[3], copy?: boolean) => {
 				const stack = new Error().stack ?? "";
 				if (oldId === OLD && /writePending/.test(stack) && !/moveIdFiles/.test(stack)) lateInline.push(newId);
 				if (oldId === slidesSidecarId(OLD) && /writePending/.test(stack) && !/moveIdFiles/.test(stack)) {
@@ -568,27 +708,23 @@ describe("an id move left part done at quit, then the next launch", () => {
 					hooks.beforeLate = null;
 					before?.();
 				}
-				return keep(oldId, newId, own, remember);
+				return keep(oldId, newId, own, remember, copy);
 			});
 			const closeOn = (from: string, bytes: string | undefined) => {
 				if (flushed !== null || from !== deckOld || bytes === undefined) return;
 				const page = parsePage(bytes, slidesSidecarId(OLD)).data;
 				flushed = store.saveNow(slidesSidecarId(OLD), { ...page, strokes: [...page.strokes, stroke("deck-closing", 400, 400, pageOfSlide(0))] });
 			};
-			const remove = adapter.remove.bind(adapter);
-			vi.spyOn(adapter, "remove").mockImplementation(async (p: string) => {
-				const bytes = adapter.files.get(p);
-				await remove(p);
+			// Taken off once fired, so a cell can spy the reads again.
+			const read = adapter.read.bind(adapter);
+			const reads = vi.spyOn(adapter, "read").mockImplementation(async (p: string) => {
+				const bytes = await read(p);
 				closeOn(p, bytes);
-			});
-			const rename = adapter.rename.bind(adapter);
-			vi.spyOn(adapter, "rename").mockImplementation(async (from: string, to: string) => {
-				const bytes = adapter.files.get(from);
-				await rename(from, to);
-				closeOn(from, bytes);
+				if (flushed !== null) reads.mockRestore();
+				return bytes;
 			});
 		});
-		expect(flushed, "premise: the deck's closing save was asked for as the launch's move removed or renamed the old Slides file").not.toBeNull();
+		expect(flushed, "premise: the deck's closing save was asked for as the launch's follow read the old Slides file").not.toBeNull();
 		await flushed;
 		await settle(next.store);
 		expect(launchedAs, "premise: the launch ran through beforeCensus").not.toBeNull();
@@ -611,7 +747,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		await next.store.saveNow(slidesSidecarId(OLD), { ...page, strokes: [...page.strokes, stroke(extra, 420, 420, pageOfSlide(0))] });
 	}
 
-	it("bound: two saves land under the old Slides id after the launch's move, one at a time: exactly two more rounds run, and each stroke reaches the new id's live Slides file", async () => {
+	it("bound: two saves land under the old Slides id after the launch's copy, one at a time: exactly two more rounds run, and each stroke reaches the new id's live Slides file", async () => {
 		const { next, deckOld, late } = await launchWithDeckClosing();
 		const liveNew = sidecarPath(slidesSidecarId(NEW));
 		expect(onDisk(next.adapter, slidesSidecarId(NEW)), "premise: the first late save reached the new id's live Slides file").toContain("deck-closing");
@@ -625,10 +761,10 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(late.every((to) => to === slidesSidecarId(NEW)), `a late round moved to another id: ${state}`).toBe(true);
 		expect(deckLive, `the second late stroke is not in the new id's live Slides file: ${state}`).toContain("deck-late-2");
 		expect(deckLive, `the first late stroke left the new id's live Slides file: ${state}`).toContain("deck-closing");
-		expect(left, `a file stayed under the old id that nothing names: ${state}`).toEqual([]);
+		expect(left, `an old id's file is not under its name: ${state}`).toEqual([sidecarPath(OLD), deckOld]);
 	});
 
-	it("bound: a save queued under the old Slides id when a late round starts is written by that round itself and moved with it: one round for the pair, not a second one inside it", async () => {
+	it("bound: a save queued under the old Slides id when a late round starts is written by that round itself and copied with it: one round for the pair, not a second one inside it", async () => {
 		const { next, deckOld, late, hooks } = await launchWithDeckClosing();
 		const liveNew = sidecarPath(slidesSidecarId(NEW));
 		expect(late, "premise: the first late save ran exactly one more round").toHaveLength(1);
@@ -648,7 +784,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(late, `the round's own write of the queued save started another round: ${state}`).toHaveLength(2);
 		expect(deckLive, `the queued stroke is not in the new id's live Slides file: ${state}`).toContain("deck-late-3");
 		expect(next.store.hasQueuedWrite(slidesSidecarId(OLD)), `a save is still queued under the old Slides id: ${state}`).toBe(false);
-		expect(left, `a file stayed under the old id that nothing names: ${state}`).toEqual([]);
+		expect(left, `an old id's file is not under its name: ${state}`).toEqual([sidecarPath(OLD), deckOld]);
 	});
 
 	it("guard: the new id's live Slides file changed after the last round, then a save lands under the old Slides id: the live file is kept and the late file is a listed copy beside it", async () => {
@@ -670,15 +806,15 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(deckLive, `the new id's live Slides file lost the stroke saved there after the last round: ${state}`).toContain("deck-new-live");
 		expect(deckLive, `the late file was written over the changed live file: ${state}`).not.toContain("deck-late-2");
 		expect(deckCopies.some((c) => c.ids.includes("deck-late-2")), `the late stroke is in no listed copy beside the new id's Slides file: ${state}`).toBe(true);
-		expect(left, `a file stayed under the old id that nothing names: ${state}`).toEqual([]);
+		expect(left, `an old id's file is not under its name: ${state}`).toEqual([sidecarPath(OLD), deckOld]);
 	});
 
-	it("owner: another note carries the old id after the launch's move and saves under it: the moved note's live file stays byte-equal, and the save stays under the old id", async () => {
+	it("owner: another note carries the old id after the launch's copy and saves under it: the moved note's live file stays byte-equal, and the save stays under the old id", async () => {
 		const { next, plugin, texts, lateInline } = await launchWithDeckClosing();
 		const liveNew = sidecarPath(NEW);
 		const before = next.adapter.files.get(liveNew);
-		expect(before, "premise: the launch's move made the new id's live file").toBeDefined();
-		expect(onDisk(next.adapter, OLD), "premise: no file is left under the old id after the launch").toBeNull();
+		expect(before, "premise: the launch's copy made the new id's live file").toBeDefined();
+		expect(onDisk(next.adapter, OLD), "premise: the old id's file stays under its name after the launch, as at the quit").toEqual(["s1", "s2"]);
 		texts.set(COPY, noteText(OLD));
 		plugin.checkPageIdentity(COPY);
 		expect(plugin.pageIds.owner(OLD), "premise: the other note owns the old id").toBe(COPY);
@@ -716,19 +852,19 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(lateInline, `a save of the note back on the old id ran a round of the launch's move: ${state}`).toEqual([]);
 	});
 
-	it("stamp kept: a late round whose file does not parse sets it beside the new id's live Slides file as it is, and the move keeps the last round's stamp: the next late save still becomes the live file", async () => {
+	it("stamp kept: a late round whose file does not parse sets it beside the new id's live Slides file as it is, and the follow keeps the last round's stamp: the next late save still becomes the live file", async () => {
 		const { next, deckOld, late } = await launchWithDeckClosing();
 		const liveNew = sidecarPath(slidesSidecarId(NEW));
 		const before = next.adapter.files.get(liveNew)!;
 		expect(late, "premise: the first late save ran exactly one more round").toHaveLength(1);
 		expect(onDisk(next.adapter, slidesSidecarId(NEW)), "premise: the first late save reached the new id's live Slides file").toContain("deck-closing");
-		// The round reads the old file's bytes only after it moved them to a copy name beside the new id: those bytes are
-		// spoiled there once, as a sync writing a broken revision would leave them.
+		// The round reads the old file's bytes in place to copy them: those bytes are spoiled there once, as the second late
+		// round starts, as a sync writing a broken revision would leave them.
 		const copyPrefix = `.handwriting/${slidesSidecarId(NEW)}.conflict-`;
 		let spoiled: string | null = null;
 		const read = next.adapter.read.bind(next.adapter);
 		vi.spyOn(next.adapter, "read").mockImplementation(async (p: string) => {
-			if (spoiled === null && p.startsWith(copyPrefix)) {
+			if (spoiled === null && p === deckOld && late.length === 2) {
 				spoiled = p;
 				next.adapter.files.set(p, "{ not json");
 			}
@@ -736,8 +872,8 @@ describe("an id move left part done at quit, then the next launch", () => {
 		});
 		await lateDeckSave(next, before, "deck-late-2");
 		await settle(next.store);
-		expect(spoiled, "premise: the second late round read its file under a copy name and found bytes that do not parse").not.toBeNull();
-		expect(next.adapter.files.get(spoiled!), "premise: the bytes that do not parse were set beside the live file as they are").toBe("{ not json");
+		expect(spoiled, "premise: the second late round read the old Slides file in place and found bytes that do not parse").not.toBeNull();
+		expect([...next.adapter.files].some(([p, b]) => p.startsWith(copyPrefix) && b === "{ not json"), "premise: the bytes that do not parse were set beside the live file as they are").toBe(true);
 		expect(next.adapter.files.get(liveNew), "premise: that round left the live Slides file as the first late round wrote it").toBe(before);
 		await lateDeckSave(next, before, "deck-late-3");
 		await settle(next.store);
@@ -746,7 +882,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		const state = JSON.stringify({ deckLive, late, left, spoiled, files: [...next.adapter.files.keys()].sort() });
 		expect(late, `three late saves did not run exactly three more rounds: ${state}`).toHaveLength(3);
 		expect(deckLive, `the third late save is not in the new id's live Slides file: the move lost the stamp of the round that wrote it: ${state}`).toContain("deck-late-3");
-		expect(left, `a file stayed under the old id that nothing names: ${state}`).toEqual([]);
+		expect(left, `an old id's file is not under its name: ${state}`).toEqual([sidecarPath(OLD), deckOld]);
 	});
 
 	it("queue skip: a late save under the old Slides id fails and goes back to the queue: no round starts while it waits, then exactly one when it lands, and its stroke reaches the new id's live Slides file", async () => {
@@ -778,7 +914,7 @@ describe("an id move left part done at quit, then the next launch", () => {
 		expect(late, `the save that landed later did not run exactly one more round: ${state}`).toHaveLength(2);
 		expect(deckLive, `the late stroke is not in the new id's live Slides file: ${state}`).toContain("deck-late-2");
 		expect(next.store.hasQueuedWrite(slidesSidecarId(OLD)), `a save is still queued under the old Slides id: ${state}`).toBe(false);
-		expect(left, `a file stayed under the old id that nothing names: ${state}`).toEqual([]);
+		expect(left, `an old id's file is not under its name: ${state}`).toEqual([sidecarPath(OLD), deckOld]);
 	});
 
 	it("control: the Slides save lands after the first round, so the move finishes before the quit: the same checks pass", async () => {

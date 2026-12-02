@@ -54,6 +54,8 @@ import { aboveOf, lineKey, newAboveRun, shiftedStroke, underRatio, type AboveRun
 export interface BlockBox {
 	top: number;
 	height: number;
+	/** The top of a print's room box the block holds, in the same frame. */
+	roomTop?: number;
 }
 
 /** One rendered block: its source lines, 0-based and inclusive, and its geometry, read only when a stroke needs it. */
@@ -64,6 +66,8 @@ export interface BlockLines {
 	box(): BlockBox | null;
 	/** One rendered line's height, px: what a blank line between two blocks is taken to be. */
 	lineHeight(): number;
+	/** The block's element, where the view has one. */
+	node?: HTMLElement;
 	/** The rows the block's element shows, by its kind, or null for an element of no such kind. Read only for a later line. */
 	rows?(): BlockRows | null;
 	/**
@@ -128,6 +132,16 @@ export interface LineSpans {
 	blocks: readonly BlockLines[];
 	/** Lines that have no block and are crossed as blank by the walk: frontmatter, 0-based and inclusive. */
 	skip: readonly { from: number; to: number }[];
+	/** Runs of blank lines this view gives their editor height (`keptRuns`), each with the body line height it uses. */
+	kept?: readonly (KeptRun & { lineHeight: number })[];
+}
+
+/** A run of blank lines kept open: its lines, 0-based and inclusive, and the indexes of the blocks around it (-1: none above). */
+export interface KeptRun {
+	from: number;
+	to: number;
+	above: number;
+	below: number;
 }
 
 /** A stroke moved by an anchor further than this from the stroke's own bbox is not the stroke the anchor was taken on. */
@@ -203,9 +217,17 @@ export function lineTopIn(spans: LineSpans, i: number): number | null {
 	// So a view that folds the blank lines never draws ink above where it was drawn under the text above it, nor above
 	// the first block when the note starts blank. All are estimates: the editor's distance is taken as the lines between
 	// times the block's rendered line height.
+	// A kept run's lines are a body line apart, its last line above a heading too.
+	const kept = spans.kept?.find((r) => i >= r.from && i <= r.to);
 	if (down === 1) {
 		const box = below!.box();
-		return box ? box.top - below!.lineHeight() : null;
+		return box ? box.top - (kept?.lineHeight ?? below!.lineHeight()) : null;
+	}
+	// A kept run: body lines down from the block above, or up from the block below when the run starts the note.
+	if (kept) {
+		const box = (up !== Infinity ? above : below)!.box();
+		if (!box) return null;
+		return up !== Infinity ? (box.roomTop ?? box.top + box.height) + (up - 1) * kept.lineHeight : box.top - down * kept.lineHeight;
 	}
 	if (up !== Infinity) {
 		const box = above!.box();
@@ -238,8 +260,19 @@ export function embedInkDy(s: InkStroke, spans: LineSpans | null, zoom = 1, sig?
 
 /** As embedInkDy, but null when a guard fails: 0 then means the anchor holds and its line has not moved. */
 function anchoredDy(s: InkStroke, spans: LineSpans | null, zoom: number, sig?: LineSignature | null): number | null {
+	const i = spans ? anchorLine(s, spans, sig) : null;
+	if (i === null) return null;
+	const top = lineTopIn(spans!, i);
+	if (top === null) return null;
+	const dy = top / zoom - s.lineAnchor!.top;
+	if (!Number.isFinite(dy)) return null;
+	return Math.abs(dy) < SAME_DY ? 0 : dy;
+}
+
+/** The 0-based line a stroke's anchor holds in this view, by every guard but the line's top; null when one fails. */
+function anchorLine(s: InkStroke, spans: LineSpans, sig?: LineSignature | null): number | null {
 	const a = s.lineAnchor;
-	if (!a || !spans) return null;
+	if (!a) return null;
 	if (sig !== undefined && !underRatio(a, sig)) return null;
 	if (!Number.isInteger(a.line) || a.line < 1 || a.line > spans.lines.length) return null;
 	if (Math.abs(a.y - s.bbox.y) > Y_SLACK) return null;
@@ -248,11 +281,28 @@ function anchoredDy(s: InkStroke, spans: LineSpans | null, zoom: number, sig?: L
 	if (spans.skip.some((r) => i >= r.from && i <= r.to)) return null;
 	if (lineKey(spans.lines[i]!) !== a.key) return null;
 	if (a.above !== undefined && a.above !== aboveIn(spans.lines, i)) return null;
-	const top = lineTopIn(spans, i);
-	if (top === null) return null;
-	const dy = top / zoom - a.top;
-	if (!Number.isFinite(dy)) return null;
-	return Math.abs(dy) < SAME_DY ? 0 : dy;
+	return i;
+}
+
+/** The runs of two or more blank lines a stroke anchored on any of their lines but the last keeps open, in line order. */
+export function keptRuns(strokes: readonly InkStroke[], spans: LineSpans, sig: LineSignature | null): KeptRun[] {
+	const out: KeptRun[] = [];
+	const skipped = (j: number) => spans.skip.some((r) => j >= r.from && j <= r.to);
+	const top = spans.skip.reduce((t, r) => (r.from <= t ? Math.max(t, r.to + 1) : t), 0);
+	for (const s of strokes) {
+		const i = s.lineAnchor ? anchorLine(s, spans, sig) : null;
+		if (i === null || out.some((r) => i >= r.from && i <= r.to)) continue;
+		const at = blockAt(spans.blocks, i);
+		if (at >= 0 || skipped(i) || !blankLine(spans, i)) continue;
+		const aboveAt = -at - 2, above = aboveAt >= 0 ? spans.blocks[aboveAt]! : null, below = spans.blocks[aboveAt + 1];
+		if (!below) continue;
+		const from = above ? above.lineEnd + 1 : top, to = below.lineStart - 1;
+		if (to - from < 1 || i >= to || i < from) continue;
+		let clear = true;
+		for (let j = from; j <= to && clear; j++) clear = !skipped(j) && blankLine(spans, j);
+		if (clear) out.push({ from, to, above: above ? aboveAt : -1, below: aboveAt + 1 });
+	}
+	return out.sort((a, b) => a.from - b.from);
 }
 
 /** Shown copies, one per stroke shown away from its page position, kept while its correction and geometry stand. */

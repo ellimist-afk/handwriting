@@ -8,6 +8,7 @@ import { Notice, TFile } from "obsidian";
 import { SLIDES_SIDECAR_SUFFIX, slidesSidecarId } from "../slides/SlidesInkSurface";
 import { slidesLockLifted, slidesNoteIdChanged } from "../slides/SlidesPersistence";
 import { inkExternallyReloaded, inlineInk } from "../inline/InkOverlay";
+import type { NoteRecord } from "../inline/InlineInkStore";
 import { claimMarkdown, hasEmptyFrontmatterBlock, hasFrontmatterBlock, reassignMarkdown, UnreadableFrontmatterError } from "../inline/InlineClaim";
 import { notifyInkChanged } from "../inline/InkEvents";
 import { DiagnosticTextModal } from "../diag/DiagnosticTextModal";
@@ -19,21 +20,26 @@ import {
 	traceDuplicateSeen,
 	tracePageIdWrite,
 } from "../diag/NoteTraceRows";
-import { isSafePageId, newPageId } from "../model/PageData";
+import { isSafePageId, newPageId, type PageData, parsePage } from "../model/PageData";
 import { RegisterVerdict } from "../model/PageIdIndex";
 import { isPdfInkId } from "../pdf/PdfIdentity";
 import { runDetached } from "../util/Detached";
+import { timerHost } from "../util/RuntimeScheduler";
 import { findSplitInk, type SplitInkReport, splitInkReportText } from "./SplitInk";
 import { installMethods } from "../inline/InstallMethods";
 import type { HandwritingPlugin } from "../main";
-import type { PageStore } from "./PageStore";
+import { contentStamp, type PageStore } from "./PageStore";
+import type { KeptAside } from "./PageStoreSchedule";
+import { ownWriteStampOf } from "./PageStoreWrite";
 import type { PartDoneFollow } from "../settings/SettingsModel";
+import { tl } from "../i18n/tl";
 
 declare module "../main" {
 	interface HandwritingPlugin {
 		buildPageIdIndex(): void;
 		checkPageIdentity(path: string): void;
 		declaimLater(path: string): void;
+		checkOwnClaimLater(path: string): void;
 		followEditedId(path: string, id: string): void;
 		declaimNow(path: string): void;
 		resolveIdentityCollision(path: string, id: string, v: Extract<RegisterVerdict, { kind: "duplicate" }>): void;
@@ -47,7 +53,7 @@ declare module "../main" {
 		warnUnusablePageId(path: string): void;
 		installId(): string;
 		notePageId(path: string): string | null;
-		claimNotePageId(path: string, proposedId: string, guard?: { file: TFile; markdown: string; current: () => boolean }): Promise<{ pageId: string; futureVersion?: number; content?: string }>;
+		claimNotePageId(path: string, proposedId: string, guard?: { file: TFile; markdown: string; current: () => boolean }): Promise<{ pageId: string; futureVersion?: number; content?: string; written?: boolean }>;
 	}
 }
 
@@ -99,7 +105,7 @@ const DECLAIM_GRACE_MS = 5_000;
 			} else {
 				this.ambiguousIds.set(id, [...paths]);
 				for (const p of paths) {
-					const other = paths.find((q) => q !== p) ?? "another note";
+					const other = paths.find((q) => q !== p) ?? tl("another note");
 					inlineInk.markDuplicateLocked(p, other);
 				}
 			}
@@ -178,6 +184,7 @@ const DECLAIM_GRACE_MS = 5_000;
 	 * Off a PDF's id an entry names the two Slides ids (keptIds); one an older
 	 * build kept names the raw pair. Both are read as the Slides move (keptMove),
 	 * and a raw pair is kept from here on under the Slides ids.
+	 * An entry with kind "move" finishes as a move; any other finishes as a copy.
 	 */
 	function resumeFollowsAtLaunch(plugin: HandwritingPlugin): void {
 		// Settings not read through settingsFrom may lack the key: nothing kept.
@@ -207,16 +214,21 @@ const DECLAIM_GRACE_MS = 5_000;
 				if (blocked()) return "retry";
 				return null;
 			};
-			const state: MoveState = { wrote: entry.wrote, keptLive: entry.keptLive, keepHeld: true, done: 0, took: false, tookSlides: false };
+			// The old files a round before the quit copied: their stamps only, so a changed one cannot name its gained strokes.
+			const copied = entry.copied !== undefined ? Object.fromEntries(Object.entries(entry.copied).map(([from, stamp]) => [from, { stamp }])) : undefined;
+			const state: MoveState = { wrote: entry.wrote, keptLive: entry.keptLive, keepHeld: true, done: 0, took: false, tookSlides: false, ...(copied ? { copied } : {}) };
 			// A note names the old id again (its id set back, or a copy that carries it): its saves are its own, not late ones.
 			const named = (): boolean => plugin.pageIds.owner(held) !== undefined || plugin.ambiguousIds.has(held);
-			runDetached(
-				moveIdFiles(plugin.store, path, held, id, state, interrupted, named, slidesOnly).then(
+			// An entry an earlier build kept as "move" finishes as a move; any other, one with no kind too, as a copy.
+			const copy = entry.kind !== "move";
+			const finish = (): Promise<void> =>
+				moveIdFiles(plugin.store, path, held, id, state, interrupted, named, slidesOnly, copy).then(
 					(outcome) => {
 						if (outcome === "retry") return undefined;
 						forget();
 						if (outcome !== "moved") return undefined;
-						const loaded = inlineInk.pageIdOf(path) !== null;
+						// A record that kept its page at the copy is not read again.
+						const loaded = inlineInk.pageIdOf(path) !== null && !state.kept;
 						if (loaded) inlineInk.handleDeclaimed(path);
 						slidesNoteIdChanged(path, false, id, state.keepHeld);
 						if (!loaded) return undefined;
@@ -229,16 +241,29 @@ const DECLAIM_GRACE_MS = 5_000;
 						console.error("[handwriting] could not finish the page id move left part done at the last quit; setting the rest beside the new page", path, held, id, err);
 						const pairs = idMovePairs(held, id, slidesOnly).slice(state.done);
 						try {
-							for (const [from, to] of pairs) await plugin.store.keepAsideUnder(from, to);
+							for (const [from, to] of pairs) {
+								const kept = await plugin.store.keepAsideUnder(from, to, undefined, undefined, copy);
+								// A file held by a save under its old id waits for the next launch, as the normal road's retry does.
+								if (kept.kind === "held") return;
+								// A copy entry's file set beside the new id's live file: the notice names it, as the launch's copy does.
+								if (copy && kept.kind === "moved" && kept.stamp === undefined && kept.to !== (await plugin.store.resolvePath(to))) plugin.store.onConflict?.(to, kept.to);
+							}
 						} catch (again) {
 							console.error("[handwriting] could not set the old id's ink beside the new page; will try again at the next launch", path, held, id, again);
 							return;
 						}
 						forget();
 					}
-				),
-				`finish the page id move of ${path} left part done at the last quit`
-			);
+				);
+			// A copy first looks for an unindexed note carrying the old id on disk; one found drops the entry.
+			const run = copy
+				? carrierOnDisk(plugin, held, path).then((other) => {
+						const stopped = other === null ? interrupted() : "moved-on";
+						if (stopped === "moved-on") forget();
+						return stopped === null ? finish() : undefined;
+					})
+				: finish();
+			runDetached(run, `finish the page id move of ${path} left part done at the last quit`);
 		}
 	}
 
@@ -339,9 +364,27 @@ const DECLAIM_GRACE_MS = 5_000;
 				if (!file) return;
 				const id = this.recentPageIdFor(file);
 				if (id) this.followEditedId(path, id); // it came back, or was edited
-				else this.declaimNow(path);
+				else if (!keepOwnClaim(this, path)) this.declaimNow(path);
 			}, DECLAIM_GRACE_MS)
 		);
+	}
+
+	/** A note with no id line that holds ink under an id this session wrote into it keeps the ink and gets the id written back; not when another note carries that id. */
+	function keepOwnClaim(plugin: HandwritingPlugin, path: string): boolean {
+		const id = inlineInk.heldOwnClaim(path);
+		if (id === null || plugin.findOtherCarrier(id, path) !== null) return false;
+		inlineInk.rewriteOwnClaim(path, () => plugin.checkOwnClaimLater(path));
+		return true;
+	}
+
+	/** Looks at the note again a grace after a page id write that changed it, or a write-back that left the id out; never gives the note up. */
+	function checkOwnClaimLater(this: HandwritingPlugin, path: string): void {
+		timerHost().setTimeout(() => {
+			if (this.unloaded || inlineInk.heldOwnClaim(path) === null) return;
+			const file = this.app.vault.getFileByPath(path);
+			const shown: unknown = file ? this.app.metadataCache.getFileCache(file)?.frontmatter?.["handwriting-page-id"] : undefined;
+			if (!isSafePageId(shown)) keepOwnClaim(this, path);
+		}, DECLAIM_GRACE_MS);
 	}
 
 	/**
@@ -353,8 +396,9 @@ const DECLAIM_GRACE_MS = 5_000;
 	 * took the old id's Slides file away. Dropped once the move is done or the
 	 * note moved on. The launch's copy (keepFollowForLaunch) leaves `took` and
 	 * `tookSlides` out: the launch counts no notes left on the old id.
+	 * `kind`: "copy" for every follow; "move" only in an entry an earlier build kept.
 	 */
-	const partDoneFollows = new WeakMap<HandwritingPlugin, Map<string, { held: string; id: string; rounds: number; keptLive: boolean; wrote?: string; took?: boolean; tookSlides?: boolean }>>();
+	const partDoneFollows = new WeakMap<HandwritingPlugin, Map<string, { held: string; id: string; rounds: number; keptLive: boolean; wrote?: string; took?: boolean; tookSlides?: boolean; kind: "move" | "copy"; copied?: Record<string, CopiedPair> }>>();
 	/** Timer retries of a part-done move; after them it waits for the next identity check (a text edit) or the next launch. */
 	const PART_DONE_RETRIES = 3;
 
@@ -362,7 +406,7 @@ const DECLAIM_GRACE_MS = 5_000;
 	 * The settings copy of a part-done move, for the next launch (resumeFollowsAtLaunch); null removes it. Rides
 	 * persistOwners' write. Off a PDF's id it names the two Slides ids (keptIds).
 	 */
-	function keepFollowForLaunch(plugin: HandwritingPlugin, path: string, entry: PartDoneFollow | null): void {
+	function keepFollowForLaunch(plugin: HandwritingPlugin, path: string, entry: (Omit<PartDoneFollow, "copied"> & { copied?: Record<string, CopiedPair> }) | null): void {
 		if (plugin.settingsReadFailed) return;
 		const kept = plugin.settings.partDoneFollows as Record<string, PartDoneFollow> | undefined;
 		if (entry === null) {
@@ -370,7 +414,15 @@ const DECLAIM_GRACE_MS = 5_000;
 			delete kept[path];
 		} else {
 			const [held, id] = keptIds(entry.held, entry.id);
-			(plugin.settings.partDoneFollows = kept ?? {})[path] = { held, id, rounds: entry.rounds, keptLive: entry.keptLive, ...(entry.wrote !== undefined ? { wrote: entry.wrote } : {}) };
+			(plugin.settings.partDoneFollows = kept ?? {})[path] = {
+				held,
+				id,
+				rounds: entry.rounds,
+				keptLive: entry.keptLive,
+				...(entry.wrote !== undefined ? { wrote: entry.wrote } : {}),
+				...(entry.kind !== undefined ? { kind: entry.kind } : {}),
+				...(entry.copied !== undefined ? { copied: Object.fromEntries(Object.entries(entry.copied).map(([from, pair]) => [from, pair.stamp])) } : {}),
+			};
 		}
 		plugin.persistOwners();
 	}
@@ -383,8 +435,18 @@ const DECLAIM_GRACE_MS = 5_000;
 	 * moved so far, whether it took the old id's inline file away from its
 	 * place, and whether it took the old id's Slides file away from its place
 	 * (each in this round or an earlier one).
+	 * `joined`: a copy put the old page's strokes into the note open under the new id.
+	 * `kept`: the note open under the new id keeps the page it loaded, and the old page went beside it.
 	 */
-	type MoveState = { wrote?: string; keptLive: boolean; keepHeld: boolean; done: number; took: boolean; tookSlides: boolean };
+	type MoveState = { wrote?: string; keptLive: boolean; keepHeld: boolean; done: number; took: boolean; tookSlides: boolean; joined?: boolean; kept?: boolean; copied?: Record<string, CopiedPair> };
+
+	/** An old file a round of a copy copied: its text's stamp then, its stroke ids (this session only), and whether its strokes went into the new id's page. */
+	type CopiedPair = { stamp: string; strokes?: string[]; live?: boolean };
+
+	/** What a later round of the copy knows of the old file it copied now. */
+	function copiedPair(text: string, from: string, live: boolean): CopiedPair {
+		return { stamp: contentStamp(text), strokes: parsePage(text, from).data.strokes.map((s) => s.id), live };
+	}
 
 	/**
 	 * Both moves of a page id change, in order: the note's inline file, then
@@ -397,6 +459,7 @@ const DECLAIM_GRACE_MS = 5_000;
 	 * names that id. `slidesOnly` (off a PDF's id): the Slides move alone, and
 	 * only its old id is asked about; the PDF's own saves under its id are the
 	 * PDF's, not late ones of the note's.
+	 * `copy`: each old file is copied and stays under its name.
 	 */
 	async function moveIdFiles(
 		store: PageStore,
@@ -406,7 +469,8 @@ const DECLAIM_GRACE_MS = 5_000;
 		state: MoveState,
 		interrupted: () => "moved-on" | "retry" | null,
 		named?: () => boolean,
-		slidesOnly = false
+		slidesOnly = false,
+		copy = false
 	): Promise<"moved" | "retry" | "moved-on"> {
 		const slidesHeld = slidesSidecarId(held);
 		const pairs = idMovePairs(held, id, slidesOnly);
@@ -414,14 +478,27 @@ const DECLAIM_GRACE_MS = 5_000;
 		// new old-id file that nothing names, and leaves no queued write behind to say so.
 		const asked = pairs.map(([from]) => store.scheduled.get(from) ?? 0);
 		for (const [from, to] of pairs) {
-			const kept = await store.keepAsideUnder(from, to, from === held ? state.wrote : undefined, named);
+			const since = copy ? state.copied?.[from] : undefined;
+			// A pair an earlier round of this copy copied, its old file as it was then: done, with nothing added or written.
+			const old = since !== undefined ? await store.readOldPage(from) : undefined;
+			const kept: KeptAside | { kind: "done" } =
+				old !== undefined && old.kind !== "read"
+					? old
+					: old !== undefined && contentStamp(old.text) === since!.stamp
+						? { kind: "done" }
+						: copy && from === held && inlineInk.pageIdOf(path) === to
+							? await addToOpenPage(store, path, from, to, state, named, since)
+							: await store.keepAsideUnder(from, to, from === held ? state.wrote : undefined, named, copy);
+			// The launch's copy set beside the new id's live file: the notice names it.
+			if (copy && named !== undefined && kept.kind === "moved" && kept.stamp === undefined && kept.to !== (await store.resolvePath(to))) store.onConflict?.(to, kept.to);
 			if (from === held && kept.kind === "moved") {
 				state.wrote = kept.stamp;
-				// Made the new id's live file or set beside it: either way no file is left under the old id.
-				state.took = true;
+				// Made the new id's live file or set beside it: moved, no file is left under the old id; copied, it stays.
+				if (!copy) state.took = true;
 			}
+			if (copy && kept.kind === "moved" && kept.copied !== undefined) (state.copied ??= {})[from] = copiedPair(kept.copied, from, kept.stamp !== undefined || kept.joined === true);
 			// The same for the Slides file, made live or set beside, set before the round can stop on a queued save.
-			if (from === slidesHeld && kept.kind === "moved") state.tookSlides = true;
+			if (from === slidesHeld && kept.kind === "moved" && !copy) state.tookSlides = true;
 			if (kept.kind !== "held") state.done++;
 			const stopped = interrupted();
 			if (stopped) return stopped;
@@ -451,17 +528,142 @@ const DECLAIM_GRACE_MS = 5_000;
 		return "moved";
 	}
 
+	/** Does the open page hold an object the old page lacks: a stroke not copied by an earlier round, a text box, a picture or an attach record? */
+	function holdsOwn(path: string, rec: NoteRecord, page: PageData, was: Set<string> | undefined): boolean {
+		const lacks = (mine: readonly { id: string }[], theirs: readonly { id: string }[]): boolean => {
+			const ids = new Set(theirs.map((o) => o.id));
+			return mine.some((o) => !ids.has(o.id));
+		};
+		const base = rec.basePage;
+		return (
+			lacks(inlineInk.strokes(path).filter((s) => was?.has(s.id) !== true), page.strokes) ||
+			lacks(base?.textBoxes ?? [], page.textBoxes) ||
+			lacks(base?.images ?? [], page.images) ||
+			lacks(rec.attachments ?? base?.attachments ?? [], page.attachments ?? [])
+		);
+	}
+
+	/** The old page is in another frame than the open page: another surface or coordinate space, or a font or column size both hold and differ in. */
+	function frameDiffers(path: string, rec: NoteRecord, page: PageData): boolean {
+		if (page.surface !== "inline" || page.coordSpace !== rec.basePage?.coordSpace) return true;
+		const differ = (mine: number | undefined, theirs: number | undefined): boolean => mine !== undefined && theirs !== undefined && mine !== theirs;
+		return differ(inlineInk.fontRefPx(path) ?? undefined, page.fontRefPx) || differ(rec.basePage?.columnRefPx ?? rec.columnRefPx, page.columnRefPx);
+	}
+
+	/** A canvas or paper choice the open page has not made comes from the old page; true when one came. */
+	function takeChoices(path: string, rec: NoteRecord, page: PageData): boolean {
+		const base = rec.basePage;
+		const unmade = (made: unknown, key: "noteCanvas" | "notePaper"): boolean => made === undefined && base?.[key] === undefined && !(base !== null && key in base.unknownTop);
+		const choices = { ...(rec.choices ?? {}) };
+		if (page.noteCanvas !== undefined && unmade(choices.canvas, "noteCanvas")) choices.canvas = page.noteCanvas;
+		if (page.notePaper !== undefined && unmade(choices.paper, "notePaper")) choices.paper = page.notePaper;
+		if (choices.canvas === rec.choices?.canvas && choices.paper === rec.choices?.paper) return false;
+		const before = inlineInk.choicesKey(path);
+		rec.choices = choices;
+		rec.mutationGeneration++;
+		if (inlineInk.choicesKey(path) !== before) inlineInk.emitChoices(path);
+		return true;
+	}
+
+	/** A canvas or paper choice the note made this session stays over the page it read again, and is saved. */
+	function keepChoices(path: string, made: NoteRecord["choices"]): void {
+		if (made === undefined || inlineInk.pageIdOf(path) === null) return;
+		const rec = inlineInk.record(path);
+		if (rec.load !== "yes") return;
+		const before = inlineInk.choicesKey(path);
+		rec.choices = { ...(rec.choices ?? {}), ...(made.canvas !== undefined ? { canvas: made.canvas } : {}), ...(made.paper !== undefined ? { paper: made.paper } : {}) };
+		if (inlineInk.choicesKey(path) === before) return;
+		rec.mutationGeneration++;
+		inlineInk.emitChoices(path);
+		inlineInk.save(path);
+	}
+
+	/** The copy is the new id's live file: an unedited note reads it again now, keeping a choice it made; an edited one keeps its page, and its save sets the copy beside. */
+	async function readCopyAgain(path: string, rec: NoteRecord, edits: number, kept: KeptAside, state: MoveState): Promise<KeptAside> {
+		if (kept.kind !== "moved") return kept;
+		state.kept = true;
+		if (kept.stamp === undefined) return kept;
+		if (inlineInk.record(path) !== rec || rec.mutationGeneration !== edits) {
+			inlineInk.save(path);
+			return kept;
+		}
+		const made = rec.choices;
+		inlineInk.handleDeclaimed(path);
+		await inlineInk.ensureLoaded(path);
+		keepChoices(path, made);
+		inkExternallyReloaded(path);
+		notifyInkChanged(path);
+		return kept;
+	}
+
+	/** The old page reaches the note open under `to`: copied whole and read again when the note holds nothing of its own (a later round: when it is as that round left it), joined (a later round: what it gained since) when its frame agrees, else beside; a page with more than strokes also goes beside after a join. */
+	async function addToOpenPage(store: PageStore, path: string, from: string, to: string, state: MoveState, named?: () => boolean, since?: CopiedPair): Promise<KeptAside> {
+		const old = await store.readOldPage(from);
+		if (old.kind !== "read") return old;
+		if (inlineInk.pageIdOf(path) !== to) return { kind: "held" };
+		const loading = inlineInk.record(path).loadInFlight;
+		if (loading) await loading.catch(() => false);
+		if (inlineInk.pageIdOf(path) !== to) return { kind: "held" };
+		const rec = inlineInk.record(path);
+		if (rec.load !== "yes") return { kind: "held" };
+		const was = since === undefined ? undefined : since.live === true && since.strokes !== undefined ? new Set(since.strokes) : null;
+		// At the launch, a page copied before the quit replaces the new id's file only while that file is the round's and the note is unedited; else it goes beside.
+		if (was === null && named !== undefined) {
+			const edits = rec.mutationGeneration;
+			const kept = await store.keepAsideUnder(from, to, store.hasQueuedWrite(to) ? undefined : state.wrote, named, true);
+			if (kept.kind === "moved" && kept.stamp === undefined) state.kept = true;
+			else if (kept.kind === "moved" && (inlineInk.record(path) !== rec || rec.mutationGeneration !== edits)) {
+				// Edited during the copy: the note keeps its page and saves it over the old one, which that save sets beside.
+				state.kept = true;
+				inlineInk.save(path);
+			}
+			return kept;
+		}
+		if (was === null || (was === undefined && rec.lastAdoptFound && !(state.wrote !== undefined && store.knownHash.get(to) === state.wrote))) {
+			state.kept = true;
+			return store.keepAsideUnder(from, to, undefined, named, true);
+		}
+		const page = parsePage(old.text, from).data;
+		const edits = rec.mutationGeneration;
+		const own = holdsOwn(path, rec, page, was);
+		if (was === undefined && !own) {
+			// A queued save of the note lands first; the new id's file, if any, is then the note's own save, and the copy takes its place.
+			if (!(await store.flushPage(to))) return { kind: "held" };
+			return readCopyAgain(path, rec, edits, await store.keepAsideUnder(from, to, ownWriteStampOf(store, to), named, true), state);
+		}
+		// A later round copies whole only while the note is as that round's read left it: its file still that round's copy.
+		if (was !== undefined && state.wrote !== undefined && (await store.flushPage(to)) && store.knownHash.get(to) === state.wrote) {
+			return readCopyAgain(path, rec, edits, await store.keepAsideUnder(from, to, state.wrote, named, true), state);
+		}
+		if (own && frameDiffers(path, rec, page)) {
+			if (!(await store.flushPage(to))) return { kind: "held" };
+			state.kept = true;
+			return store.keepAsideUnder(from, to, undefined, named, true);
+		}
+		const came = takeChoices(path, rec, page);
+		const shown = new Set(inlineInk.strokes(path).map((s) => s.id));
+		const missing = page.strokes.filter((s) => !shown.has(s.id) && was?.has(s.id) !== true);
+		if (missing.length > 0) inlineInk.applyAdd(path, missing);
+		else if (came) inlineInk.save(path);
+		state.joined = true;
+		if (!old.onlyStrokes) {
+			const beside = await store.keepAsideUnder(from, to, undefined, named, true);
+			return beside.kind === "moved" ? { ...beside, copied: old.text, joined: true } : beside;
+		}
+		return { kind: "moved", to: await store.resolvePath(to), copied: old.text, joined: true };
+	}
+
 	/**
 	 * The note carries an id its record does not: the record moves to it and
 	 * the note repaints from it.
 	 *
 	 * A duplicate-locked copy keeps the ink drawn on it while locked, and the
 	 * shared id's file stays the original's. Any other record wrote this
-	 * device's ink under the old id, and nothing names that file now: it is
-	 * set beside the new page first (PageStore.keepAsideUnder), listed by fix
-	 * ink de-sync against it, unless another note still names the old id, in
-	 * which case it is that note's. The note's Slides file moves the same way,
-	 * and an open presentation of it follows the new id.
+	 * device's ink under the old id: it is copied to the new page first
+	 * (PageStore.keepAsideUnder), or beside it listed by fix ink de-sync, and
+	 * stays under its name, unless another note still names the old id, in
+	 * which case it is that note's. The note's Slides file is copied the same
+	 * way, and an open presentation of it follows the new id.
 	 *
 	 * A PDF'S FILE NEVER MOVES (pdfSide). A note open on a PDF's id never drew
 	 * on that file (it is not an inline page), so the file stays the PDF's; the
@@ -569,7 +771,7 @@ const DECLAIM_GRACE_MS = 5_000;
 		// move. wrote: the stamp of what this move last made the new id's live inline file, in this round or an earlier one.
 		// took: a round that took the old id's inline file counts for every later round, which then finds it gone.
 		// tookSlides: the same for the old id's Slides file.
-		const state: MoveState = { wrote: earlier?.wrote, keptLive: earlier?.keptLive ?? false, keepHeld: true, done: 0, took: earlier?.took ?? false, tookSlides: earlier?.tookSlides ?? false };
+		const state: MoveState = { wrote: earlier?.wrote, keptLive: earlier?.keptLive ?? false, keepHeld: true, done: 0, took: earlier?.took ?? false, tookSlides: earlier?.tookSlides ?? false, ...(earlier?.copied ? { copied: { ...earlier.copied } } : {}) };
 		// The note moved on meanwhile (another edit, a close): this round is not
 		// its follow any more. The old id passed to another note: stop before
 		// the next file, and let the retry take the route that leaves it there.
@@ -579,7 +781,7 @@ const DECLAIM_GRACE_MS = 5_000;
 			return null;
 		};
 		runDetached(
-			moveIdFiles(this.store, path, held, id, state, interrupted, undefined, slidesOnly).then(
+			moveIdFiles(this.store, path, held, id, state, interrupted, undefined, slidesOnly, true).then(
 				(outcome) => {
 					if (outcome !== "retry") {
 						tracked.delete(path);
@@ -590,7 +792,7 @@ const DECLAIM_GRACE_MS = 5_000;
 					// Part done: the record stays on the old id. Try again a grace later, not at the next text edit,
 					// a bounded number of times. The settings keep it too, so a quit before then leaves it to the next launch.
 					const rounds = (earlier?.rounds ?? 0) + 1;
-					const entry = { held, id, rounds, keptLive: state.keptLive, wrote: state.wrote, took: state.took, tookSlides: state.tookSlides };
+					const entry = { held, id, rounds, keptLive: state.keptLive, wrote: state.wrote, took: state.took, tookSlides: state.tookSlides, kind: "copy" as const, ...(state.copied ? { copied: state.copied } : {}) };
 					tracked.set(path, entry);
 					keepFollowForLaunch(this, path, entry);
 					if (rounds <= PART_DONE_RETRIES) this.declaimLater(path);
@@ -784,6 +986,7 @@ const DECLAIM_GRACE_MS = 5_000;
 	 *
 	 * A record on `id` (the note opened meanwhile) read that id's file before the move: it reads it again, as the
 	 * launch's move does, or it shows the page as it was and its next save sets the moved file aside.
+	 * Each file is copied, never taken: the old id's files stay under their names.
 	 */
 	function moveLeftIdFiles(plugin: HandwritingPlugin, path: string, held: string, id: string): void {
 		let partDone = partDoneFollows.get(plugin);
@@ -794,7 +997,7 @@ const DECLAIM_GRACE_MS = 5_000;
 		const tracked = partDone;
 		const prior = tracked.get(path);
 		const earlier = prior !== undefined && prior.held === held && prior.id === id ? prior : null;
-		const state: MoveState = { wrote: earlier?.wrote, keptLive: earlier?.keptLive ?? false, keepHeld: true, done: 0, took: earlier?.took ?? false, tookSlides: earlier?.tookSlides ?? false };
+		const state: MoveState = { wrote: earlier?.wrote, keptLive: earlier?.keptLive ?? false, keepHeld: true, done: 0, took: earlier?.took ?? false, tookSlides: earlier?.tookSlides ?? false, ...(earlier?.copied ? { copied: { ...earlier.copied } } : {}) };
 		const interrupted = (): "moved-on" | "retry" | null => {
 			const file = plugin.app.vault.getFileByPath(path);
 			const record = inlineInk.pageIdOf(path);
@@ -806,13 +1009,25 @@ const DECLAIM_GRACE_MS = 5_000;
 		};
 		const again = (): void => {
 			const rounds = (earlier?.rounds ?? 0) + 1;
-			const entry = { held, id, rounds, keptLive: state.keptLive, wrote: state.wrote, took: state.took, tookSlides: state.tookSlides };
+			const entry = { held, id, rounds, keptLive: state.keptLive, wrote: state.wrote, took: state.took, tookSlides: state.tookSlides, kind: "copy" as const, ...(state.copied ? { copied: state.copied } : {}) };
 			tracked.set(path, entry);
 			keepFollowForLaunch(plugin, path, entry);
 			if (rounds <= PART_DONE_RETRIES) plugin.declaimLater(path);
 		};
+		const round = async (): Promise<"moved" | "retry" | "moved-on"> => {
+			const other = await carrierOnDisk(plugin, held, path);
+			const stopped = interrupted();
+			if (stopped !== null) return stopped;
+			if (other === null) return moveIdFiles(plugin.store, path, held, id, state, interrupted, undefined, offPdfId(held, id), true);
+			// An unindexed note carries `held`: let it go and leave its files where they are.
+			plugin.pageIds.release(path, held);
+			plugin.persistOwners();
+			countLeftOn(plugin, held);
+			if (plugin.pageIds.idsOf(path).some((owned) => owned !== id && !plugin.ambiguousIds.has(owned))) plugin.declaimLater(path);
+			return "moved-on";
+		};
 		runDetached(
-			moveIdFiles(plugin.store, path, held, id, state, interrupted, undefined, offPdfId(held, id)).then(
+			round().then(
 				(outcome) => {
 					if (outcome === "retry") {
 						again();
@@ -828,6 +1043,14 @@ const DECLAIM_GRACE_MS = 5_000;
 					// Another old id left: the next round takes it.
 					if (plugin.pageIds.idsOf(path).some((owned) => owned !== id && !plugin.ambiguousIds.has(owned))) plugin.declaimLater(path);
 					if (inlineInk.pageIdOf(path) !== id) return undefined;
+					// The record keeps the page it loaded: nothing of it changed.
+					if (state.kept) return undefined;
+					// The record took the old page's strokes itself: it shows them already, and its own save holds them.
+					if (state.joined) {
+						inkExternallyReloaded(path);
+						notifyInkChanged(path);
+						return undefined;
+					}
 					inlineInk.handleDeclaimed(path);
 					return inlineInk.ensureLoaded(path).then(() => {
 						inkExternallyReloaded(path);
@@ -841,6 +1064,149 @@ const DECLAIM_GRACE_MS = 5_000;
 			),
 			`set the ink ${path} left under its old page id beside its page`
 		);
+	}
+
+	/** Another note the index has no entry for whose text on disk names `id` as its page id; null for none. */
+	async function carrierOnDisk(plugin: HandwritingPlugin, id: string, exceptPath: string): Promise<string | null> {
+		for (const f of plugin.app.vault.getMarkdownFiles()) {
+			if (f.path === exceptPath || plugin.app.metadataCache.getFileCache(f) !== null) continue;
+			const text = await plugin.app.vault.read(f).catch(() => null);
+			if (text !== null && frontmatterIdOf(text) === id) return f.path;
+		}
+		return null;
+	}
+
+	/** The page id on the one top-level id line of a note's opening frontmatter block; undefined otherwise. */
+	function frontmatterIdOf(text: string): string | undefined {
+		const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
+		if (lines[0]?.trimEnd() !== "---") return undefined;
+		const close = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---");
+		if (close < 0) return undefined;
+		const found: string[] = [];
+		if (!readsAsWritten(lines.slice(1, close))) return undefined;
+		for (const line of lines.slice(1, close)) {
+			if (!closesWhatItOpens(line)) return undefined;
+			const m = /^handwriting-page-id:(?:[ \t]+(.*?))?[ \t]*$/.exec(line);
+			if (m) found.push((m[1] ?? "").replace(/[ \t]+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2"));
+		}
+		const only = found.length === 1 ? found[0] : undefined;
+		return isSafePageId(only) ? only : undefined;
+	}
+
+	/** A backslash escape YAML reads inside double quotes; any other is doubt. */
+	const YAML_ESCAPE = String.raw`\\(?:[0abtnvfre "/\\N_LP\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})`;
+	const DOUBLE_QUOTED = new RegExp(String.raw`^"(?:[^"\\]|${YAML_ESCAPE})*"$`);
+	const ESCAPE_AT = new RegExp(YAML_ESCAPE, "y");
+
+	/** One frontmatter line closes every quote, bracket and brace it opens, a comment aside; with `escapes`, double quotes hold only YAML's escapes. */
+	function closesWhatItOpens(line: string, escapes = false): boolean {
+		let depth = 0;
+		let quote: string | null = null;
+		for (let i = 0; i < line.length; i++) {
+			const c = line[i]!;
+			if (quote !== null) {
+				if (c === "\\" && quote === '"') {
+					if (escapes) {
+						ESCAPE_AT.lastIndex = i;
+						if (!ESCAPE_AT.test(line)) return false;
+					}
+					i++;
+				}
+				else if (c === quote && quote === "'" && line[i + 1] === "'") i++;
+				else if (c === quote) quote = null;
+				continue;
+			}
+			const before = i === 0 ? " " : line[i - 1]!;
+			if (c === "#" && (before === " " || before === "\t")) break;
+			if ((c === '"' || c === "'") && /[\s:[{,]/.test(before)) quote = c;
+			else if (c === "[" || c === "{") depth++;
+			else if ((c === "]" || c === "}") && --depth < 0) return false;
+		}
+		return quote === null && depth === 0;
+	}
+
+	/** A header block in shapes a YAML parse reads one way only: top-level keys once each, one level of list items or keys under a key with no value, folded or literal text; anything else is doubt. */
+	function readsAsWritten(lines: string[]): boolean {
+		const keys = new Set<string>();
+		const childKeys = new Set<string>();
+		let under: "value" | "open" | "list" | "map" | "text" = "value";
+		let indent = 0;
+		for (const line of lines) {
+			if (/^[ ]*$/.test(line)) continue;
+			const lead = /^[ ]*/.exec(line)![0].length;
+			if (line[lead] === "\t") return false;
+			if (under === "text") {
+				if (lead > 0 && (indent === 0 || lead >= indent)) {
+					if (indent === 0) indent = lead;
+					continue;
+				}
+				if (lead > 0) return false;
+				under = "value";
+			}
+			if (line[lead] === "#") continue;
+			const body = line.slice(lead);
+			const item = /^-(?:[ ]+(.*))?$/.exec(body);
+			if (item) {
+				if (under === "open") {
+					under = "list";
+					indent = lead;
+				} else if (under !== "list" || lead !== indent) return false;
+				if (!valueReads(item[1] ?? "")) return false;
+				continue;
+			}
+			const key = /^([^\s\-?:,[\]{}#&*!|>'"%@`][^:#]*?|-[^\s:#][^:#]*?):(?:[ ]+(.*))?$/.exec(body);
+			if (!key) return false;
+			const name = key[1]!.trimEnd();
+			const value = withoutComment(key[2] ?? "");
+			if (lead === 0) {
+				if (keys.has(name)) return false;
+				keys.add(name);
+				if (value === "") under = "open";
+				else if (/^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value)) {
+					under = "text";
+					indent = 0;
+				} else if (valueReads(value)) under = "value";
+				else return false;
+				continue;
+			}
+			if (under === "open") {
+				under = "map";
+				indent = lead;
+				childKeys.clear();
+			} else if (under !== "map" || lead !== indent) return false;
+			if (childKeys.has(name) || !valueReads(value)) return false;
+			childKeys.add(name);
+		}
+		return true;
+	}
+
+	/** One value a YAML parse reads as written: quoted (double quotes with YAML's escapes only), a list or map closed at its end, or plain words with no `: `. */
+	function valueReads(raw: string): boolean {
+		const v = withoutComment(raw);
+		if (v === "") return false;
+		if (v[0] === '"') return DOUBLE_QUOTED.test(v);
+		if (v[0] === "'") return /^'(?:[^']|'')*'$/.test(v);
+		if (v[0] === "[") return v.endsWith("]") && closesWhatItOpens(v.slice(1, -1), true);
+		if (v[0] === "{") return v.endsWith("}") && closesWhatItOpens(v.slice(1, -1), true);
+		if (/^[?:-](?:[ ]|$)/.test(v) || /^[,\]}#&*!|>%@`]/.test(v)) return false;
+		return !/:(?:[ \t]|$)/.test(v);
+	}
+
+	/** A value with its trailing comment taken off, quotes aside. */
+	function withoutComment(raw: string): string {
+		let quote: string | null = null;
+		for (let i = 0; i < raw.length; i++) {
+			const c = raw[i]!;
+			if (quote !== null) {
+				if (c === "\\" && quote === '"') i++;
+				else if (c === quote && quote === "'" && raw[i + 1] === "'") i++;
+				else if (c === quote) quote = null;
+				continue;
+			}
+			if (c === "#" && (i === 0 || raw[i - 1] === " " || raw[i - 1] === "\t")) return raw.slice(0, i).trim();
+			if ((c === '"' || c === "'") && (i === 0 || /[\s:[{,]/.test(raw[i - 1]!))) quote = c;
+		}
+		return raw.trim();
 	}
 
 	/** Cached-metadata scan for another note carrying `id` (event paths only). */
@@ -968,12 +1334,11 @@ const DECLAIM_GRACE_MS = 5_000;
 			if (cam) this.settings.cameras[newId] = { ...cam };
 			this.persistOwners();
 			new Notice(
-				`Handwriting: "${file.basename}" was a copy of another Handwriting note. It now has its own ink identity` +
-					(cloned === "cloned" || slidesCloned
-						? " and an independent copy of the ink."
+				tl("Handwriting: \"{basename}\" was a copy of another Handwriting note. It now has its own ink identity{value}", { basename: file.basename, value: cloned === "cloned" || slidesCloned
+						? tl(" and an independent copy of the ink.")
 						: cloned === "unreadable"
-							? ". Its ink could not be copied because the source file is unreadable. The original was left untouched."
-							: ".")
+							? tl(". Its ink could not be copied because the source file is unreadable. The original was left untouched.")
+							: "." })
 			);
 			ended = "repaired";
 		} finally {
@@ -1052,15 +1417,15 @@ const DECLAIM_GRACE_MS = 5_000;
 		const names = this.noteNamesForPages(report.split.map((p) => p.pageId));
 		new DiagnosticTextModal(
 			this.app,
-			"Ink split across folders",
+			tl("Ink split across folders"),
 			splitInkReportText(report, names)
 		).open();
 		new Notice(
 			!report.enumerable
-				? "Handwriting: could not list this vault, so nothing was checked"
+				? tl("Handwriting: could not list this vault, so nothing was checked")
 				: report.split.length === 0
-					? "Handwriting: no ink is split across folders"
-					: "Handwriting: ink is split across folders - nothing was changed"
+					? tl("Handwriting: no ink is split across folders")
+					: tl("Handwriting: ink is split across folders - nothing was changed")
 		);
 	}
 
@@ -1094,7 +1459,7 @@ const DECLAIM_GRACE_MS = 5_000;
 		if (this.badPageIds.has(path)) return;
 		this.badPageIds.add(path);
 		new Notice(
-			`Handwriting: the handwriting-page-id in ${path} is not a usable id, so this note counts as having no ink yet. Drawing on it will assign a new one.`
+			tl("Handwriting: the handwriting-page-id in {path} is not a usable id, so this note counts as having no ink yet. Drawing on it will assign a new one.", { path })
 		);
 	}
 
@@ -1151,9 +1516,11 @@ const DECLAIM_GRACE_MS = 5_000;
 	): Promise<{ pageId: string; futureVersion?: number; content?: string }> {
 		const file = this.app.vault.getFileByPath(path);
 		if (!file) throw new Error(`Handwriting: no file at ${path}`);
-		let out: { pageId: string; futureVersion?: number; content?: string } = { pageId: proposedId };
+		let out: { pageId: string; futureVersion?: number; content?: string; written?: boolean } = { pageId: proposedId };
 		let claimChanged = false;
+		let ran = false;
 		await this.app.vault.process(file, (data) => {
+			ran = true;
 			if (guard && (file !== guard.file || !guard.current() || data !== guard.markdown))
 				throw new Error("This canvas changed before its page identity could be saved.");
 			// A block Obsidian cannot parse: refuse rather than write an id no
@@ -1168,10 +1535,14 @@ const DECLAIM_GRACE_MS = 5_000;
 			}
 			const r = claimMarkdown(data, proposedId);
 			claimChanged = r.changed;
-			out = { pageId: r.pageId, futureVersion: r.futureVersion, content: r.content };
+			out = { pageId: r.pageId, futureVersion: r.futureVersion, content: r.content, written: r.changed };
 			return r.content;
 		});
+		// A write that never read the note wrote nothing: not a claim.
+		if (!ran) throw new Error("page-id-write-not-run");
 		tracePageIdWrite("claim", claimChanged);
+		// Absent on a stand-in plugin a test runs this body on.
+		if (claimChanged) this.checkOwnClaimLater?.(path);
 		// A claim is a first sighting for the ownership ledger. The note
 		// that mints an id owns it (duplicate detection, v0.13.6). Before the
 		// startup census the ledger holds only such claims, and saving it
@@ -1190,6 +1561,7 @@ export function installPageIdentity(proto: HandwritingPlugin): void {
 		buildPageIdIndex,
 		checkPageIdentity,
 		declaimLater,
+		checkOwnClaimLater,
 		followEditedId,
 		declaimNow,
 		resolveIdentityCollision,

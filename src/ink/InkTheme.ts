@@ -1,8 +1,8 @@
 /**
  * Draw-time ink adaptation for the active Obsidian theme.
  *
- * The complaint this answers (alan, 2026-09-04): "the ink is black on black
- * obsidian". Ink imported from OneNote is stored as #000000, Obsidian's dark
+ * The complaint this answers (2026-09-04): ink black on black in Obsidian's
+ * dark theme. Ink imported from OneNote is stored as #000000, Obsidian's dark
  * theme paints the page near-black, and a whole imported page reads as blank.
  *
  * ONE rule, in ONE direction: near-black neutral ink is painted light on the
@@ -238,8 +238,8 @@ export function resolveInkColor(color: string, dark: boolean): string {
  * A second rule, aimed at a different complaint and pointing the other way.
  * Public, from the Reddit thread: ink drawn on the dark theme with the
  * palette's near-white pen (#f4f4f2) is exported onto a white PDF page and is
- * invisible. Alan was asked directly whether an export should reproduce the
- * screen or guarantee readable ink, and ruled: "guarantee readable ink".
+ * invisible. Asked whether an export should reproduce the screen or guarantee
+ * readable ink, the ruling was to guarantee readable ink.
  *
  * THIS IS NOT THE MIRROR RULE the header above describes deleting, and it is
  * not the dark rule pointed at the light theme. `resolveInkColor(color,
@@ -559,7 +559,7 @@ export function withRawInk<T>(painter: () => T): T {
 /**
  * The `inkReadableInExports` setting.
  *
- * ON by default (alan, 2026-09-08: "export toggle should default on"), unlike
+ * ON by default (ruled 2026-09-08), unlike
  * `inkAdaptsToTheme`, which stays OFF. The two look alike and answer opposite
  * ways ON PURPOSE: on screen you are looking at your own canvas, so the
  * expected behaviour is the colour you picked; in an export you are producing

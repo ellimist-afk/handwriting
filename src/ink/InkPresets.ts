@@ -1,11 +1,9 @@
 /**
  * Quick pens (1.4.12 design §4): a handful of starred colour+width pairs.
  *
- * The request, verbatim: "Would love to have like some starred pens in the
- * ink tool bar so i can really quickly change to like a thick red pen"
- * (Natural_Reputation42). The owner answered it in public - "will put that
- * feature on the roadmap" - so the feature is promised; only its shape was
- * open.
+ * The request: starred pens in the ink toolbar, to change quickly to, say, a
+ * thick red pen. It was answered in public as a feature on the roadmap, so
+ * the feature is promised; only its shape was open.
  *
  * NOT ON THE STRIP, which is the one thing the request asked for and the one
  * thing it cannot have. The strip had just been cut from thirteen buttons to
@@ -22,7 +20,7 @@
  * Four per tool. Not a measurement - a decision, and it has a reason: the row
  * hangs under one 28px strip button, and the colour pop beside it already
  * proved what happens when a pop wants more width than a narrow tablet has
- * (batendalyn, Boox Tab XC, 2026-09-02: swatches squeezed into ovals). Four
+ * (Boox Tab XC, 2026-09-02: swatches squeezed into ovals). Four
  * chips and a star fit the width the colour pop already occupies. A fifth
  * would not, and a preset you have to hunt for is slower than the slider it
  * replaced.
