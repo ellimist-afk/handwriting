@@ -6,7 +6,7 @@ import { IncrementalSmoother, Point2 } from "./Smoothing";
 import { RibbonPt, flattenSegment, flattenSegmentHw } from "./Ribbon";
 import { IncrementalShaper, centerlineSmoothed, inkShapingEnabled } from "./InkShape";
 import { fillRibbon } from "./RibbonRenderer";
-import { inkColorFor } from "./InkTheme";
+import { liveInkColorFor, setLiveInkAsSaved } from "./InkTheme";
 import { drawSegment } from "./StrokeRenderer";
 import { strokeWidthPolicy, type PressureProfile } from "./StrokeWidth";
 import { canvasLayerBox } from "../inline/ZoomScale";
@@ -390,6 +390,8 @@ export class WetInkRenderer {
 	private lastMidHw: number | undefined;
 	private prevSampleHw = 0;
 	private strokeStyle: PenStyle | undefined;
+	/** Paint this layer's strokes as saved whatever the readable-ink switch says; set on PDF pages. */
+	asSaved = false;
 
 	/**
 	 * Start a stroke. `flat` is the TOOL's flatness - true for the
@@ -406,6 +408,8 @@ export class WetInkRenderer {
 	 */
 	beginStroke(first: InkPoint, style?: PenStyle, flat = false, pressureProfile?: PressureProfile): void {
 		const profile = pressureProfile;
+		// The head, tail and this layer paint the live stroke as saved for a highlighter or a PDF page.
+		setLiveInkAsSaved(this.asSaved || flat);
 		this.strokeStyle = style && !flat && profile === "exp7"
 			? strokeWidthPolicy(style, undefined, profile).style
 			: undefined;
@@ -448,7 +452,7 @@ export class WetInkRenderer {
 					hw: widthForPressure(style, p.pressure) / 2,
 				});
 				const strip: RibbonPt[] = [this.lastRibbon ?? rp(prev), rp(point)];
-				fillRibbon(this.stripTarget(cam, strip), cam, strip, inkColorFor(style));
+				fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style));
 				this.growDirtyStrip(cam, strip);
 				this.lastRibbon = strip[strip.length - 1];
 			} else if (this.smooth) {
@@ -483,7 +487,7 @@ export class WetInkRenderer {
 						this.lastRibbon ?? { x: seg.from.x, y: seg.from.y, hw: startHw },
 						...flatSeg,
 					];
-					fillRibbon(this.stripTarget(cam, strip), cam, strip, inkColorFor(style));
+					fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style));
 					this.growDirtyStrip(cam, strip);
 					this.lastRibbon = strip[strip.length - 1];
 				}
@@ -646,7 +650,7 @@ export class WetInkRenderer {
 		this.markPaint();
 		const incomplete = this.incompletePaint;
 		this.incompletePaint = true;
-		fillRibbon(this.stripTarget(cam, strip), cam, strip, inkColorFor(style));
+		fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style));
 		this.growDirtyStrip(cam, strip);
 		this.lastRibbon = strip[strip.length - 1];
 		this.incompletePaint = incomplete;

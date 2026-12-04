@@ -177,6 +177,8 @@ export async function openFindInk(plugin: HandwritingPlugin): Promise<void> {
 
 /** His line under the title and the line above the rows, then the rows under their days: name and time, line, Restore and New note, and Show file. */
 export class FindInkModal extends Modal {
+	private running = false;
+
 	constructor(
 		app: App,
 		private readonly result: FindInkResult,
@@ -219,13 +221,13 @@ export class FindInkModal extends Modal {
 				const acts = box.createDiv({ cls: "handwriting-recover-ink-acts" });
 				if (look.hasInk === null) {
 					acts.createEl("button", { text: FIND_INK_WORDS.restore, cls: "mod-cta" }).addEventListener("click", () => {
-						runDetached((async () => (await replace(row)) && this.close())(), "replace orphaned ink");
+						this.runOne(() => replace(row), "replace orphaned ink");
 					});
 					acts.createSpan({ cls: "handwriting-recover-ink-does", text: restoreDoes(row, look) ?? "" });
 				}
 				if (recover !== null) {
 					acts.createEl("button", { text: RECOVER_WORDS.newNote }).addEventListener("click", () => {
-						runDetached((async () => (await recover(row)) && this.close())(), "recover orphaned ink");
+						this.runOne(() => recover(row), "recover orphaned ink");
 					});
 					acts.createSpan({ cls: "handwriting-recover-ink-does", text: newNoteDoes(look) });
 				}
@@ -235,6 +237,22 @@ export class FindInkModal extends Modal {
 		foot.createEl("button", { text: showFileLabel(this.host), cls: "handwriting-recover-ink-show" }).addEventListener("click", () => {
 			runDetached(this.show(row), "show an orphaned ink file");
 		});
+	}
+
+	/** One Restore or New note at a time: a press while one runs does nothing; the list closes when it made or restored. */
+	private runOne(work: () => Promise<boolean>, label: string): void {
+		if (this.running) return;
+		this.running = true;
+		runDetached(
+			(async () => {
+				try {
+					if (await work()) this.close();
+				} finally {
+					this.running = false;
+				}
+			})(),
+			label
+		);
 	}
 
 	private async show(row: FoundRow): Promise<void> {

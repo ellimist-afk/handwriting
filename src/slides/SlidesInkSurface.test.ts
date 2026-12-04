@@ -88,7 +88,7 @@ import { MAX_BACKING_AREA } from "../inline/ZoomScale";
 import { setMouseInk } from "../inline/MouseInk";
 import { setPredictionEink } from "../inline/StrokePrediction";
 import { PageData, ParseResult, emptyPage, isSafePageId } from "../model/PageData";
-import { inkThemeOverride, setInkThemeOverride } from "../ink/InkTheme";
+import { inkThemeOverride, setInkReadableOnScreen, setInkThemeOverride } from "../ink/InkTheme";
 import { InkStroke, type InkPoint } from "../ink/Stroke";
 import { TailRenderer } from "../ink/TailRenderer";
 import { WetInkRenderer } from "../ink/WetInkRenderer";
@@ -1225,6 +1225,7 @@ class FakeEl {
  * to say "you asked for false and got true" rather than echoing the request.
  */
 function fakeCtx(counts: ClearCounts, granted: () => boolean, el: FakeEl): CanvasRenderingContext2D {
+	const style = { fillStyle: "", strokeStyle: "" };
 	return new Proxy(
 		{},
 		{
@@ -1235,9 +1236,14 @@ function fakeCtx(counts: ClearCounts, granted: () => boolean, el: FakeEl): Canva
 						counts.rects.push({ el, x, y, w, h });
 					};
 				if (prop === "getContextAttributes") return () => ({ desynchronized: granted() });
+				if (prop === "fill") return () => void counts.paints.push({ el, colour: style.fillStyle });
+				if (prop === "stroke") return () => void counts.paints.push({ el, colour: style.strokeStyle });
 				return () => undefined;
 			},
-			set: () => true,
+			set: (_t, prop, value) => {
+				if (prop === "fillStyle" || prop === "strokeStyle") style[prop] = String(value);
+				return true;
+			},
 		}
 	) as unknown as CanvasRenderingContext2D;
 }
@@ -1255,12 +1261,14 @@ function fakeCtx(counts: ClearCounts, granted: () => boolean, el: FakeEl): Canva
 interface ClearCounts {
 	clears: number;
 	rects: Array<{ el: FakeEl; x: number; y: number; w: number; h: number }>;
+	/** The colour of every fill and stroke, with the canvas it landed on, in order. */
+	paints: Array<{ el: FakeEl; colour: string }>;
 }
 
 class FakeDoc {
 	refusedContextClass: string | undefined;
 	activeElement: unknown = null;
-	readonly clearCounts: ClearCounts = { clears: 0, rects: [] };
+	readonly clearCounts: ClearCounts = { clears: 0, rects: [], paints: [] };
 	/** What `getContextAttributes().desynchronized` answers on this document's canvases. */
 	grantedDesynchronized = false;
 	defaultView!: FakeWin;
@@ -6886,4 +6894,27 @@ describe("the live stroke redraws the way it was drawn, after any refresh", () =
 		expect(pointsOf(after(log, "wet-clear")), "after the last clear the stroke goes down exactly once").toEqual(drawn);
 		rig.deck.dispose();
 	});
+});
+
+describe("the readable-ink switch on a deck", () => {
+	const BLACK = "#000000", LIGHT_INK = "#E6E6E6";
+	afterEach(() => setInkReadableOnScreen(false));
+
+	for (const on of [true, false]) {
+		it(`switch ${on ? "on" : "off"}: on a black deck over a light workspace, the black pen paints ${on ? "light" : "as saved"}, live and kept`, async () => {
+			setInkReadableOnScreen(on);
+			const rig = makeRig({ deckBackground: "rgb(25, 25, 25)", nib: () => ({ tool: "pen", color: BLACK, width: 2 }) });
+			await new Promise((r) => setTimeout(r, 0));
+			expect(inkThemeOverride(), "premise: the deck reads dark").toBe(true);
+			const paints = rig.doc.clearCounts.paints;
+			const from = paints.length;
+			drawStrokeOn(rig);
+			rig.win.runFrames();
+			const colours = paints.slice(from).map((p) => p.colour);
+			expect(colours.length, "the stroke painted").toBeGreaterThan(0);
+			expect(new Set(paints.slice(from).map((p) => p.el)).size, "the live layer and the kept layer both painted").toBeGreaterThanOrEqual(2);
+			for (const c of colours) expect(c, `switch ${on ? "on" : "off"}`).toBe(on ? LIGHT_INK : BLACK);
+			rig.deck.dispose();
+		});
+	}
 });

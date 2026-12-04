@@ -45,7 +45,9 @@ export class DiagnosticTextModal extends Modal {
 		 * the rule; which door it left through is irrelevant. Failed
 		 * attempts never fire it.
 		 */
-		private readonly onDelivered?: () => void
+		private readonly onDelivered?: () => void,
+		/** Bug report windows only: Close takes Obsidian's warning look. */
+		private readonly warnClose = false
 	) {
 		super(app);
 	}
@@ -196,6 +198,7 @@ export class DiagnosticTextModal extends Modal {
 		}
 
 		const close = controls.createEl("button", { text: tl("Close") });
+		if (this.warnClose) close.addClass("mod-warning");
 		close.addEventListener("click", () => this.close());
 
 		// Selecting on open is a desktop convenience; on iOS it summons the

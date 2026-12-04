@@ -10,7 +10,7 @@ import { inlineInk, refreshPenToolsAll, refreshAllStrips, repaintAllInkOverlays,
 import { clampInkSize } from "../ink/InkSize";
 import { DEFAULT_ERASER_RADIUS_PX, clampEraserRadius } from "../ink/EraserSize";
 import { setLegacyInkPressure, setPressureSensitivity } from "../ink/PenStyle";
-import { refreshInkTheme, setInkExportReadability, setInkThemeAdaptation } from "../ink/InkTheme";
+import { refreshInkTheme, setInkExportReadability, setInkReadableOnScreen, setInkThemeAdaptation } from "../ink/InkTheme";
 import { setInkShaping } from "../ink/InkShape";
 import { normalizeInkPresets, setInkPresets } from "../ink/InkPresets";
 import { installInkPresetActions } from "../ink/InkPresetHost";
@@ -445,6 +445,8 @@ declare module "../main" {
 			// back OFF to match the default above. `!== false` reads absence as
 			// ON, which is how this shipped on by default.
 			inkAdaptsToTheme: raw?.inkAdaptsToTheme === true,
+			// Off unless stored true; the old key above never turns it on.
+			inkReadableOnScreen: raw?.inkReadableOnScreen === true,
 			// `!== false`, NOT `=== true`: this one ships ON, so a vault with no
 			// stored value must come back ON to match its default. The line above
 			// is the same decision with the opposite sign, and the pair is why
@@ -591,6 +593,7 @@ declare module "../main" {
 		setPressureSensitivity(this.settings.pressureSensitivity);
 		setLegacyInkPressure(this.legacyInkPressure ?? null);
 		setInkThemeAdaptation(this.settings.inkAdaptsToTheme);
+		setInkReadableOnScreen(this.settings.inkReadableOnScreen);
 		setInkExportReadability(this.settings.inkReadableInExports);
 		// Compatibility call retained for callers from the former cached-theme
 		// implementation; `refreshInkTheme` is now a no-op.
@@ -639,7 +642,7 @@ declare module "../main" {
 	function inkShapingKey(this: HandwritingPlugin): string {
 		const s = this.settings;
 		const unmarked = this.legacyInkPressure ?? `switch ${s.pressureSensitivity}`;
-		return `${unmarked}|${s.inkSmoothing}|${s.booxMode}|${s.inkAdaptsToTheme}`;
+		return `${unmarked}|${s.inkSmoothing}|${s.booxMode}|${s.inkAdaptsToTheme}|${s.inkReadableOnScreen}`;
 	}
 
 	/**

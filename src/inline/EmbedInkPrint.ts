@@ -2,7 +2,10 @@
  * The embed ink print path: the swap to a vector layer while a print or an export runs, the fit of the printed
  * column, the strips and the export diagnostic line. EmbedInk.ts re-exports the names it exported before.
  */
+import { Platform } from "obsidian";
 import { InkStroke } from "../ink/Stroke";
+import { EXPORT_PAGE_DARK, exportPageNow } from "../ink/InkPdf";
+import { isOpaqueInkColor } from "../ink/InkTheme";
 import { inkSvgLayers, InkSvgRun } from "../ink/SvgExport";
 import { HIGHLIGHTER_ALPHA, shapeFor } from "../ink/PenStyle";
 import { anchorLayer, anchorSizer, columnWidthFor, diagnose, embedInkBounds, inkZoomOf, isNotColumn, layerOrigins, layers, MIN_HEIGHT_ATTR, placeStrokes, reserveLeft, strokesFor, SVG_NS, sweepDisconnected } from "./EmbedInk";
@@ -55,13 +58,72 @@ export function countPrintSwap(): void {
  *
  * This layer exists ONLY while a print or an export is happening, and what it
  * lands on then is paper or a PDF page rather than the reading view's theme -
- * a print stylesheet drops the page to white whatever the editor looked like.
- * That is why the ink is made readable against white here and NOT against the
- * body's background: the swap is the moment the destination stops being the
- * screen. Outside the swap this module paints canvases, which are on-screen
- * surfaces and are left alone.
+ * a print stylesheet drops the page to white whatever the editor looked like,
+ * unless the export page setting gives Obsidian's Export to PDF a dark page
+ * (`darkExportPage`). That is why the ink is made readable against the export's
+ * page here and NOT against the body's background: the swap is the moment the
+ * destination stops being the screen. Outside the swap this module paints
+ * canvases, which are on-screen surfaces and are left alone.
  */
 const PRINT_PAGE_WHITE = "#ffffff";
+
+/** Reads the export page setting; the export commands wire it. */
+let printPageSetting: () => unknown = () => undefined;
+
+export function setPrintPageSetting(read: () => unknown): void {
+	printPageSetting = read;
+}
+
+/** The page colour each dark note export window paints. */
+const printPages = new WeakMap<Window, string>();
+
+/** The page the print ink in root's window lands on: that export window's dark page, else white. */
+export function printInkPage(root: HTMLElement): string {
+	const win = root.ownerDocument?.defaultView;
+	return (win && printPages.get(win)) ?? PRINT_PAGE_WHITE;
+}
+
+/** On the export window's html and body while it exports a dark page; styles.css paints the print page from it. */
+const DARK_EXPORT_CLASS = "handwriting-dark-export";
+/** The two values read under the dark class, which styles.css pins on the print page. */
+const DARK_EXPORT_BLEND = "--handwriting-export-blend";
+const DARK_EXPORT_CODE = "--handwriting-export-code";
+/** Which page the print ink was made readable on: the page colour read, or the dark export page. */
+const INK_PAGE_ATTR = "data-handwriting-ink-page";
+
+/** Obsidian's desktop Export to PDF window, when the export page setting is dark: the page takes the dark theme. */
+function darkExportPage(win: Window): void {
+	if (Platform.isMobileApp || exportPageNow(printPageSetting()) !== "dark" || win.matchMedia?.("print")?.matches === true) return;
+	const body = win.document?.body;
+	if (!body?.querySelector?.(":scope > div.print")) return;
+	body.classList.remove("theme-light");
+	body.classList.add("theme-dark");
+	const css = win.getComputedStyle(body);
+	const blend = css.getPropertyValue("--highlight-mix-blend-mode").trim();
+	const code = css.getPropertyValue("--code-background").trim();
+	const probe = body.createDiv();
+	probe.setCssProps({ color: "var(--background-primary)" });
+	const read = win.getComputedStyle(probe).color;
+	probe.remove();
+	// The fallback is for the ink only; the page itself is always painted from the theme variable.
+	const readOk = isOpaqueInkColor(read);
+	printPages.set(win, readOk ? read : EXPORT_PAGE_DARK);
+	body.setCssProps({ [DARK_EXPORT_BLEND]: blend, [DARK_EXPORT_CODE]: code });
+	body.setAttribute(INK_PAGE_ATTR, readOk ? "read" : "fallback");
+	body.classList.add(DARK_EXPORT_CLASS);
+	win.document.documentElement?.classList?.add?.(DARK_EXPORT_CLASS);
+}
+
+/** The export ended or its window went: the class, the two values, the ink page mark and the held page come off. */
+function endDarkExportPage(win: Window): void {
+	printPages.delete(win);
+	win.document?.documentElement?.classList?.remove?.(DARK_EXPORT_CLASS);
+	const body = win.document?.body;
+	if (!body?.classList?.contains?.(DARK_EXPORT_CLASS)) return;
+	body.classList.remove(DARK_EXPORT_CLASS);
+	body.setCssProps({ [DARK_EXPORT_BLEND]: "", [DARK_EXPORT_CODE]: "" });
+	body.removeAttribute(INK_PAGE_ATTR);
+}
 
 /** The text of the export's diagnostic line, left here for `embedInkDiagLine` (see `noteExport`). */
 export let printNote = "";
@@ -83,16 +145,22 @@ export let printNote = "";
  * `afterprint`, never present during ordinary use.
  *
  * If a print path never fires these events, nothing swaps and the canvas is
- * printed, which is exactly the behaviour before any of this. The failure mode
- * is the old output, not a broken one.
+ * printed as it was drawn on screen; with the on-screen switch on, that print
+ * carries the screen's colours.
  */
 export function armPrintSwap(win: Window): void {
 	if (printArmed.has(win)) return;
 	printArmed.add(win);
 	const disarms: Array<() => void> = [];
 	printDisarms.set(win, disarms);
+	darkExportPage(win);
+	// The fail path: the window closes, or the plugin unloads, with no afterprint.
+	disarms.push(() => endDarkExportPage(win));
 	const on = () => usePrintVector(true, win);
-	const off = () => usePrintVector(false, win);
+	const off = () => {
+		usePrintVector(false, win);
+		endDarkExportPage(win);
+	};
 	win.addEventListener("beforeprint", on);
 	win.addEventListener("afterprint", off);
 	disarms.push(() => {
@@ -1021,7 +1089,7 @@ function drawSpan(root: HTMLElement, svg: SVGSVGElement, strokes: readonly InkSt
  * of a million segments, which a PDF reader took seconds to draw (Untitled 1: 9 s in Obsidian's pdf.js).
  */
 function appendInk(root: HTMLElement, svg: SVGSVGElement, strokes: readonly InkStroke[]): void {
-	const layers = inkSvgLayers(strokes, PRINT_PAGE_WHITE, { penPerStroke: true });
+	const layers = inkSvgLayers(strokes, printInkPage(root), { penPerStroke: true });
 	if (layers.highlighter.length > 0) {
 		const g = root.ownerDocument.createElementNS(SVG_NS, "g");
 		g.setAttribute("opacity", String(HIGHLIGHTER_ALPHA));

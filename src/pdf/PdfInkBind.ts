@@ -177,7 +177,7 @@ declare module "./PdfInkController" {
 		// last stage where a native gesture can still be refused. Only where
 		// the radii are calibrated: see palmRadiusTrustworthy for the iPad
 		// that lost scrolling to it.
-		if (palmRadiusTrustworthy(this.win.navigator)) this.palmShield.attach(scroller);
+		if (palmRadiusTrustworthy(this.win.navigator)) this.palmShield.attach(scroller, { penNear: () => this.router?.gate.blocksNewTouch(performance.now()) ?? false });
 		else this.palmShield.dispose();
 		// The pinch bridge shares the shield's platform gate for the same
 		// reason in mirror image: on the iPad the viewer's own pinch is the

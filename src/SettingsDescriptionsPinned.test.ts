@@ -8,6 +8,7 @@ const contract = [
 	{"name": "Hide status bar on handwriting notes", "key": "hideStatusBarOnInkedNotes", "descriptions": ["Hide Obsidian's status bar on notes with handwriting. Default off."]},
 	{"name": "Paper background", "key": "paperStyle", "descriptions": ["Choose lined, grid, or dotted paper. Global setting. Default none."]},
 	{"name": "Page guides", "key": "pageGuides", "descriptions": ["Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on."]},
+	{"name": "Readable ink on any theme", "key": "inkReadableOnScreen", "descriptions": ["On notes, show white, gray, and black ink in a color you can see on light and dark themes. Your saved colors stay the same. Default off."]},
 	{"name": "Toolbar visibility", "key": "penTools", "descriptions": ["Show or hide the pen toolbar. Auto hides it while you write. Default auto."]},
 	{"name": "Zoom bar", "key": "noteZoomControls", "descriptions": ["Show or hide the zoom bar. Needs Infinite canvas on for the note. Auto hides it while you write. Default auto."]},
 	{"name": "Toolbar placement", "key": "toolbarCorner", "descriptions": ["Choose where the toolbar sits. Default top right."]},
@@ -70,14 +71,14 @@ describe.each([true, false])("settings descriptions with command removal %s", (c
 		expect(definitions(canRemove).available).toBe(canRemove);
 	});
 
-	it("has exactly 18 unique controls and the device recalibration action", () => {
+	it("has exactly 19 unique controls and the device recalibration action", () => {
 		const rows = targets(definitions(canRemove).rows);
-		expect(rows).toHaveLength(19);
-		expect(new Set(rows.map((row) => row.name)).size).toBe(19);
+		expect(rows).toHaveLength(20);
+		expect(new Set(rows.map((row) => row.name)).size).toBe(20);
 		expect(rows.map((row) => row.name).sort()).toEqual(contract.map((row) => row.name).sort());
 		const controls = rows.filter((row) => row.control);
-		expect(controls).toHaveLength(18);
-		expect(new Set(controls.map((row) => row.control!.key)).size).toBe(18);
+		expect(controls).toHaveLength(19);
+		expect(new Set(controls.map((row) => row.control!.key)).size).toBe(19);
 		for (const expected of contract) {
 			const actual = uniqueRow(rows, expected.name);
 			expect(actual.control?.key ?? null, expected.name).toBe(expected.key);

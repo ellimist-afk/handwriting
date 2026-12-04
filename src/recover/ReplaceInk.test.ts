@@ -625,7 +625,7 @@ describe("Replace ends live gestures first", () => {
 });
 
 describe("which rows ask before Replace", () => {
-	it("every -wipe row asks his line, whichever act made it; a plain trash row asks nothing", async () => {
+	it("a -wipe row asks his line only when ink in its copy is gone from its page; Replace's own copy of the empty page is no -wipe copy and no row; a plain trash row asks nothing", async () => {
 		const mod = await requireReplace();
 		const d = disk({ [`${F}/X.json`]: pageText("X", ["x1"]), [`${F}/Y.json`]: pageText("Y", []), [`${T}/Y-5000.json`]: pageText("Y", ["y1", "y2"]) });
 		let yes = false;
@@ -641,18 +641,16 @@ describe("which rows ask before Replace", () => {
 		expect(back).toMatchObject({ replaced: true, pageId: "X" });
 		expect(strokesIn(d, `${F}/X.json`)).toEqual(["x1"]);
 		const madeByReplace = back.replaced ? back.kept : null;
-		expect(madeByReplace, "precondition: Replace kept the page it replaced").toMatch(/-wipe\.json$/);
+		expect(madeByReplace, "Replace kept the page it replaced, not named as a Delete all copy").toMatch(/-restore\.json$/);
 		d.externalWrite(`${F}/X.json`, pageText("X", []));
 		yes = false;
-		const again = await listRow(r, madeByReplace ?? "");
-		await replaceWritesNothing(mod, again, r);
-		expect(r.asked, "a copy Replace made asks the same line").toEqual([askTo(wipe, "A"), askTo(wipe, "A"), askTo(again, "A")]);
+		expect(listed(await runFind(d, FOLDERS, r.look)), "the empty page Replace kept is no row").not.toContain(madeByReplace);
 		expect(await mod.replaceRow(await listRow(r, `${T}/Y-5000.json`), r.host), "the plain row, with every answer no").toMatchObject({ replaced: true, pageId: "Y" });
-		expect(r.asked, "the plain row asked nothing").toHaveLength(3);
+		expect(r.asked, "the plain row asked nothing").toEqual([askTo(wipe, "A"), askTo(wipe, "A")]);
 		expect(strokesIn(d, `${F}/Y.json`)).toEqual(["y1", "y2"]);
 	});
 
-	it("after Replace the marked source is no row, and the page it replaced is", async () => {
+	it("after Replace the marked source is no row, nor is the empty page it replaced", async () => {
 		const mod = await requireReplace();
 		const trash = `${T}/X-5000.json`;
 		const kept = `${F}/X.conflict-1700.json`;
@@ -663,7 +661,7 @@ describe("which rows ask before Replace", () => {
 		const second = await mod.replaceRow(await listRow(r, kept), r.host);
 		const copies = [first, second].map((res) => (res.replaced ? res.kept : null));
 		expect(copies.every((p) => p !== null), "both replaced and kept a copy").toBe(true);
-		expect(listed(await runFind(d, FOLDERS, r.look)), "only the two pages it replaced are rows").toEqual([...(copies as string[])].sort());
+		expect(listed(await runFind(d, FOLDERS, r.look)), "no row: the two pages it replaced held nothing").toEqual([]);
 	});
 });
 
@@ -694,8 +692,9 @@ describe("Replace and an ink folder change", () => {
 		expect([...d.files.keys()].filter((p) => p.startsWith(`${F}/`)), "the old folder holds only the marked kept copy: the named limit").toEqual([markedKept]);
 		expect(d.files.get(markedKept), "left as it was").toBe(bytes.kept);
 		expect(strokesIn(d, `${to}/X.json`), "the page as put back moved").toEqual(["k1", "k2"]);
-		const moved = copies.map((p) => `${to}/${(p ?? "").slice(F.length + 1)}`).sort();
-		expect(listed(await runFind(d, FOLDERS, r.look)), "only the two pages it replaced are rows, in the new folder").toEqual(moved);
+		const moved = copies.map((p) => `${to}/${(p ?? "").slice(F.length + 1)}`);
+		for (const p of moved) expect(d.files.has(p), `the page it replaced moved with the trash: ${p}`).toBe(true);
+		expect(listed(await runFind(d, FOLDERS, r.look)), "no row: the two pages it replaced held nothing").toEqual([]);
 		drop(d, `${to}/X.json`);
 		const fresh = new PageStore({ vault: { adapter: d } }, to, () => NOW + 1000);
 		expect(((await fresh.load("X"))?.data.strokes ?? []).map((s) => s.id), "neither marked file loads as the page, from either folder").toEqual([]);

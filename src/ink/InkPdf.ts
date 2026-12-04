@@ -342,6 +342,7 @@ export const PDF_PAGE_WHITE = "#ffffff";
  * Only the exports that paint a page of their own take it - the PDF export
  * here and the note snip. The SVG has no page, and print and Obsidian's own
  * PDF export draw on Obsidian's page.
+ * A dark note export's print ink falls back to it when the page read gives none.
  */
 export const EXPORT_PAGE_DARK = "#1e1e1e";
 

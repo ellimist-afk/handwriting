@@ -234,12 +234,12 @@ describe("the dark page, which nothing reached before the dropdown", () => {
 	});
 
 	// The mirror of the band asserted above for the light side, and it is
-	// WIDER - eight pages against five - because the assumed dark is #2d2d2d
-	// rather than pure black, which pushes the ink further from the dark end.
+	// WIDER - nine pages against five - because the black pen goes light whole
+	// on a dark page, which pushes the ink far from the dark end.
 	// That is the price of serving #1e1e1e, and it is paid in pages a user who
 	// just declared their stock dark does not have. Neither guess is safe on a
 	// mid-tone page, which is why "keep" is not a courtesy.
-	it("gives up mid-grey pages in return, and that band is known too", () => {
+	it("gives up mid-grey to white pages in return, and that band is known too", () => {
 		const l = writtenLum("lighten");
 		const stored = lumOf(BLACK_INK);
 		const lost: string[] = [];
@@ -253,8 +253,8 @@ describe("the dark page, which nothing reached before the dropdown", () => {
 			}
 		}
 		expect(lost).toEqual([
-			"#696969", "#787878", "#878787", "#969696",
-			"#a5a5a5", "#b4b4b4", "#c3c3c3", "#d2d2d2",
+			"#878787", "#969696", "#a5a5a5", "#b4b4b4",
+			"#c3c3c3", "#d2d2d2", "#e1e1e1", "#f0f0f0", "#ffffff",
 		]);
 	});
 });

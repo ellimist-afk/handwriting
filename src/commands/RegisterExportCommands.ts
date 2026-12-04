@@ -15,6 +15,7 @@ import { inkToSvg } from "../ink/SvgExport";
 import { keptShownStrokes } from "../inline/AttachFollow";
 import { inkToExportPdf } from "../ink/InkPdf";
 import { setSnipPageSetting } from "../inline/InkOverlayClipboard";
+import { setPrintPageSetting } from "../inline/EmbedInkPrint";
 import { bytesOf } from "../pdf/PdfSyntax";
 import { createFreshFile } from "../export/CreateFreshFile";
 import { clipboardSize } from "../inline/InkClipboard";
@@ -36,6 +37,7 @@ declare module "../main" {
 		// told where to read the export page from - once, here, and read at
 		// every snip, so a change in the settings tab holds from the next one.
 		setSnipPageSetting(() => this.settings.exportPage);
+		setPrintPageSetting(() => this.settings.exportPage);
 		// Delete all ink on the active note: explicit, and recoverable three
 		// ways. The confirm dialog in front, a .handwriting/trash/ copy made FIRST,
 		// and one Ctrl+Z (a single history entry) while the session lives.

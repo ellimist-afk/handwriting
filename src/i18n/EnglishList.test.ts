@@ -40,7 +40,7 @@ const sorted = (xs: string[]) => [...xs].sort((a, b) => (a < b ? -1 : a > b ? 1 
 
 describe("English list", () => {
 	it("base list is whole", () => {
-		expect(base.length).toBe(651);
+		expect(base.length).toBe(654);
 	});
 
 	it("every call names its key as a string literal", () => {

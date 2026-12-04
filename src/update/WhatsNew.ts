@@ -258,6 +258,13 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"ipad stutter fix (ty myhades)",
 		"many more ink sync safety fixes",
 	],
+	"1.5.4": [
+		"pdf pinch hotfix",
+		"new setting added:white/black ink changes color on white/dark themes",
+		"dark page background for native export to pdf",
+		"ink recovery ui changes",
+		"ink sync fixes",
+	],
 };
 
 /** One release's own notes, kept apart so the toast can label them honestly. */

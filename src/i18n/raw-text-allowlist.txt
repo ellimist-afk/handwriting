@@ -21,6 +21,8 @@ src/commands/RegisterCommands.ts	"Handwriting: lasso"	diag: bound 4 - routine to
 src/commands/RegisterCommands.ts	"Handwriting: pan"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/commands/RegisterCommands.ts	"Handwriting: paper {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/commands/RegisterCommands.ts	"Handwriting: toolbar {}"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
+src/commands/RegisterCommands.ts	"a note on the page is claiming its page id"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
+src/commands/RegisterCommands.ts	"a note on the page is damage-locked"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
 src/commands/RegisterCommands.ts	"a note on the page is still read"	not shown - thrown in fork restore; caught, logged, mapped to fixed reason
 src/commands/RegisterCommands.ts	"a pane on the PDF is mid-gesture"	not shown - thrown in fork restore; caught, logged, mapped to fixed reason
 src/commands/RegisterCommands.ts	"open the fork resolution list"	log only - runDetached context goes only to console.error
@@ -333,6 +335,9 @@ src/inline/SideButtonAir.ts	"side button in the air: {} -> {}"	diag: bound 4 - r
 src/inline/attachTapRig.test.util.ts	"a layout read"	not shown - test-only rig helper throw
 src/inline/mountRig.test.util.ts	"mountOverlay: mount() stopped before the container"	not shown - test-only helper error
 src/inline/mountRig.test.util.ts	"mountOverlay: mount() stopped before the ink-change subscription"	not shown - test-only helper error
+src/input/PalmShield.ts	"{} px with the pen away ({} touches in a row under {} px move it to {})"	diag: bound 4 - the palm line row of the PDF ink trace, a diagnostics report body
+src/input/PalmShield.ts	"{} px, nothing learned yet ({} touches in a row at {} move it to {})"	diag: bound 4 - the palm line row of the PDF ink trace, a diagnostics report body
+src/input/PalmShield.ts	"{} px, small fingertips seen ({} touches in a row at {} move it to {})"	diag: bound 4 - the palm line row of the PDF ink trace, a diagnostics report body
 src/input/PenDiagnosticsView.ts	*	diag: bound 4 - the pen probe view, title and body
 src/main.ts	"Handwriting: keyboard mode - pen ink paused, tap to type"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/main.ts	"Handwriting: pen ink active"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
@@ -394,6 +399,7 @@ src/persistence/ForkResolution.ts	"cannot be read"	not shown - outcome why at ba
 src/persistence/ForkResolution.ts	"not saved"	not shown - outcome why only compared to "busy"; Notice uses refusalFor
 src/persistence/ForkResolution.ts	"the PDF's ink is held back from its file"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
 src/persistence/ForkResolution.ts	"the page's file changed after its copy"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
+src/persistence/ForkResolution.ts	"the page's file was read again after its copy"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
 src/persistence/ForkResolution.ts	"the store cannot say whether ink reached the page after its copy"	not shown - thrown in restore; caught, console.error, outcome uses fixed words
 src/persistence/InkFolder.ts	"could not list the ink folder {}: {}"	not shown - error message unused; catchers show fixed Notice or log
 src/persistence/PageIdentity.ts	"Handwriting: no file at {}"	not shown - claim callers log it or show fixed notices; message unused

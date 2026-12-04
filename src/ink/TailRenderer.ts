@@ -3,7 +3,7 @@ import { PenSample } from "../input/PointerRouter";
 import { PenStyle, widthForPressure } from "./PenStyle";
 import { Point2 } from "./Smoothing";
 import { fillRibbon } from "./RibbonRenderer";
-import { inkColorFor } from "./InkTheme";
+import { liveInkColorFor } from "./InkTheme";
 import type { InkStroke } from "./Stroke";
 import { strokeRev } from "./StrokeRev";
 import { canvasLayerBox } from "../inline/ZoomScale";
@@ -816,7 +816,7 @@ export class TailRenderer {
 			],
 			// The head continues the wet ribbon; it has to be the same colour the
 			// ribbon under it was painted (InkTheme.ts).
-			inkColorFor(style)
+			liveInkColorFor(style)
 		);
 		this.growDirty(x1, y1, x2, y2, hw * cam.zoom + 2);
 		this.untrackedPixels = untracked;
@@ -913,7 +913,7 @@ export class TailRenderer {
 		// `color` here is always the pen's ink (the predicted tail), never
 		// selection chrome - the lasso and the dividers below keep their raw
 		// colour, because they are UI and not ink.
-		ctx.strokeStyle = inkColorFor(color);
+		ctx.strokeStyle = liveInkColorFor(color);
 		ctx.lineCap = "round";
 		ctx.lineJoin = "round";
 		const base = Math.max(0.5, lineWidthPx);

@@ -410,15 +410,15 @@ describe("the note export writes what it wrote", () => {
 const PINNED: Record<string, string> = {
 	"pen only, darken": "58da1e6525e35d6eb495c7f641bd01b9ae38fa9e7c6a970256be742a6bb37267",
 	"pen only, keep": "19d11a0805ba878185c4b54e944f90f5ce5a6cfc18357748d8fbe1290c100c67",
-	"pen only, lighten": "7703e09cff6020d95a58f0129969063fa916ce092aa31bdf09e732ff2c20e5a0",
+	"pen only, lighten": "12cda70f9becc453c6dcf2d2bf3cdf3c62173ccf5732ff4f02b91174de0a5a5d",
 	"note export, highlights crossing under pen ink": "f9f8ee4df2a1c8afbebaa3e0f71e811bdf5da56815b44f9cece85b5d8ccd0add",
-	"note export, dark page colours": "f99f8f495410d07bcc3d17a15e6d8063f3c9819731caeddac26538d7c7a5bbe0",
+	"note export, dark page colours": "dd9344ba123e328af50e4df0529bb1c03ab64ca8e159aee9d55131e0c15bc2ee",
 };
 
 // sha256 of each file under Lighten as this writer makes it: every page one group with no blend mode.
 const PLAIN_GROUP: Record<string, string> = {
-	"dark pages, a shared resources object": "96707b7beca747adc3bd1523830a2b6fcdca0b6e11fd2ab74de63ecfc161d888",
-	"dark pages, an indirect /ExtGState using the writer's name": "20ccd2c81dac0d2bb678758918727c42fc68ee63bd465e71c128024851c7ac58",
-	"dark pages, inherited resources": "ca45b3d82b34f6075e829a1d65e4644a03c6083174bbc63748edc25afe87a22c",
-	"dark pages, turned with content": "fc2963e413d615332e586e8571b117d3bc38434d844728fa85d653a40dc79ea2",
+	"dark pages, a shared resources object": "5b1b900ec4af5f8ed3aff9b359ad791fd1ecfcda6057ba659910f6dcccfbd508",
+	"dark pages, an indirect /ExtGState using the writer's name": "47cf91a3b3725652f42226a749233bba9768e16fe6d1648ecc2987b38de242a6",
+	"dark pages, inherited resources": "a5744c5e58e8490106ebdde68e2e7b62adca7fb49783aab77fc4560eb7652cc5",
+	"dark pages, turned with content": "a0eccd3959e134ae10b93482ea7a8fe3866962f8e2b4597a957150f1a3a6f695",
 };

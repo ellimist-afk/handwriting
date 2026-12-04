@@ -318,6 +318,19 @@ declare module "./MobileTools" {
 					this.host.toast(tl("Handwriting: {nib}", { nib }));
 					this.openInkSlider = nib;
 					this.sliderFromHover = false;
+				} else if (
+					nib &&
+					spec.isActive?.(this.host) &&
+					ptr === "touch" &&
+					(spec.isLit ?? spec.isActive)?.(this.host) &&
+					!popShowing &&
+					!(this.host.fingerInkAvailable?.() ?? false) &&
+					penHardwareEverSeen()
+				) {
+					// On a device that has seen a pen, a finger tap on a lit nib with its pop closed puts the tool down, as the mouse put-down above does.
+					this.host.disarmMouseInkQuietly();
+					this.host.toast(tl("Handwriting: cursor"));
+					this.openInkSlider = null;
 				} else if (nib && spec.isActive?.(this.host) && ptr === "touch") {
 					// Touch has no hover, so the tap is the toggle.
 					// This lit branch executes no command, so explicitly reach the

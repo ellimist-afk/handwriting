@@ -160,6 +160,12 @@ function parseColor(input: string): ParsedColor | null {
 	return { r: chans[0]!, g: chans[1]!, b: chans[2]!, alphaHex: null, alphaNum };
 }
 
+/** Whether the ink colour code reads css as an opaque colour, one the ink can be made readable against. */
+export function isOpaqueInkColor(css: string): boolean {
+	const p = parseColor(css);
+	return p !== null && (p.alphaNum === null || p.alphaNum === 1) && (p.alphaHex === null || p.alphaHex.toLowerCase() === "ff");
+}
+
 function channel(v: number): number {
 	const c = v / 255;
 	return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -401,8 +407,7 @@ function hexOf(r: number, g: number, b: number): string {
  * headroom against the destination, so what comes back is the SMALLEST move
  * that satisfies the guarantee.
  *
- * A neutral pen on a light page is the one case that skips the search: it is
- * painted LIGHT_PAGE_NEUTRAL_INK, the palette's black. See that constant.
+ * Two grey cases skip the search: a light page takes LIGHT_PAGE_NEUTRAL_INK, a dark page takes LIGHT_INK for near-black.
  */
 export function readableInkColor(
 	color: string,
@@ -426,6 +431,10 @@ export function readableInkColor(
 	// always closes on a passing value.
 	const pole = contrastRatio(0, destLum) >= contrastRatio(1, destLum) ? 0 : 1;
 	if (pole === 0 && isNeutral(p)) return painted(p, LIGHT_PAGE_NEUTRAL_INK, LIGHT_PAGE_NEUTRAL_INK_RGB);
+	// Near-black grey on a dark page goes LIGHT_INK whole; graphite and lighter greys keep the smallest move.
+	if (pole === 1 && isNeutral(p) && relativeLuminance(p.r, p.g, p.b) < DARK_MAX_LUMINANCE) {
+		return painted(p, LIGHT_INK, LIGHT_INK_RGB);
+	}
 	let fails = l;
 	let passes = pole;
 	// 20 halvings of a 0..1 range settle far below one 8-bit step.
@@ -507,8 +516,7 @@ export function inkThemeOverride(): boolean | null {
 
 /**
  * THE accessor. Every place a stroke or pen style's colour reaches a canvas
- * goes through this and nowhere else. Live ink is the colour the user chose;
- * only an explicit export destination may adjust it for readability.
+ * goes through this and nowhere else. On screen: as stored, or grey pens readable on the theme's page when the switch is on.
  *
  * Takes anything carrying a `color`, which is both `InkStroke` and `PenStyle`
  * - the wet layer and the committed layer paint the same ink and must agree
@@ -521,6 +529,26 @@ export function inkThemeOverride(): boolean | null {
 export function inkColorFor(
 	source: string | { readonly color: string; readonly tool?: InkTool }
 ): string {
+	return canvasInk(source, false);
+}
+
+/** inkColorFor for the live stroke's wet, head and tail painters: a stroke its wet layer began as saved stays as saved. */
+export function liveInkColorFor(
+	source: string | { readonly color: string; readonly tool?: InkTool }
+): string {
+	return canvasInk(source, true);
+}
+
+/** Set by the wet layer at each stroke's start: true paints that live stroke as saved (a highlighter, a PDF page). */
+export function setLiveInkAsSaved(on: boolean): void {
+	liveAsSaved = on;
+}
+
+/** The one rule behind both accessors, in the ruled order: an export destination, then as saved, then the switch. */
+function canvasInk(
+	source: string | { readonly color: string; readonly tool?: InkTool },
+	live: boolean
+): string {
 	const color = typeof source === "string" ? source : source.color;
 	// A known destination is an export operation: the surface has said what
 	// the ink is landing on, and being readable there is the export promise.
@@ -532,10 +560,50 @@ export function inkColorFor(
 			typeof source === "string" ? "pen" : source.tool
 		);
 	}
-	// Live paint is never themed. This covers committed, wet, head/contact and
-	// predicted-tail renderers on notes, PDFs and Slides without asking every
-	// caller to remember a scope. Keep the string byte-for-byte as stored.
-	return color;
+	// Switch off, a saved-ink scope or a live stroke held as saved: the string as stored.
+	if (!screenReadable || rawDepth > 0 || (live && liveAsSaved)) return color;
+	if (typeof source !== "string" && source.tool === "highlighter") return color;
+	return screenInkColor(color, screenInkDark());
+}
+
+/** The on-screen readability switch; off by default. */
+let screenReadable = false;
+/** Open withRawInk scopes; inside one, on-screen ink paints as saved. */
+let rawDepth = 0;
+/** Whether the live stroke paints as saved; see setLiveInkAsSaved. */
+let liveAsSaved = false;
+/** The pages the switch reads grey ink against: white, and the dark export page (InkPdf EXPORT_PAGE_DARK). */
+const SCREEN_LIGHT_PAGE = "#ffffff";
+const SCREEN_DARK_PAGE = "#1e1e1e";
+const screenDarkCache = new Map<string, string>();
+const screenLightCache = new Map<string, string>();
+
+export function setInkReadableOnScreen(on: boolean): void {
+	screenReadable = on;
+}
+
+export function inkReadableOnScreenEnabled(): boolean {
+	return screenReadable;
+}
+
+/** The theme the switch paints for: the Slides override, else the body class. */
+export function screenInkDark(): boolean {
+	if (darkOverride !== null) return darkOverride;
+	return typeof document !== "undefined" && isDarkTheme(document);
+}
+
+/** A grey pen readable on this theme's page; any other colour as stored. Memoised per colour per theme. */
+function screenInkColor(color: string, dark: boolean): string {
+	const cache = dark ? screenDarkCache : screenLightCache;
+	const hit = cache.get(color);
+	if (hit !== undefined) return hit;
+	const p = parseColor(color);
+	const out =
+		p !== null && isNeutral(p)
+			? readableInkColor(color, dark ? SCREEN_DARK_PAGE : SCREEN_LIGHT_PAGE, "pen")
+			: color;
+	if (cache.size < CACHE_CAP) cache.set(color, out);
+	return out;
 }
 
 /**
@@ -548,12 +616,16 @@ export function inkColorFor(
  * so never touch this module at all; the two PNG snips share their painter
  * with an on-screen surface, and this is how they say which they are.
  *
- * Live painting is already raw; this scope remains for export callers and
- * compatibility. Synchronous by contract: the callback must not await inside
+ * On screen it also holds the readable-ink switch off (PDF pages). Synchronous by contract: the callback must not await inside
  * the scope.
  */
 export function withRawInk<T>(painter: () => T): T {
-	return painter();
+	rawDepth++;
+	try {
+		return painter();
+	} finally {
+		rawDepth--;
+	}
 }
 
 /**
@@ -644,6 +716,11 @@ export function resetInkTheme(): void {
 	darkOverride = null;
 	exportReadable = true;
 	destination = null;
+	screenReadable = false;
+	rawDepth = 0;
+	liveAsSaved = false;
+	screenDarkCache.clear();
+	screenLightCache.clear();
 }
 
 /** Test and diagnostic seam: how many colours each theme's memo holds. */

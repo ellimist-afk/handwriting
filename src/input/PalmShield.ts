@@ -28,6 +28,8 @@
  * is testable without synthesizing TouchEvents.
  */
 
+import { PALM_RADIUS_KEYBOARD_PX } from "../inline/StylusTouch";
+
 /**
  * Contact radius, in css px, at and above which a touch is swallowed at
  * capture (before the browser's gesture recognizer or the viewer's own
@@ -45,6 +47,66 @@
  * dropped touch).
  */
 export const PALM_RADIUS_SWALLOW_PX = 16;
+
+/** The line on a device whose fingertips read 16 px or more: the keyboard palm line. */
+export const PALM_RADIUS_WIDE_DEVICE_PX = PALM_RADIUS_KEYBOARD_PX;
+
+/** Pen-away PDF contacts in a row at 16-39 px that move a device not marked small to the wide line. */
+export const WIDE_TOUCHES_TO_RAISE = 4;
+
+/** Pen-away PDF contacts in a row at 16-39 px that move a device marked small to the wide line. */
+export const WIDE_TOUCHES_TO_RAISE_MARKED = 24;
+
+/** Pen-away PDF contacts in a row under 16 px that mark this device small: line 16, kept on the device. */
+export const NARROW_TOUCHES_TO_MARK = 2;
+
+/** Pen-away PDF contacts in a row under 16 px that move a device on the wide line back to 16, marked small. */
+export const NARROW_TOUCHES_TO_LEAVE_WIDE = 6;
+
+/** This device's own store key: "40" = the wide line, "16" = marked small, nothing = not learned yet; never data.json. */
+export const PALM_LINE_KEY = "handwriting-device-palm-line";
+
+/** What this device has shown of its fingertips: nothing yet, small ones (the mark), or 16 px and up. */
+type DeviceScale = "unlearned" | "small" | "wide";
+
+/** The device-local store seam, wired by the plugin at load; null in tests and before load. */
+export interface PalmLineStore {
+	load(key: string): unknown;
+	save(key: string, value: string): void;
+}
+
+let palmLineStore: PalmLineStore | null = null;
+
+export function setPalmLineStore(s: PalmLineStore | null): void {
+	palmLineStore = s;
+}
+
+/** The stored scale, or null when nothing usable is stored. */
+function loadDeviceScale(): DeviceScale | null {
+	let v: unknown = null;
+	try {
+		v = palmLineStore?.load(PALM_LINE_KEY) ?? null;
+	} catch {
+		return null;
+	}
+	if (v === String(PALM_RADIUS_WIDE_DEVICE_PX) || v === PALM_RADIUS_WIDE_DEVICE_PX) return "wide";
+	if (v === String(PALM_RADIUS_SWALLOW_PX) || v === PALM_RADIUS_SWALLOW_PX) return "small";
+	return null;
+}
+
+function saveDeviceScale(scale: "small" | "wide"): void {
+	try {
+		palmLineStore?.save(PALM_LINE_KEY, String(scale === "wide" ? PALM_RADIUS_WIDE_DEVICE_PX : PALM_RADIUS_SWALLOW_PX));
+	} catch {
+		/* storage denied: this session keeps the line in memory */
+	}
+}
+
+/** What a shield that learns its line needs from its surface. */
+export interface PalmLineSource {
+	/** True while a pen is near this surface; those touches meet 16 and teach nothing. */
+	penNear: () => boolean;
+}
 
 /**
  * Whether this platform's contact radii mean what the threshold assumes.
@@ -91,8 +153,8 @@ export interface TouchLike {
 	radiusY?: number;
 }
 
-export function isPalmTouch(t: TouchLike): boolean {
-	return Math.max(t.radiusX ?? 0, t.radiusY ?? 0) >= PALM_RADIUS_SWALLOW_PX;
+export function isPalmTouch(t: TouchLike, line: number = PALM_RADIUS_SWALLOW_PX): boolean {
+	return Math.max(t.radiusX ?? 0, t.radiusY ?? 0) >= line;
 }
 
 /**
@@ -104,14 +166,15 @@ export function isPalmTouch(t: TouchLike): boolean {
  */
 export function palmVerdict(
 	changed: readonly TouchLike[],
-	swallowed: ReadonlySet<number>
+	swallowed: ReadonlySet<number>,
+	line: number = PALM_RADIUS_SWALLOW_PX
 ): { veto: boolean; begin: number[] } {
 	const begin: number[] = [];
 	let veto = false;
 	for (const t of changed) {
 		if (swallowed.has(t.identifier)) {
 			veto = true;
-		} else if (isPalmTouch(t)) {
+		} else if (isPalmTouch(t, line)) {
 			begin.push(t.identifier);
 			veto = true;
 		}
@@ -158,6 +221,72 @@ export class PalmShield {
 	 * bug report instead of guessed at from the swallow count alone.
 	 */
 	readonly recent: RecentContact[] = [];
+	/** Set on a surface that learns its line (the PDF); null keeps the fixed 16 line. */
+	private lineSource: PalmLineSource | null = null;
+	/** What this device has shown while the pen is away. */
+	private scale: DeviceScale = "unlearned";
+	/** Pen-away contacts in a row at 16-39 px. */
+	private wideRun = 0;
+	/** Pen-away contacts in a row under 16 px. */
+	private narrowRun = 0;
+
+	/** The line a pen-away touch meets now. */
+	get palmLine(): number {
+		return this.lineSource && this.scale === "wide" ? PALM_RADIUS_WIDE_DEVICE_PX : PALM_RADIUS_SWALLOW_PX;
+	}
+
+	/** The bug report's palm line row: the line and what moves it. */
+	describeLine(): string {
+		const narrow = PALM_RADIUS_SWALLOW_PX;
+		const wide = PALM_RADIUS_WIDE_DEVICE_PX;
+		const band = `${narrow}-${wide - 1} px`;
+		if (!this.lineSource) return `${narrow} px (fixed)`;
+		if (this.scale === "wide")
+			return `${wide} px with the pen away (${NARROW_TOUCHES_TO_LEAVE_WIDE} touches in a row under ${narrow} px move it to ${narrow})`;
+		if (this.scale === "small")
+			return `${narrow} px, small fingertips seen (${WIDE_TOUCHES_TO_RAISE_MARKED} touches in a row at ${band} move it to ${wide})`;
+		return `${narrow} px, nothing learned yet (${WIDE_TOUCHES_TO_RAISE} touches in a row at ${band} move it to ${wide})`;
+	}
+
+	/** The line this event's touches meet: 16 with a pen near or on a fixed surface. */
+	private lineNow(): number {
+		if (!this.lineSource || this.lineSource.penNear()) return PALM_RADIUS_SWALLOW_PX;
+		return this.palmLine;
+	}
+
+	/** Take the stored scale if another pane or session changed it. */
+	private syncScale(): void {
+		const stored = loadDeviceScale();
+		if (stored !== null && stored !== this.scale) {
+			this.scale = stored;
+			this.wideRun = 0;
+			this.narrowRun = 0;
+		}
+	}
+
+	private setScale(scale: "small" | "wide"): void {
+		this.scale = scale;
+		this.wideRun = 0;
+		this.narrowRun = 0;
+		saveDeviceScale(scale);
+	}
+
+	/** One pen-away landing teaches: under 16 px in a row mark the device small (2, or 6 on the wide line); 16-39 px in a row move it to 40 (4, or 24 once marked). */
+	private teach(t: TouchLike): void {
+		const r = Math.max(t.radiusX ?? 0, t.radiusY ?? 0);
+		if (!(r > 0) || r >= PALM_RADIUS_WIDE_DEVICE_PX) return;
+		if (r < PALM_RADIUS_SWALLOW_PX) {
+			this.wideRun = 0;
+			this.narrowRun++;
+			const mark = this.scale === "wide" ? NARROW_TOUCHES_TO_LEAVE_WIDE : NARROW_TOUCHES_TO_MARK;
+			if (this.scale !== "small" && this.narrowRun >= mark) this.setScale("small");
+			return;
+		}
+		this.narrowRun = 0;
+		this.wideRun++;
+		const need = this.scale === "small" ? WIDE_TOUCHES_TO_RAISE_MARKED : WIDE_TOUCHES_TO_RAISE;
+		if (this.scale !== "wide" && this.wideRun >= need) this.setScale("wide");
+	}
 
 	/** Whether this contact remains rejected for its current lifetime. */
 	hasSwallowedContact(identifier: number): boolean {
@@ -171,11 +300,21 @@ export class PalmShield {
 
 	private onStart = (e: TouchEvent): void => {
 		const changed = Array.from(e.changedTouches);
-		const { veto, begin } = palmVerdict(changed, this.swallowed);
+		const learning = this.lineSource !== null && !this.lineSource.penNear();
+		if (learning) this.syncScale();
+		const line = learning ? this.palmLine : PALM_RADIUS_SWALLOW_PX;
+		const { veto, begin } = palmVerdict(changed, this.swallowed, line);
 		for (const id of begin) this.swallowed.add(id);
 		this.rejected += begin.length;
-		for (const t of changed) this.record(t, isPalmTouch(t) || this.swallowed.has(t.identifier));
-		if (veto) {
+		for (const t of changed) this.record(t, isPalmTouch(t, line) || this.swallowed.has(t.identifier));
+		if (learning) for (const t of changed) this.teach(t);
+		// PDF only: a palm already down that never reached this shield (eaten earlier at the window) refuses this start too.
+		const unseenPalm =
+			this.lineSource !== null &&
+			Array.from(e.touches).some(
+				(t) => !this.swallowed.has(t.identifier) && !changed.some((c) => c.identifier === t.identifier) && isPalmTouch(t, line)
+			);
+		if (veto || unseenPalm) {
 			e.preventDefault();
 			e.stopImmediatePropagation();
 		}
@@ -187,10 +326,11 @@ export class PalmShield {
 		// move, and judging moves by past verdicts alone let it through.
 		// Still shape, never timing.
 		const changed = Array.from(e.changedTouches);
-		const { veto, begin } = palmVerdict(changed, this.swallowed);
+		const line = this.lineNow();
+		const { veto, begin } = palmVerdict(changed, this.swallowed, line);
 		for (const id of begin) this.swallowed.add(id);
 		this.rejected += begin.length;
-		for (const t of changed) this.record(t, isPalmTouch(t) || this.swallowed.has(t.identifier));
+		for (const t of changed) this.record(t, isPalmTouch(t, line) || this.swallowed.has(t.identifier));
 		if (veto) {
 			e.preventDefault();
 			e.stopImmediatePropagation();
@@ -208,9 +348,12 @@ export class PalmShield {
 		}
 	};
 
-	attach(el: HTMLElement): void {
+	/** `source` makes this shield learn its device's line (the PDF); without it the line stays 16. */
+	attach(el: HTMLElement, source: PalmLineSource | null = null): void {
 		this.dispose();
 		this.el = el;
+		this.lineSource = source;
+		if (source) this.syncScale();
 		const opts = { capture: true, passive: false } as const;
 		el.addEventListener("touchstart", this.onStart, opts);
 		el.addEventListener("touchmove", this.onMove, opts);

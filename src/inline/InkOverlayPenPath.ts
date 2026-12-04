@@ -21,7 +21,7 @@ import { type StrokeWidthMode, strokeWidthPolicy } from "../ink/StrokeWidth";
 import { drawStroke } from "../ink/StrokeRenderer";
 import { PenSample } from "../input/PointerRouter";
 import { SnapPreview, SnapPreviewCanvas } from "./SnapPreview";
-import { scaleStroke } from "../objects/Selection";
+import { scaleStroke, translateStroke } from "../objects/Selection";
 import { eraseRemovalIndices, snapHistoryOps } from "./InkHistory";
 import { adaptiveCaps, buildTail, correctionError, EINK_CAPS } from "../ink/Prediction";
 import { presentLagMs, recordPresentAge } from "../ink/LatencyEstimate";
@@ -856,7 +856,10 @@ declare module "./InkOverlay" {
 		// A font reference adoption held through this contact: a gesture that
 		// leaves no stroke takes it now; the ink branch below takes it after
 		// its strokes are finished, so it can move them with it.
-		if (this.mode !== "ink") this.releaseHeldFontRef();
+		if (this.mode !== "ink") {
+			this.releaseHeldFontRef();
+			this.owedNoteMove = 0;
+		}
 		// Complete a band update skipped while the contact froze its geometry.
 		if (this.bandSyncDeferred) {
 			this.bandSyncDeferred = false;
@@ -1018,6 +1021,8 @@ declare module "./InkOverlay" {
 		this.clearSnapPreview();
 		// The pane resize held back for the shape above, now that it is taken.
 		this.replayDeferredResize();
+		// A page id write that reached another editor of the note but not this one yet owes this stroke the note's move.
+		this.oweNoteMoveAtLift();
 		this.builder = null;
 		this.strokePenGesture = false;
 		// Hold the pen still at the end and the figure snaps to the clean
@@ -1074,6 +1079,21 @@ declare module "./InkOverlay" {
 			strokes = strokes.map(moved);
 			if (snapReplaced) snapReplaced = moved(snapReplaced);
 			if (snapOffered) snapOffered = moved(snapOffered);
+		}
+		// The move a page id write gave the note's ink during this contact, taken by its strokes before any is stored or painted.
+		const owed = Number.isFinite(this.owedNoteMove) ? this.owedNoteMove : 0;
+		this.owedNoteMove = 0;
+		if (owed !== 0) {
+			const shifted = (s: InkStroke): InkStroke => {
+				const copy = structuredClone(s);
+				translateStroke(copy, 0, owed);
+				return copy;
+			};
+			strokes = strokes.map(shifted);
+			if (snapReplaced) snapReplaced = shifted(snapReplaced);
+			if (snapOffered) snapOffered = shifted(snapOffered);
+			// The camera as the editor lays out now, so the first committed paint shows the stroke under the pen.
+			this.syncCamera();
 		}
 		// Scribble to erase: a dense back-and-forth pen stroke over ink takes the ink under it, as one undo step, and is
 		// not kept itself. It is matched against the strokes as this pane shows them, so ink that follows a line of text
@@ -1292,6 +1312,11 @@ declare module "./InkOverlay" {
 		// A second pane on the same note shows the new ink too.
 		this.repaintPath(path);
 		this.updateExtent(true);
+		// The whole layer at the fresh camera, in this task, when the note's ink moved under the stroke.
+		if (owed !== 0) {
+			this.damage.addAll();
+			this.repaint();
+		}
 	}
 
 	/**

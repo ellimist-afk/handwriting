@@ -5591,3 +5591,198 @@ describe("the fold budget on the strip's face", () => {
 		expect(strip(275).has("is-more-needed"), "a 275px row stayed on one line: the border was not counted").toBe(true);
 	});
 });
+
+/** A finger tap on a lit Pen or Highlighter whose pop is closed puts the tool down; the pen still draws. */
+describe("MobileTools: a finger tap on a lit nib with its pop closed puts it down", () => {
+	beforeEach(() => {
+		resetPenToolsForTest();
+		resetPenInkForTest();
+		clearToolPicked();
+		restorePenHardwareEverSeen();
+	});
+	afterEach(() => {
+		resetPenToolsForTest();
+		resetPenInkForTest();
+		clearToolPicked();
+	});
+
+	/** Each surface's own answers for the seams this tap reads (InkOverlayLifecycle.ts, PdfInkTools.ts, SlidesTools.ts). */
+	const surfaces = {
+		note: { penInksHere: () => penInkEnabled(), fingerInkAvailable: () => false },
+		pdf: { penInksHere: () => penInkEnabled() },
+		slides: { penInksHere: () => true },
+	} satisfies Record<string, Partial<MobileToolsHost>>;
+
+	/** A touch device that has held a pen, the pen away, with the nib already the active tool and dark. */
+	function rig(surface: keyof typeof surfaces, nib: "pen" | "highlighter", over: Partial<MobileToolsHost> = {}) {
+		const doc = new FakeDoc();
+		const pane = new FakeEl("div", doc);
+		let active: string = nib;
+		const exec = vi.fn((id: string) => {
+			if (id === "handwriting:inline-tool-pen") active = "pen";
+			if (id === "handwriting:inline-tool-highlighter") active = "highlighter";
+			if (id === "handwriting:inline-tool-pen" || id === "handwriting:inline-tool-highlighter") markToolPicked();
+		});
+		const toasts: string[] = [];
+		const writes = vi.fn();
+		const host = fakeHost({
+			...surfaces[surface],
+			activeTool: () => active,
+			hasTouch: () => true,
+			exec,
+			toast: (message: string) => {
+				toasts.push(message);
+			},
+			disarmMouseInkQuietly: () => releaseMouseInkQuietly(),
+			setPlacement: writes,
+			setEraserWholeStroke: writes,
+			setEraserRadiusPx: writes,
+			setInkSizeMult: writes,
+			pickColor: writes,
+			applyPreset: writes,
+			starPreset: writes,
+			forgetPreset: writes,
+			...over,
+		});
+		const strip = new MobileTools(pane as unknown as HTMLElement, host);
+		const button = pane.findByTipLabel(nib === "pen" ? "Pen" : "Highlighter");
+		if (!button) throw new Error(`no ${nib} button`);
+		const tap = (pointerType: "touch" | "pen" = "touch") => {
+			button.fire("click", { pointerType });
+			doc.flushFrames();
+		};
+		const repaint = () => {
+			strip.refresh();
+			doc.flushFrames();
+		};
+		const seen = () => ({ tool: active, pop: strip.openNibSlider, lit: button.classList.contains("is-active") });
+		return { host, exec, toasts, writes, strip, tap, repaint, seen };
+	}
+
+	for (const surface of ["note", "pdf", "slides"] as const) {
+		for (const nib of ["pen", "highlighter"] as const) {
+			it(`${surface}: a finger tap on the lit ${nib} with its pop closed turns it off; the next tap opens the pop and lights it`, () => {
+				const r = rig(surface, nib);
+				r.tap();
+				r.tap();
+				const closedLit = r.seen();
+				r.tap();
+				const putDown = {
+					...r.seen(),
+					light: nibIsLit(r.host, nib),
+					picked: toolPickedHere(),
+					penInk: penInkEnabled(),
+					mouseInk: mouseInkEnabled(),
+					toasts: [...r.toasts],
+				};
+				r.tap();
+				const reopened = r.seen();
+				expect({ closedLit, putDown, reopened }, "lit and closed -> cursor, Keyboard mode not entered -> the next tap opens the pop lit").toEqual({
+					closedLit: { tool: nib, pop: null, lit: true },
+					putDown: { tool: nib, pop: null, lit: false, light: false, picked: false, penInk: true, mouseInk: false, toasts: ["Handwriting: cursor"] },
+					reopened: { tool: nib, pop: nib, lit: true },
+				});
+				expect(r.exec, "no command runs").not.toHaveBeenCalled();
+				expect(r.writes, "no setting written").not.toHaveBeenCalled();
+				r.strip.destroy();
+			});
+
+			it(`${surface}: after that put-down a pen stroke draws and lights the same ${nib}`, () => {
+				const r = rig(surface, nib);
+				r.tap();
+				r.tap();
+				r.tap();
+				const putDown = r.seen().lit;
+				// What a pen contact does on the ink path (InkOverlayPenPath.ts).
+				markPenHardwareSeen();
+				r.repaint();
+				expect(
+					{ putDown, draws: r.host.penInksHere() && penInkEnabled(), after: r.seen(), light: nibIsLit(r.host, nib) },
+					"the pen draws and the nib it had lights again",
+				).toEqual({ putDown: false, draws: true, after: { tool: nib, pop: null, lit: true }, light: true });
+				r.strip.destroy();
+			});
+		}
+	}
+
+	it("the put-down darkens the nib in every open pane", () => {
+		const a = rig("note", "pen");
+		const b = rig("pdf", "pen");
+		a.tap();
+		a.tap();
+		b.repaint();
+		const before = b.seen().lit;
+		a.tap();
+		b.repaint();
+		expect({ before, after: b.seen().lit, light: nibIsLit(b.host, "pen") }, "the second pane goes dark with the first").toEqual({
+			before: true,
+			after: false,
+			light: false,
+		});
+		a.strip.destroy();
+		b.strip.destroy();
+	});
+
+	it("pop open: a finger tap closes it and the nib stays lit", () => {
+		const r = rig("note", "pen");
+		r.tap();
+		const open = r.seen();
+		r.tap();
+		expect({ open, closed: r.seen(), toasts: r.toasts }, "as before this change").toEqual({
+			open: { tool: "pen", pop: "pen", lit: true },
+			closed: { tool: "pen", pop: null, lit: true },
+			toasts: [],
+		});
+		r.strip.destroy();
+	});
+
+	it("a pen tap on the lit nib with its pop closed opens the pop, as before", () => {
+		const r = rig("note", "pen");
+		r.tap();
+		r.tap();
+		r.tap("pen");
+		expect({ after: r.seen(), toasts: r.toasts, picked: toolPickedHere() }).toEqual({
+			after: { tool: "pen", pop: "pen", lit: true },
+			toasts: [],
+			picked: true,
+		});
+		r.strip.destroy();
+	});
+
+	it("iPhone (finger draws): a finger tap on the lit nib with its pop closed opens the pop, as before", () => {
+		const r = rig("note", "pen", { fingerInkAvailable: () => true });
+		r.tap();
+		const picked = r.seen();
+		r.tap();
+		expect({ picked, second: r.seen(), toasts: r.toasts }, "first tap picks with no pop; second opens it").toEqual({
+			picked: { tool: "pen", pop: null, lit: true },
+			second: { tool: "pen", pop: "pen", lit: true },
+			toasts: [],
+		});
+		r.strip.destroy();
+	});
+
+	it("a touch device that has never had a pen: a finger tap on the lit nib with its pop closed opens the pop and the nib stays lit, as before", () => {
+		resetPenToolsForTest();
+		// The pick a palette or hotkey Pen press records; with no pen ever seen it lights the nib through the mouse grant.
+		markToolPicked();
+		const r = rig("note", "pen");
+		const premise = { ever: penHardwareEverSeen(), ...r.seen(), light: nibIsLit(r.host, "pen") };
+		r.tap();
+		const opened = r.seen();
+		r.tap();
+		const closed = r.seen();
+		r.tap();
+		const third = { ...r.seen(), light: nibIsLit(r.host, "pen"), picked: toolPickedHere(), mouseInk: mouseInkEnabled() };
+		expect({ premise, opened, closed, third, toasts: r.toasts }, "no pen ever: the tap only toggles the pop, the tool is not put down").toEqual({
+			premise: { ever: false, tool: "pen", pop: null, lit: true, light: true },
+			opened: { tool: "pen", pop: "pen", lit: true },
+			closed: { tool: "pen", pop: null, lit: true },
+			third: { tool: "pen", pop: "pen", lit: true, light: true, picked: true, mouseInk: false },
+			toasts: [],
+		});
+		expect(r.exec, "no command runs").not.toHaveBeenCalled();
+		expect(r.writes, "no setting written").not.toHaveBeenCalled();
+		r.strip.destroy();
+	});
+});

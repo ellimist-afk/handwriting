@@ -14,7 +14,7 @@ import { fillRibbon, MAX_RASTER_PATH_EXTENT } from "./RibbonRenderer";
 import { InkPoint, InkStroke, InkTool } from "./Stroke";
 import { paintPurgeSentinel } from "./PurgeSentinel";
 import { strokeRev } from "./StrokeRev";
-import { inkColorFor } from "./InkTheme";
+import { inkColorFor, liveInkColorFor } from "./InkTheme";
 import { strokeWidthPolicy } from "./StrokeWidth";
 
 /**
@@ -147,7 +147,7 @@ export function drawSegment(
 	const y2 = (to.y - cam.y) * cam.zoom;
 	// Average the two samples' pressures for the segment width.
 	const wWorld = widthForPressure(style, (from.pressure + to.pressure) / 2);
-	ctx.strokeStyle = inkColorFor(style);
+	ctx.strokeStyle = liveInkColorFor(style);
 	ctx.lineWidth = Math.max(0.5, wWorld * cam.zoom);
 	ctx.lineCap = "round";
 	ctx.lineJoin = "round";
@@ -155,7 +155,7 @@ export function drawSegment(
 		ctx.save();
 		try {
 			const hw = ctx.lineWidth / (2 * cam.zoom);
-			fillRibbon(ctx, cam, [{ x: from.x, y: from.y, hw }, { x: to.x, y: to.y, hw }], inkColorFor(style), true);
+			fillRibbon(ctx, cam, [{ x: from.x, y: from.y, hw }, { x: to.x, y: to.y, hw }], liveInkColorFor(style), true);
 		} finally { ctx.restore(); }
 		return;
 	}
@@ -181,7 +181,7 @@ export function drawSmoothSegment(
 	const cy = (seg.ctrl.y - cam.y) * cam.zoom;
 	const ex = (seg.to.x - cam.x) * cam.zoom;
 	const ey = (seg.to.y - cam.y) * cam.zoom;
-	ctx.strokeStyle = inkColorFor(style);
+	ctx.strokeStyle = liveInkColorFor(style);
 	ctx.lineWidth = Math.max(0.5, widthForPressure(style, seg.pressure) * cam.zoom);
 	ctx.lineCap = "round";
 	ctx.lineJoin = "round";
@@ -276,12 +276,14 @@ function drawStrokeUnderItsPressure(
 	// right on any layer without the caller having to remember which it was.
 	const flat = stroke.tool === "highlighter";
 	const shape = shapeFor(flat, stroke.pressureProfile);
-	const baseStyle: PenStyle = {
+	const baseStyle: PenStyle & { readonly tool?: InkTool } = {
 		// Adapted here so every consumer of this derived style - the ribbon
 		// fill below, and drawSegment on the unribboned path - paints the one
 		// colour. Resolving an already-resolved colour is a memo hit and a
 		// no-op; the light foreground is not itself near-black or near-white.
 		color: inkColorFor(stroke),
+		// Rides through strokeWidthPolicy's copy so drawSegment can tell a highlighter.
+		tool: stroke.tool,
 		baseWidth: stroke.width,
 		minWidthFactor: styleOverride?.minWidthFactor ?? shape.minWidthFactor,
 		gamma: styleOverride?.gamma ?? shape.gamma,

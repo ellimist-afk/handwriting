@@ -298,9 +298,11 @@ describe("the rule: readable at the destination", () => {
 		expect(readableInkColor("rgba(244, 244, 242, 0.5)", WHITE)).toBe("rgba(0, 0, 0, 0.5)");
 	});
 
-	it("a neutral pen on a dark page still takes the smallest move toward white", () => {
-		const out = readableInkColor("#111111", NEAR_BLACK);
-		expect(out).not.toBe("#ffffff");
+	it("a near-black neutral pen on a dark page goes light whole; a lighter grey still takes the smallest move", () => {
+		expect(readableInkColor("#111111", NEAR_BLACK)).toBe("#E6E6E6");
+		const out = readableInkColor("#606060", NEAR_BLACK);
+		expect(out).not.toBe("#E6E6E6");
+		expect(contrastOn(out, NEAR_BLACK)).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
 		expect(contrastOn(out, NEAR_BLACK)).toBeLessThan(EXPORT_MIN_CONTRAST + 1);
 	});
 

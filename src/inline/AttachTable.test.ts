@@ -39,6 +39,7 @@ import { measureSpans, recordLines } from "./EmbedInkMeasure";
 import { inkSvgLayers } from "../ink/SvgExport";
 import { keptShownStrokes } from "./AttachFollow";
 import { paragraphEl, readOnlyView, sectionsOf, VIEWS, type ViewKind, type ViewSection } from "./readOnlyTableDom.testutil";
+import { resetInkTheme, setInkReadableOnScreen } from "../ink/InkTheme";
 
 /**
  * Each stroke an embed paint in a G2-13 cell hands the renderer, with its context and camera: `on` set by those cells
@@ -3236,7 +3237,7 @@ describe("Export to PDF through its own print path: the screen call, then the pr
  * root's as before) at a display ratio of 2 in an 800 x 600 client: an ink box past 2 M px is drawn as a tile and scrolls
  * through the listener (EmbedInk.ts paint, tiled). Reads are counted on the view's document: walks, rects and ranges.
  */
-function paintable(v: View, o: { sizer?: boolean } = {}) {
+function paintable(v: View, o: { sizer?: boolean; ctx?: () => unknown } = {}) {
 	const root = domOf(v.root as unknown as FEl), doc = v.doc, win = doc.defaultView as unknown as Record<string, unknown>;
 	type On = Map<string, Set<() => void>>;
 	const listen = (m: On) => ({
@@ -3256,7 +3257,7 @@ function paintable(v: View, o: { sizer?: boolean } = {}) {
 	doc.createRange = () => { ranges++; return make(); };
 	const createEl = (tag: string, a: { cls?: string } = {}) => {
 		const el = domOf(new FEl(tag, a.cls ?? "", doc));
-		if (tag === "canvas") Object.assign(el, { width: 0, height: 0, getContext: () => null });
+		if (tag === "canvas") Object.assign(el, { width: 0, height: 0, getContext: () => (o.ctx ? o.ctx() : null) });
 		(root as unknown as { appendChild(c: FEl): FEl }).appendChild(el);
 		return el;
 	};
@@ -4062,6 +4063,53 @@ describe("P14 G2-20: a code fence in a list item: its pipe lines are code, not a
 			const d = shownBy(placedIn(v as unknown as View, path, SIG), "c", storedOf(path).get("c")!), off = lessMove(d, own, was);
 			note(`TABLE-ATTACH read-only G2-20 fence, ${kind}: drawn from stored ${JSON.stringify(d)}, off its Mon ${JSON.stringify(off)}`);
 			expect(onIt(off), `off its word by ${JSON.stringify(off)}`).toBe(true);
+		});
+	}
+});
+
+/** A 2d context that keeps the colour of every fill and stroke, in order. */
+function colourCtx(colours: string[]): unknown {
+	const state: Record<string, unknown> = { fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 1 };
+	return new Proxy({} as Record<string, unknown>, {
+		get(_t, p) {
+			const key = String(p);
+			if (key in state) return state[key];
+			if (key === "fill") return () => colours.push(String(state.fillStyle));
+			if (key === "stroke") return () => colours.push(String(state.strokeStyle));
+			if (key === "getContextAttributes") return () => ({ desynchronized: false });
+			if (key === "getTransform") return () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+			return () => undefined;
+		},
+		set(_t, p, v) {
+			state[String(p)] = v;
+			return true;
+		},
+	});
+}
+
+describe("the readable-ink switch on a Reading view drawn as a tile", () => {
+	const BLACK = "#000000", LIGHT_INK = "#E6E6E6";
+	for (const on of [true, false]) {
+		it(`switch ${on ? "on" : "off"}, dark theme: the tile paints the black pen ${on ? "light" : "as saved"}`, async () => {
+			const path = `table-ink-switch-${on ? "on" : "off"}.md`;
+			await readScene(path);
+			inlineInk.record(path).strokes = [...inlineInk.strokes(path), loop("tall", 20, 700, 10, 3000)].map((x) => ({ ...x, color: BLACK }));
+			const colours: string[] = [];
+			setInkReadableOnScreen(on);
+			vi.stubGlobal("document", { body: { classList: { contains: (c: string) => c === "theme-dark" } } });
+			try {
+				const L = paintable(viewOf("reading", LINES), { sizer: true, ctx: () => colourCtx(colours) });
+				await withViewInk(async () => {
+					attachEmbedInk(L.root, path, inlineInk.strokes(path));
+					await drain();
+					expect(embedInkTileOf(L.root), "premise: the view draws a tile").not.toBeNull();
+					expect(colours.length, "the tile painted").toBeGreaterThan(0);
+					for (const c of colours) expect(c, `switch ${on ? "on" : "off"}`).toBe(on ? LIGHT_INK : BLACK);
+				});
+			} finally {
+				vi.unstubAllGlobals();
+				resetInkTheme();
+			}
 		});
 	}
 });

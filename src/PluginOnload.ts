@@ -13,14 +13,15 @@ import { syncUndoTraceForDiagnostics } from "./diag/UndoHistoryTrace";
 import { surfaceExtents } from "./inline/SurfaceExtent";
 import { noteCameras, setNoteCameraStore } from "./inline/NoteCamera";
 import { setInkClipboardStore } from "./inline/InkClipboard";
-import { refreshInkTheme } from "./ink/InkTheme";
+import { inkReadableOnScreenEnabled, refreshInkTheme } from "./ink/InkTheme";
 import { setDiagnosticsChangedListener } from "./diag/DiagSwitch";
 import { isMarkdownPath } from "./util/MarkdownPath";
 import { NotePaper } from "./inline/NotePaper";
-import { embedInkChanged, embedInkFileOpened, embedInkRenamed, initEmbedInkFontRef, initEmbedInkRefresh } from "./inline/EmbedInk";
+import { embedInkChanged, embedInkFileOpened, embedInkRenamed, embedInkRepaintAll, initEmbedInkFontRef, initEmbedInkRefresh } from "./inline/EmbedInk";
 import { initEmbedInkPrintPaper } from "./inline/EmbedInkPrint";
 import { onInkChanged } from "./inline/InkEvents";
 import { setPenHardwareStore } from "./inline/PenToolsMode";
+import { setPalmLineStore } from "./input/PalmShield";
 import { setLegacyPressureStore } from "./settings/LegacyPressureLock";
 import { canvasForNote, CanvasNoteOverride } from "./inline/CanvasNoteOverride";
 import { PageStore, WRITE_ATTEMPTS } from "./persistence/PageStore";
@@ -85,6 +86,10 @@ declare module "./main" {
 			// `"true"` over as the boolean. The restore accepts both spellings
 			// (PenToolsMode.ts); narrowing it here would only hide that.
 			load: (key) => this.app.loadLocalStorage(key) as string | boolean | null,
+			save: (key, value) => this.app.saveLocalStorage(key, value),
+		});
+		setPalmLineStore({
+			load: (key) => this.app.loadLocalStorage(key) as unknown,
 			save: (key, value) => this.app.saveLocalStorage(key, value),
 		});
 		// What old ink draws under is this device's too: a lock in data.json could reach another device's old ink.
@@ -469,6 +474,7 @@ declare module "./main" {
 			this.app.workspace.on("css-change", () => {
 				refreshInkTheme(document);
 				repaintAllInkOverlays();
+				if (inkReadableOnScreenEnabled()) embedInkRepaintAll();
 				// A paper pitch the old theme's stylesheet refused is tried again under the new one.
 				paperCssChangeAll();
 				// The strip previews ink - the tinted palette button and the

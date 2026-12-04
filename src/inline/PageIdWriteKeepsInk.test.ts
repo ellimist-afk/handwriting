@@ -2,11 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorState, Transaction, type SelectionRange, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
-import { InkOverlayPlugin, inlineInk, instances } from "./InkOverlay";
+import { InkOverlayPlugin, inlineInk, instances, setShapeSnap } from "./InkOverlay";
+import { InlinePenRouter } from "./InlinePenRouter";
+import { SnapPreviewCanvas } from "./SnapPreview";
+import type { InkOp } from "./InkHistory";
+import { StrokeFrame } from "./StrokeFrame";
+import { Camera } from "../camera/Camera";
+import { worldToScreen, type CameraState } from "../camera/coordinates";
+import { StrokeIndex } from "../ink/StrokeIndex";
+import { DEFAULT_PEN } from "../ink/PenStyle";
 import * as reload from "./InkOverlayReload";
 import type { InlineInkHost } from "./InlineInkStore";
 import { claimMarkdown, UnreadableFrontmatterError } from "./InlineClaim";
-import { LineAnchors } from "./LineAnchor";
+import { bodyFromOf, LineAnchors, type LineLayout } from "./LineAnchor";
 import type { FollowMeasure } from "./AttachFollow";
 import { targetAt, type AttachmentRecord } from "./InkAttachments";
 import { SelectionModel } from "../objects/SelectionModel";
@@ -37,6 +45,8 @@ let claims: { path: string; id: string }[] = [];
 let landing: { resolve: (r: { pageId: string; futureVersion?: number }) => void; reject: (err: Error) => void }[] = [];
 /** Each save handed to the host: every stroke's top as it was handed. */
 let saves: Map<string, number>[] = [];
+/** Run once inside the next claim, as the host takes it. */
+let atClaim: (() => void) | null = null;
 
 /** A pen stroke (or a highlighter one) along world height `y`. */
 function stroke(id: string, y: number, tool: InkTool = "pen"): InkStroke {
@@ -53,10 +63,14 @@ beforeEach(() => {
 	claims = [];
 	landing = [];
 	saves = [];
+	atClaim = null;
 	inlineInk.attachHost({
 		readPageId: () => null,
 		claimId: (path, id) => {
 			claims.push({ path, id });
+			const now = atClaim;
+			atClaim = null;
+			now?.();
 			return new Promise((resolve, reject) => landing.push({ resolve, reject }));
 		},
 		loadSidecar: async (pageId): Promise<ParseResult> => {
@@ -72,6 +86,7 @@ afterEach(() => {
 	instances.clear();
 	inlineInk.handleDelete(PATH);
 	(inlineInk as unknown as { host: InlineInkHost | null }).host = null;
+	setShapeSnap(true);
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
@@ -113,10 +128,14 @@ interface PaneOptions {
 	propsAsSource?: boolean;
 	/** Ink attached to text followed as the editor's update and measure follow it (the pane's own line anchors). */
 	group?: boolean;
+	/** The editor's measure runs its reads and takes no scroll request: one sent to it is dropped, as when a later scroll in the editor replaces it. */
+	noMeasure?: boolean;
+	/** The editor's measure runs none of its reads: a scroll request is taken before any of them. */
+	noReads?: boolean;
 }
 
 /** One open editor of the note: one row per line, the text's top on screen is the ink layer's top. */
-function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScroll = Infinity, front = "", propsAsSource = false, group = false }: PaneOptions = {}) {
+function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScroll = Infinity, front = "", propsAsSource = false, group = false, noMeasure = false, noReads = false }: PaneOptions = {}) {
 	let state = EditorState.create({ doc: front + DOC });
 	const screen = { scrollTop: scroll, updateState: 0 };
 	/** The rows' height against ROW (a font zoom changes it) and the scroller's size now, px. */
@@ -124,6 +143,8 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 	const size = { h: VIEW_H, w: VIEW_W };
 	const row = () => ROW * rowScale;
 	const sent: Transaction[] = [];
+	/** The measure requests waiting for the editor's next measure. */
+	const measures: { read: () => unknown; write?: (measured: unknown) => void }[] = [];
 	const hidden = () => (source || propsAsSource ? 0 : fenceEnd(state.doc));
 	/** The properties block above the text now, px. */
 	const above = () => (!source && !propsAsSource && fenceEnd(state.doc) > 0 ? props : 0);
@@ -156,6 +177,7 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 		posAtCoords: (c: { x: number; y: number }) => posAt(c.y),
 		coordsAtPos: (pos: number) => rect(pos),
 		domAtPos: (pos: number) => ({ node: { nodeType: 3, length: 1, nodeValue: "l", ownerDocument: { createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => [rect(pos)] }) } }, offset: 0 }),
+		requestMeasure: (request?: { read: () => unknown; write?: (measured: unknown) => void }) => { if (request) measures.push(request); },
 		dispatch: (input: Transaction | TransactionSpec) => {
 			const tr = input instanceof Transaction ? input : state.update(input);
 			const startState = state;
@@ -168,7 +190,9 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 				// Attached ink hears the change in the same update (updateLineAnchors' followDocChanged).
 				if (group && tr.docChanged) overlay.followDocChanged(PATH, u);
 			} finally { screen.updateState = 0; }
-			// The editor's measure: its scroll handlers take a request first (the overlay's own takes the write's), else the default scroll.
+			// The editor's measure: its reads run first, as in the editor; then its scroll handlers take a request (the overlay's own takes the write's), else the default scroll.
+			if (!noReads) for (const m of measures.splice(0)) { const measured = m.read(); m.write?.(measured); }
+			if (noMeasure) return;
 			for (const e of tr.effects) {
 				const t = e.value as { range?: SelectionRange; yMargin?: number; isSnapshot?: boolean } | null;
 				if (!t || typeof t !== "object" || !t.range || t.yMargin === undefined || !("isSnapshot" in t)) continue;
@@ -231,6 +255,8 @@ function pane({ source = true, scroll = SCROLL, fontZoom = 1, props = 0, maxScro
 		},
 		/** Line `n`'s top in the text now, layout px. */
 		lineTop,
+		/** The lines as the line anchors read them, laid out now. */
+		layout: (): LineLayout => ({ lines: state.doc.lines, lineText: (n) => state.doc.line(n).text, lineTop, pxPerWorld: fontZoom, bodyFrom: bodyFromOf(state.doc) }),
 		/** The world height under screen height `y` now. */
 		worldAt: (y: number) => (y - docTop()) / fontZoom,
 		/** A stroke's top on screen now, px. */
@@ -497,27 +523,22 @@ describe("Source mode, the page id write: the text and the first stroke stay whe
 		expectInkHeld(e, "h1", ink);
 	});
 
-	it("the pen down through the write: the stroke before it stays where it was drawn, and the live stroke keeps the points the pen gave it", async () => {
+	it("the pen down through the write: the stroke before it stays where it was drawn, and the live stroke keeps its points, the pen's rect and the camera it began in", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
 		const e = pane();
+		const pen = penOn(e);
 		await firstStroke(e);
 		const ink = e.shownTop("s1");
 		// Pen down two rows under the first stroke: the pen's rect is read once here and kept till the lift.
-		e.overlay.router.isStroking = true;
-		const live = stroke("live", e.worldAt(ink + 2 * ROW));
-		const pen = live.points.map((p) => ({ ...p }));
+		const y = ink + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		const before = pen.held();
+		expect(before.points.length, "precondition: the stroke has points").toBeGreaterThan(1);
 		e.writeLands(firstId());
 		await beforePaint();
-		e.overlay.router.isStroking = false;
-		inlineInk.commit(PATH, live);
-		land();
-		await vi.advanceTimersByTimeAsync(10_000);
-		expect(saves.length, "nothing saved").toBeGreaterThan(0);
-		const saved = saves[saves.length - 1]!;
-		expect(inStore("live").points, "LIVE STROKE MOVED: its points in the store are not the pen's").toEqual(pen);
-		expect(saved.get("live"), "LIVE STROKE MOVED: saved off the pen's points").toBe(pen[0]!.y);
+		expect(pen.held(), "LIVE STROKE CHANGED AT THE WRITE: its points, the pen's rect or its camera").toEqual(before);
 		expectInkHeld(e, "s1", ink);
-		expect(offsetOnLine(e, saved.get("s1")!, LINE + 3), "SAVED OFF ITS LINE: the first stroke's height on its line").toBeCloseTo(DRAWN, 1);
 	});
 
 	it("a claim that failed on a write error, then claimed again by the next stroke: every stroke drawn meanwhile stays where it was drawn", async () => {
@@ -664,4 +685,600 @@ describe("The editor's box moves, the font zooms or the scroller resizes before 
 			expect(saved, `SAVED OFF ITS LINE: ${saved.toFixed(2)} px, want ${want.toFixed(2)}`).toBeCloseTo(want, 1);
 		});
 	}
+});
+
+/** The real pen down, raw moves and lift on the pane, mapped by the router with the rect read at pen down; the layers that draw are stand-ins. */
+function penOn(e: ReturnType<typeof pane>) {
+	setShapeSnap(false);
+	const o = e.overlay;
+	const ctx = { beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {}, fill() {}, stroke() {}, save() {}, restore() {} };
+	const wet = { clear() {}, clearStroke() {}, countPainted: () => 0, appendPoint() {}, beginStroke() {}, contactHalfWidth: () => 1, head: () => null };
+	const tail = { clear() {}, clearAll() {}, drawHead() {}, configureInlineBacking() {}, placeInline() {}, restoreFullSurface() {}, prepareLive() {} };
+	const router = Object.create(InlinePenRouter.prototype) as InlinePenRouter;
+	Object.assign(router, { rectEl: o.container, scaleProvider: () => o.scale, activePenId: null });
+	router.refreshRect();
+	// The editor already has focus, so the pen down asks it for none.
+	Object.defineProperty(o.view, "hasFocus", { value: true });
+	/** The camera each committed stroke paint was drawn at, and the camera at each whole-layer repaint. */
+	const paintCams: CameraState[] = [], repaintCams: CameraState[] = [];
+	Object.assign(o, {
+		committedCtxFor(this: typeof o) { paintCams.push({ ...this.camera.snapshot }); return ctx; },
+		repaint(this: typeof o) { repaintCams.push({ ...this.camera.snapshot }); },
+		router, frame: new StrokeFrame(), camera: new Camera(),
+		syncCamera(this: typeof o) { if (this.frame.locked) return; this.camera.setState(0, (BOX - this.view.documentTop) / this.fontZoom, this.fontZoom); },
+		mode: "ink", strokePenGesture: true, strokeRawMax: 0, mouseStroke: false, strokeGain: 1, builder: null, frameTicking: false, scrollsDuringStroke: 0,
+		cssWidth: VIEW_W, cssHeight: VIEW_H, wet, activeWet: wet, highlightWet: wet, highlightWetCanvas: { setCssStyles() {} }, tail,
+		penStyle: { ...DEFAULT_PEN }, highlighterStyle: { ...DEFAULT_PEN }, activeStyle: { ...DEFAULT_PEN },
+		rawLastMoveT: 0, rawLastMoveX: 0, rawLastMoveY: 0, strokeIndex: new StrokeIndex(), indexDirty: true, repaintQueued: false,
+		committedCtx: ctx, highlightCtx: ctx, damage: { addRect() {}, addAll() {} }, eraserEl: null, viewportPan: { x: 0, y: 0 }, previewInkOffset: 0,
+		boundReadout: { floorX: 0, floorY: 0, bx: 0, width: 0, rawX: 0, cx: 0, rawY: 0, cy: 0, dragFrame: false, neverZoomed: false, steady: false, next: 0, fromScale: 0, fromScaleValid: false, restCeilX: 0, startX: 0, startY: 0, lastX: 0, lastY: 0, bounded: false, settling: false },
+		selectionDeleteKeys: { reset() {} }, erased: [], erasePieces: new Set(), eraseFrom: [], eraseWhole: false, predReal: [], predLastTail: [],
+		updateHandwritingPageClass() {}, repaintPath() {}, updateExtent() {}, recordCommitDiagnostics() {}, hidePenCursor() {}, hideEraserCursor() {},
+		schedulePresentProbe() {}, drawPredictedTail() {}, recordPenDownState() {}, ensurePenTools() {}, startFrameTicker() {}, probeSample() {},
+		backingNow: () => 1, dispatchInk: () => {}, lineAnchorsMoved: () => {},
+	});
+	o.syncCamera();
+	const pointerId = 9;
+	const at = (x: number, y: number, t: number, type = "pointermove") =>
+		({ type, clientX: x, clientY: y, pointerType: "pen", pointerId, pressure: 0.5, buttons: 1, button: 0, timeStamp: t, tiltX: 0, tiltY: 0 }) as unknown as PointerEvent;
+	return {
+		paintCams, repaintCams,
+		/** The live stroke's points so far, the pen's rect and the camera it maps with. */
+		held() {
+			const points = (o.builder?.snapshotReleaseFiltered() ?? []).flatMap((s: InkStroke) => s.points.map((p) => ({ x: p.x, y: p.y })));
+			return { points, rect: { top: router.rect.top, left: router.rect.left }, camera: { ...o.camera.snapshot } };
+		},
+		/** The camera the pane maps with now, from the editor's layout now. */
+		freshCamY: () => (BOX - o.view.documentTop) / o.fontZoom,
+		/** The contact ends with no lift: a window blur. */
+		cancel() {
+			o.strokeAbandoned();
+			(router as unknown as { activePenId: number | null }).activePenId = null;
+		},
+		/** The pen touches down at screen (x, y): the router claims it and reads the rect once. */
+		down(x: number, y: number) {
+			(router as unknown as { activePenId: number | null }).activePenId = pointerId;
+			router.refreshRect();
+			const ev = at(x, y, 0, "pointerdown");
+			o.penDown(router.sampleFrom(ev), ev);
+		},
+		/** The pen moves to screen (x, y). */
+		move(x: number, y: number, t: number) { const ev = at(x, y, t); o.penRaw([router.sampleFrom(ev)], ev); },
+		/** The pen lifts: the commit. */
+		up() {
+			paintCams.length = 0;
+			repaintCams.length = 0;
+			o.penUp({ type: "pointerup", pointerType: "pen", pointerId, buttons: 0, pressure: 0 } as unknown as PointerEvent);
+			(router as unknown as { activePenId: number | null }).activePenId = null;
+		},
+	};
+}
+
+/** The pen draws left to right along screen height `y`; `write` runs halfway, then the rest of the stroke. */
+async function drawThrough(pen: ReturnType<typeof penOn>, y: number, write: () => void) {
+	pen.down(60, y);
+	for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+	write();
+	await beforePaint();
+	for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+}
+
+/** The one stroke in the store but the first. */
+function liveStroke(): InkStroke {
+	const live = inlineInk.strokes(PATH).filter((s) => s.id !== "s1");
+	expect(live, "precondition: the lift committed one stroke").toHaveLength(1);
+	return live[0]!;
+}
+
+/** A stroke's height on line `line` less where the pen drew in its row, px, as last saved. */
+function savedOffLine(e: ReturnType<typeof pane>, id: string, line: number): number {
+	expect(saves.length, "nothing saved").toBeGreaterThan(0);
+	const y = saves[saves.length - 1]!.get(id);
+	expect(y, `stroke ${id} not in the last save`).toBeDefined();
+	return offsetOnLine(e, y!, line) - DRAWN;
+}
+
+describe("a stroke the pen is still drawing when the page id write lands", () => {
+	it("Source mode: the stroke under the pen through the write is saved where the pen drew it, on its line, unbroken", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const pen = penOn(e);
+		await firstStroke(e);
+		const ink = e.shownTop("s1");
+		// Two rows under the first stroke, drawn left to right; the write lands halfway.
+		const y = ink + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		const text = e.topText();
+		e.writeLands(firstId());
+		await beforePaint();
+		expectTextHeld(e, text);
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = inlineInk.strokes(PATH).find((s) => s.id !== "s1");
+		expect(live, "precondition: the lift committed the stroke").toBeDefined();
+		// What the lift's own task painted, and the camera the editor's layout gives now.
+		const paintCam = pen.paintCams.at(-1), repaintCam = pen.repaintCams.at(-1), freshY = pen.freshCamY();
+		const liftY = inStore(live!.id).points[0]!.y;
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(saves.length, "nothing saved").toBeGreaterThan(0);
+		const saved = saves[saves.length - 1]!;
+		expectInkHeld(e, "s1", ink);
+		expect(offsetOnLine(e, saved.get("s1")!, LINE + 3), "SAVED OFF ITS LINE: the first stroke's height on its line").toBeCloseTo(DRAWN, 1);
+		const ys = inStore(live!.id).points.map((p) => p.y);
+		const spread = Math.max(...ys) - Math.min(...ys);
+		expect(spread, `LIVE STROKE BROKEN: its points span ${Math.round(spread * 100) / 100} px`).toBeLessThan(1);
+		const off = offsetOnLine(e, saved.get(live!.id)!, LINE + 2 + 3) - DRAWN;
+		expect(Math.abs(off), `LIVE STROKE SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+		// The lift's own paint showed the stroke on the pen's path, and it repainted the layer at the camera of now.
+		expect(paintCam, "precondition: the lift painted the stroke").toBeDefined();
+		const painted = worldToScreen(paintCam!, 0, liftY).y + BOX;
+		expect(Math.abs(painted - y), `LIFT PAINTED OFF THE PEN'S PATH by ${Math.round((painted - y) * 100) / 100} px`).toBeLessThan(1);
+		expect(repaintCam, "THE LAYER WAITS FOR A FRAME: no repaint in the lift's own task").toBeDefined();
+		expect(repaintCam!.y, "REPAINTED AT AN OLD CAMERA").toBeCloseTo(freshY, 2);
+	});
+
+	it("Source mode: the stroke under the pen through the write is anchored to the line it shows on", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const anchors = new LineAnchors(() => e.layout());
+		anchors.setSignature({ width: VIEW_W, fontPx: 16, charWidth: 8 });
+		e.overlay.lineAnchorState = anchors;
+		const pen = penOn(e);
+		await firstStroke(e);
+		await drawThrough(pen, e.shownTop("s1") + 2 * ROW, () => e.writeLands(firstId()));
+		pen.up();
+		const live = liveStroke();
+		expect(live.lineAnchor, "precondition: the lift anchored the stroke").toBeDefined();
+		expect(live.lineAnchor!.line, "ANCHORED TO ANOTHER LINE than the one the stroke shows on").toBe(LINE + 2 + 3);
+		expect(live.lineAnchor!.y, "the anchor no longer names the stroke's height").toBe(live.bbox.y);
+	});
+
+	it("two editors of the note, the pen in the second and the write reaching the first one first: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1"), ib = b.shownTop("s1");
+		await drawThrough(pen, ib + 2 * ROW, () => { a.writeLands(firstId()); b.writeLands(firstId()); });
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expectInkHeld(b, "s1", ib);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `LIVE STROKE IN THE SECOND EDITOR SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors of the note, the pen put down in the second after the write reaches the first and before it reaches the second: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1"), ib = b.shownTop("s1");
+		const y = ib + 2 * ROW;
+		a.writeLands(firstId());
+		await beforePaint();
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		b.writeLands(firstId());
+		await beforePaint();
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expectInkHeld(b, "s1", ib);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE PUT DOWN BETWEEN THE TWO EDITORS' WRITES SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors of the note, the pen put down in the second after the write reaches the first and lifted before it reaches the second: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1"), ib = b.shownTop("s1");
+		const y = ib + 2 * ROW;
+		a.writeLands(firstId());
+		await beforePaint();
+		pen.down(60, y);
+		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		b.writeLands(firstId());
+		await beforePaint();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expectInkHeld(b, "s1", ib);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE PUT DOWN AND LIFTED BETWEEN THE TWO EDITORS' WRITES SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors of the note, the pen down in the second before the write reaches the first and lifted before it reaches the second: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1"), ib = b.shownTop("s1");
+		await drawThrough(pen, ib + 2 * ROW, () => a.writeLands(firstId()));
+		pen.up();
+		const live = liveStroke();
+		b.writeLands(firstId());
+		await beforePaint();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expectInkHeld(b, "s1", ib);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE LIFTED BETWEEN THE TWO EDITORS' WRITES SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors of the note, the write reaching the second first with its text not kept there, the pen put down in the second after that and still down when the write reaches the first: the stroke is saved where the pen drew it", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1");
+		expect(reload.claimAnchorHeldForTest(b.overlay), "precondition: the second editor waits for the write").toBe(true);
+		// The second editor scrolls before the write reaches it, so it does not keep its text.
+		b.screen.scrollTop += 10;
+		b.writeLands(firstId());
+		await beforePaint();
+		// Five rows under the first stroke's line, laid out after the write: the line two under it before the write.
+		const y = b.shownTop("s1") + 5 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		a.writeLands(firstId());
+		await beforePaint();
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DRAWN AFTER ITS EDITOR'S WRITE SAVED OFF WHERE THE PEN DREW IT by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors of the note, the pen in the second down through the write reaching the first and, a turn later, the second: the stroke moves once, on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1"), ib = b.shownTop("s1");
+		const y = ib + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 2; i++) pen.move(60 + i * 10, y, i * 8);
+		a.writeLands(firstId());
+		await beforePaint();
+		for (let i = 3; i <= 4; i++) pen.move(60 + i * 10, y, i * 8);
+		b.writeLands(firstId());
+		await beforePaint();
+		for (let i = 5; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expectInkHeld(b, "s1", ib);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DOWN THROUGH BOTH EDITORS' WRITES SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("a pen hold through the write snaps the stroke to a shape: the shape and the freehand it replaced are both on the stroke's line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+		vi.spyOn(SnapPreviewCanvas.prototype, "show").mockImplementation(() => true);
+		vi.spyOn(SnapPreviewCanvas.prototype, "clear").mockImplementation(() => {});
+		const e = pane();
+		const pen = penOn(e);
+		setShapeSnap(true);
+		const ops: InkOp[] = [];
+		e.overlay.dispatchInk = (op: InkOp) => ops.push(op);
+		await firstStroke(e);
+		const y = e.shownTop("s1") + 2 * ROW;
+		await drawThrough(pen, y, () => e.writeLands(firstId()));
+		// The fit needs eight points: one more along the line.
+		pen.move(130, y, 56);
+		// The pen holds still until the shape shows, then lifts.
+		vi.advanceTimersByTime(350);
+		pen.up();
+		expect(ops.map((op) => op.type), "precondition: the lift recorded the landing and the snap").toEqual(["add", "replace"]);
+		const shape = liveStroke();
+		const freehand = (ops[1] as Extract<InkOp, { type: "replace" }>).removed[0]!;
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		const off = savedOffLine(e, shape.id, LINE + 2 + 3);
+		expect(Math.abs(off), `SHAPE SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+		const freeOff = offsetOnLine(e, freehand.points[0]!.y, LINE + 2 + 3) - DRAWN;
+		expect(Math.abs(freeOff), `THE FREEHAND AN UNDO PUTS BACK IS OFF ITS LINE by ${Math.round(freeOff * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("a contact cancelled through the write takes nothing with it: the next stroke, drawn after the write, is saved where the pen drew it", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const pen = penOn(e);
+		await firstStroke(e);
+		await drawThrough(pen, e.shownTop("s1") + 2 * ROW, () => e.writeLands(firstId()));
+		pen.cancel();
+		expect(inlineInk.strokes(PATH).map((s) => s.id), "precondition: the cancelled contact stored nothing").toEqual(["s1"]);
+		// After the write: four rows under the first stroke as it shows now.
+		const y = e.shownTop("s1") + 4 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, 100 + i * 8);
+		pen.up();
+		const next = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		const off = savedOffLine(e, next.id, LINE + 4 + 3);
+		expect(Math.abs(off), `NEXT STROKE SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+});
+
+describe("a pen put down after the page id write reaches its editor and before that editor puts its text back", () => {
+	it("one editor: the stroke is saved on its line, and the lift paints it on the pen's path", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const pen = penOn(e);
+		await firstStroke(e);
+		const ink = e.shownTop("s1");
+		const text = e.topText();
+		const y = ink + 2 * ROW;
+		e.writeLands(firstId());
+		expect(e.screen.scrollTop, "precondition: the text is not put back yet when the pen goes down").toBe(SCROLL);
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		await beforePaint();
+		expectTextHeld(e, text);
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		const paintCam = pen.paintCams.at(-1), liftY = inStore(live.id).points[0]!.y;
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(e, "s1", ink);
+		const off = savedOffLine(e, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE PUT DOWN BEFORE ITS EDITOR PUT THE TEXT BACK SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+		expect(paintCam, "precondition: the lift painted the stroke").toBeDefined();
+		const painted = worldToScreen(paintCam!, 0, liftY).y + BOX;
+		expect(Math.abs(painted - y), `LIFT PAINTED OFF THE PEN'S PATH by ${Math.round((painted - y) * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors, the first has put its text back: the pen put down in the second after its write and before it puts its text back: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1"), ib = b.shownTop("s1");
+		const tb = b.topText();
+		const y = ib + 2 * ROW;
+		a.writeLands(firstId());
+		await beforePaint();
+		const before = b.screen.scrollTop;
+		b.writeLands(firstId());
+		expect(b.screen.scrollTop, "precondition: the second editor's text is not put back yet when the pen goes down").toBe(before);
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		await beforePaint();
+		expectTextHeld(b, tb);
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expectInkHeld(b, "s1", ib);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE PUT DOWN IN THE SECOND EDITOR BEFORE IT PUT THE TEXT BACK SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("one editor: a stroke drawn after the editor has put its text back is saved where the pen drew it", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const pen = penOn(e);
+		await firstStroke(e);
+		e.writeLands(firstId());
+		await beforePaint();
+		const y = e.shownTop("s1") + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		const off = savedOffLine(e, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DRAWN AFTER THE TEXT WAS PUT BACK SAVED OFF WHERE THE PEN DREW IT by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors, the page id write does not reach the second inside the keep time: a stroke drawn in it after that is saved where the pen drew it", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1");
+		a.writeLands(firstId());
+		await beforePaint();
+		await vi.advanceTimersByTimeAsync(3001);
+		// The second editor still shows the note as it was, and the first stroke three rows lower in it: two rows under that stroke.
+		const y = b.shownTop("s1") + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DRAWN IN AN EDITOR THE WRITE DID NOT REACH IN TIME SAVED OFF WHERE THE PEN DREW IT by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+});
+
+describe("how long an editor waits for the page id write, and then for its text to be put back", () => {
+	it("one editor, the pen down before the write, which reaches the editor 2990 ms after the claim, the text put back 20 ms later: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const pen = penOn(e);
+		await firstStroke(e);
+		const ink = e.shownTop("s1");
+		const y = ink + 2 * ROW;
+		const text = e.topText();
+		vi.advanceTimersByTime(2990);
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		e.writeLands(firstId());
+		// The editor's measure runs a frame after the update.
+		vi.advanceTimersByTime(20);
+		await beforePaint();
+		expectTextHeld(e, text);
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(e, "s1", ink);
+		const off = savedOffLine(e, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE THROUGH A WRITE AT THE END OF THE KEEP TIME SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors, the first has put its text back; the second's request to put its text back is dropped: a stroke drawn in the second after its write is saved where the pen drew it", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW, noMeasure: true });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1");
+		a.writeLands(firstId());
+		await beforePaint();
+		const before = b.screen.scrollTop;
+		b.writeLands(firstId());
+		await beforePaint();
+		expect(b.screen.scrollTop, "precondition: the second editor did not put its text back").toBe(before);
+		vi.advanceTimersByTime(100);
+		// The second editor's text sits three rows lower and the first stroke with it: two rows under that stroke.
+		const y = b.shownTop("s1") + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DRAWN AFTER A DROPPED REQUEST SAVED OFF WHERE THE PEN DREW IT by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("one editor, its request to put the text back taken before any measure read: a stroke drawn after that is saved where the pen drew it", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane({ noReads: true });
+		const pen = penOn(e);
+		await firstStroke(e);
+		const text = e.topText();
+		e.writeLands(firstId());
+		await beforePaint();
+		expectTextHeld(e, text);
+		vi.advanceTimersByTime(100);
+		const y = e.shownTop("s1") + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		const off = savedOffLine(e, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DRAWN AFTER THE TEXT WAS PUT BACK WITH NO MEASURE READ SAVED OFF WHERE THE PEN DREW IT by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("the claim made inside an editor's update that lasts 5 ms more, the write reaching the editor 3003 ms after the claim: the stroke under the pen through it stays two rows under the first stroke, as drawn", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const e = pane();
+		const pen = penOn(e);
+		// The editor is inside an update when the claim is made, and for 5 ms after.
+		e.screen.updateState = 2;
+		atClaim = () => { vi.advanceTimersByTime(5); e.screen.updateState = 0; };
+		await firstStroke(e);
+		await beforePaint();
+		expect(reload.claimAnchorHeldForTest(e.overlay), "precondition: the editor waits for the write").toBe(true);
+		vi.advanceTimersByTime(2998);
+		const y = e.shownTop("s1") + 2 * ROW;
+		await drawThrough(pen, y, () => e.writeLands(firstId()));
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		const last = saves[saves.length - 1]!;
+		const apart = (last.get(live.id)! - last.get("s1")!) * e.fontZoom - 2 * ROW;
+		expect(Math.abs(apart), `WRITE PAST THE KEEP TIME MOVED ONE STROKE AND NOT THE OTHER: ${Math.round(apart * 100) / 100} px apart`).toBeLessThan(1);
+	});
+});
+
+describe("an editor whose request to put its text back is dropped: only the stroke under its pen at the write takes the note's move", () => {
+	it("two editors, the first has put its text back; the second's request is dropped and the pen goes down in the second after its write and before its measure: the stroke is saved where the pen drew it, and the lift paints it on the pen's path", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW, noMeasure: true });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1");
+		a.writeLands(firstId());
+		await beforePaint();
+		const before = b.screen.scrollTop;
+		// Two rows under the first stroke as the second editor shows it: the first editor's hold has moved the stored ink, and the second's text comes down to it at its write.
+		const y = b.shownTop("s1") + 2 * ROW;
+		b.writeLands(firstId());
+		pen.down(60, y);
+		for (let i = 1; i <= 3; i++) pen.move(60 + i * 10, y, i * 8);
+		await beforePaint();
+		expect(b.screen.scrollTop, "precondition: the second editor did not put its text back").toBe(before);
+		for (let i = 4; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		const paintCam = pen.paintCams.at(-1), liftY = inStore(live.id).points[0]!.y;
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		expect(paintCam, "precondition: the lift painted the stroke").toBeDefined();
+		const painted = worldToScreen(paintCam!, 0, liftY).y + BOX;
+		expect.soft(Math.abs(painted - y), `LIFT AFTER A DROPPED REQUEST PAINTED OFF THE PEN'S PATH by ${Math.round((painted - y) * 100) / 100} px`).toBeLessThan(1);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE PUT DOWN BEFORE THE MEASURE OF A DROPPED REQUEST SAVED OFF WHERE THE PEN DREW IT by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
+
+	it("two editors, the pen down in the second before the write reaches it, its request dropped, and the write reaching the first after that: the stroke is saved on its line", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const a = pane();
+		const b = pane({ scroll: SCROLL + 5 * ROW, noMeasure: true });
+		const pen = penOn(b);
+		await firstStroke(a);
+		const ia = a.shownTop("s1");
+		const y = b.shownTop("s1") + 2 * ROW;
+		pen.down(60, y);
+		for (let i = 1; i <= 2; i++) pen.move(60 + i * 10, y, i * 8);
+		const before = b.screen.scrollTop;
+		b.writeLands(firstId());
+		await beforePaint();
+		expect(b.screen.scrollTop, "precondition: the second editor did not put its text back").toBe(before);
+		for (let i = 3; i <= 4; i++) pen.move(60 + i * 10, y, i * 8);
+		a.writeLands(firstId());
+		await beforePaint();
+		for (let i = 5; i <= 6; i++) pen.move(60 + i * 10, y, i * 8);
+		pen.up();
+		const live = liveStroke();
+		land();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expectInkHeld(a, "s1", ia);
+		const off = savedOffLine(b, live.id, LINE + 2 + 3);
+		expect(Math.abs(off), `STROKE DOWN THROUGH A WRITE WHOSE REQUEST WAS DROPPED SAVED OFF ITS LINE by ${Math.round(off * 100) / 100} px`).toBeLessThan(1);
+	});
 });

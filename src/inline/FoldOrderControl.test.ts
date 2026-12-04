@@ -17,7 +17,7 @@
  * this says anything about how the control LOOKS. That half is Alan's screen.
  */
 
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { Platform } from "obsidian";
 import controlSrc from "./FoldOrderControl.ts?raw";
 import css from "../../styles.css?raw";
@@ -41,6 +41,7 @@ import {
 } from "./MobileTools";
 import { overflowPlan, type StripItem } from "./StripOverflow";
 import { markPenHardwareSeen, resetPenToolsForTest } from "./PenToolsMode";
+import { tl } from "../i18n/tl";
 
 // ---------------------------------------------------------------- the fake
 
@@ -1032,6 +1033,32 @@ describe("detectStripWidth", () => {
 
 	it("answers 0 rather than throwing when there is no window either", () => {
 		expect(detectStripWidth(new FakeDoc() as unknown as Document, null)).toBe(0);
+	});
+});
+
+describe("fold order: settings drawn in a document of their own", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("takes the note pane's width from the workspace's document, not the settings card's", () => {
+		// The workspace lives in the main document; the settings row sits in a second one with no editor.
+		const main = new FakeDoc();
+		main.defaultView.innerWidth = 1280;
+		const body = new FakeEl("div", main);
+		const editorPane = body.createDiv({ cls: "cm-host" });
+		editorPane.clientWidth = 742;
+		editorPane.createDiv({ cls: "cm-editor" });
+		main.root = body;
+		vi.stubGlobal("document", main);
+		const h = build();
+		h.doc.defaultView.innerWidth = 390;
+		h.doc.defaultView.fire("resize");
+		const pane = h.pane.all("handwriting-fold-preview-pane")[0];
+		const label = h.pane.all("handwriting-fold-preview-width")[0];
+		expect(pane?.style["width"]).toBe("742px");
+		expect(label?.textContent).toBe(tl("Detected · {width} px", { width: 742 }));
+		h.control.destroy();
 	});
 });
 

@@ -71,6 +71,8 @@ export interface HandwritingSettings {
 	 * page near-black, so an imported page reads as blank (2026-09-04).
 	 */
 	inkAdaptsToTheme: boolean;
+	/** On notes, paint white, grey and black pen ink readable on the theme's page. Paint time only; default off. */
+	inkReadableOnScreen: boolean;
 	/**
 	 * Guarantee exported ink is readable where it lands. Default ON.
 	 *
@@ -254,6 +256,8 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	 * here, and that is every existing user.
 	 */
 	inkAdaptsToTheme: false,
+	/** Off: loaded `=== true`, so a vault without the key paints as saved. */
+	inkReadableOnScreen: false,
 	/**
 	 * ON by default, by ruling -
 	 * the opposite answer to the line above, for the reason recorded on the

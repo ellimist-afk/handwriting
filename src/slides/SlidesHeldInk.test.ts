@@ -1150,7 +1150,7 @@ describe("fix ink de-sync with the presentation open", () => {
 		const gate = new Promise<void>((r) => { release = r; });
 		const write = v.adapter.write.bind(v.adapter);
 		vi.spyOn(v.adapter, "write").mockImplementation(async (p: string, d: string) => {
-			if (p.includes(sid) && p.endsWith("-wipe.json")) {
+			if (p.includes(sid) && p.endsWith("-restore.json")) {
 				held = true;
 				await gate;
 			}

@@ -5,7 +5,7 @@
 import { EditorView } from "@codemirror/view";
 import { Platform } from "obsidian";
 import { unmarkedInkPressure } from "../ink/PenStyle";
-import { inkThemeAdaptationEnabled, inkThemeOverride } from "../ink/InkTheme";
+import { inkReadableOnScreenEnabled, inkThemeAdaptationEnabled, inkThemeOverride, screenInkDark } from "../ink/InkTheme";
 import { inkShapingEnabled } from "../ink/InkShape";
 import { BandViewport, bandMarginMax } from "./ScrollBand";
 
@@ -107,12 +107,12 @@ export const EXTENT_RASTER_MAX_PX_MOBILE = 8_000_000;
  * The settings that change how a stroke paints without changing the stroke, as one number: the width law and smoothing
  * (InkShape), the pressure an unmarked stroke draws under (the legacy key; a marked stroke carries its own, so the switch
  * is not part of this), and the theme adaptation and its override. An extent raster drawn under one value is stale under another.
- * Live paint ignores the theme today (InkTheme.inkColorFor returns the stored colour on screen); the two theme bits keep the raster
- * honest if that ever changes, at no cost.
+ * The readable-ink switch adds two bits: on, and the theme it paints for while on.
  */
 export function inkLookKey(): number {
 	const o = inkThemeOverride();
-	return (inkShapingEnabled() ? 1 : 0) | (unmarkedInkPressure() ? 2 : 0) | (inkThemeAdaptationEnabled() ? 4 : 0) | (o === null ? 0 : o ? 8 : 16);
+	const readable = inkReadableOnScreenEnabled() ? (screenInkDark() ? 96 : 32) : 0;
+	return (inkShapingEnabled() ? 1 : 0) | (unmarkedInkPressure() ? 2 : 0) | (inkThemeAdaptationEnabled() ? 4 : 0) | (o === null ? 0 : o ? 8 : 16) | readable;
 }
 /** Whether an extent raster of w x h device px may be kept on this platform. */
 /** The longest a piece of the extent raster's build draws before it yields, in ms; one stroke may run past it (INBOX row 511). */

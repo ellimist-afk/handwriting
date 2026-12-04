@@ -1,6 +1,7 @@
 import { PageData, parsePage, serializePage } from "../model/PageData";
 import { ADOPTED_BY_KEY, outgoingDiverges, recoverExactPage } from "./PageStore";
 import { isLiveSidecarName } from "./InkFolder";
+import type { PreserveTag } from "./PageStoreAdopt";
 import { isSyncToolCopyName, syncToolCopyOf } from "./SyncToolCopies";
 import { isPdfInkId } from "../pdf/PdfIdentity";
 import { tl } from "../i18n/tl";
@@ -212,19 +213,21 @@ export interface ForkHostSources {
 	};
 	store: {
 		saveNow(pageId: string, data: PageData): Promise<void>;
-		/** Copy the current live page aside; throws when it cannot. */
-		preserve(pageId: string): Promise<string | null>;
+		/** Copy the current live page aside under the tag; throws when it cannot. */
+		preserve(pageId: string, tag?: PreserveTag): Promise<string | null>;
 		/** The file the page is read and written at; see `ForkHost.servedPath`. */
 		resolvePath?(pageId: string): Promise<string>;
 		/** Saves asked per page id, only counting up (`PageStore.scheduled`); `restore` refuses ink that reached the page after its copy. */
 		readonly scheduled?: ReadonlyMap<string, number>;
+		/** A mark of the page's live file as this session knows it (`PageStore.fileMark`); `restore` refuses a page read again after its copy. */
+		fileMark?(pageId: string): string;
 	};
 	/** The note a page id belongs to, or null. */
 	pathForNote?(pageId: string): string | null;
 	/** The PDF a page id belongs to, or null. It may read the sidecar, so it is async. */
 	pathForPdf?(pageId: string): Promise<string | null>;
-	/** Hand a restored page to the open surface holding it; true when it wrote it. */
-	restoreOpen?(pageId: string, data: PageData): Promise<boolean>;
+	/** Hand a restored page to the open surface holding it; true when it wrote it. `askBeforeHandOver` throws to refuse, asked with no wait before a store takes the page. */
+	restoreOpen?(pageId: string, data: PageData, askBeforeHandOver?: () => void): Promise<boolean>;
 	/** A duplicate lock stands on a note carrying the page id; see `ForkHost.duplicateLocked`. */
 	duplicateLocked?(pageId: string): boolean;
 	/** An open presentation holds the page id; see `ForkHost.deckHolds`. */
@@ -271,11 +274,17 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 		restore: async (pageId, data) => {
 			// Saves asked of the page before its copy. Unless the caller asks itself, a store that cannot count them or name the page's file refuses, nothing written.
 			const counts = src.asksAfterCopyItself ? null : (src.store.scheduled ?? null);
-			if (!src.asksAfterCopyItself && (!counts || !resolvePath)) throw new Error("the store cannot say whether ink reached the page after its copy");
+			if (!src.asksAfterCopyItself && (!counts || !resolvePath || !src.store.fileMark)) throw new Error("the store cannot say whether ink reached the page after its copy");
 			const asked = counts ? (counts.get(pageId) ?? 0) : null;
 			// The current live page can hold ink drawn after the fork, in no
 			// other file. Copied first, and a failed copy stops the restore.
-			const kept = await src.store.preserve(pageId);
+			// Named as a restore's copy, not Delete all's.
+			const kept = await src.store.preserve(pageId, "restore");
+			// Moves when this session reads the page's file again, as a take-up of another device's save does; taken after the copy's flush.
+			const mark = counts ? (src.store.fileMark?.(pageId) ?? null) : null;
+			const readAgain = () => mark !== null && src.store.fileMark?.(pageId) !== mark;
+			// Handed to restoreOpen: a take-up inside its wait is not handed to the PDF store.
+			const askBeforeHandOver = () => { if (readAgain()) throw new Error("the page's file was read again after its copy"); };
 			// A PDF read that started while the copy was made (the live-reload poll, or a pane opening it) would land
 			// under the strokes handed to the PDF store next and write them back merged. Asked again before they are
 			// handed over: nothing is replaced or written, and the copy stays.
@@ -290,10 +299,13 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 			if (counts && resolvePath && (await fileChangedSinceCopy(src.adapter, await resolvePath(pageId), kept))) throw new Error("the page's file changed after its copy");
 			// Ink handed to the store after its copy is not written over; asked again with no wait before the write.
 			if (counts && (counts.get(pageId) ?? 0) !== asked) throw new Error("a save of the page was asked after its copy");
-			if (await src.restoreOpen?.(pageId, data)) return;
+			// A page read again after its copy is neither handed to a note nor written, asked after the last wait before each; the copy stays.
+			if (readAgain()) throw new Error("the page's file was read again after its copy");
+			if (await src.restoreOpen?.(pageId, data, askBeforeHandOver)) return;
 			// A presentation opened while the copy was made can hold the page by now, and its next save would put the
 			// page back over this write. Asked again just before it: the write is not made, and the copy stays.
 			if (presentationHolds(src, pageId)) throw new Error("an open presentation holds the page");
+			if (readAgain()) throw new Error("the page's file was read again after its copy");
 			await src.store.saveNow(pageId, data);
 		},
 		...(resolvePath ? { servedPath: (pageId: string) => resolvePath(pageId) } : {}),

@@ -42,7 +42,7 @@ export const RECOVER_WORDS = Object.freeze({
 
 /** The line for a note made with the ink on it but not opened. */
 export function notOpenedLine(name: string): string {
-	return RECOVER_WORDS.notOpened.replace("{name}", name);
+	return RECOVER_WORDS.notOpened.replace("{name}", () => name);
 }
 
 /** How long the new note's id may take to read before the note is left closed. */

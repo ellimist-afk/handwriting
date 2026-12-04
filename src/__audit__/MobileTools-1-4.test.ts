@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileTools, nibIsLit, type MobileToolsHost } from "../inline/MobileTools";
 import { clearToolPicked, markToolPicked, toolPickedHere } from "../inline/MouseInk";
 import { penInkEnabled, resetPenInkForTest, setPenInk } from "../inline/PenInk";
-import { markPenHardwareSeen, resetPenToolsForTest } from "../inline/PenToolsMode";
+import { markPenHardwareSeen, releaseMouseInkQuietly, resetPenToolsForTest } from "../inline/PenToolsMode";
 
 const icons = vi.hoisted(() => ({ appends: true }));
 vi.mock("obsidian", async (importOriginal) => {
@@ -372,7 +372,7 @@ describe("MobileTools-1-4: iPhone first finger tap on the default Pen, click wit
 	});
 });
 
-describe("MobileTools-1-4 secondary: iPad finger re-tap on the active nib toggles its pop", () => {
+describe("MobileTools-1-4 secondary: iPad finger taps on the lit nib put it down, then toggle its pop", () => {
 	beforeEach(() => {
 		resetPenToolsForTest();
 		resetPenInkForTest();
@@ -386,6 +386,8 @@ describe("MobileTools-1-4 secondary: iPad finger re-tap on the active nib toggle
 
 	function litIpad() {
 		const rig = buildPhone(false); // iPad: fingerInkAvailable false
+		// The put-down's seam as the real host wires it.
+		rig.host.disarmMouseInkQuietly = () => releaseMouseInkQuietly();
 		markPenHardwareSeen();
 		markToolPicked();
 		expect(rig.host.fingerInkAvailable?.()).toBe(false);
@@ -393,27 +395,35 @@ describe("MobileTools-1-4 secondary: iPad finger re-tap on the active nib toggle
 		return rig;
 	}
 
-	it("CONTROL: touch click opens then closes the pen pop", () => {
-		const { doc, pane, strip } = litIpad();
+	it("CONTROL: touch click puts the lit pen down, the next opens its pop lit, the next closes it", () => {
+		const { doc, pane, strip, host } = litIpad();
 		const pen = pane.findByTipLabel("Pen");
 		if (!pen) throw new Error("no Pen button");
-		pen.fire("click", { pointerType: "touch" });
-		doc.flushFrames();
-		expect(strip.openNibSlider).toBe("pen");
-		pen.fire("click", { pointerType: "touch" });
-		doc.flushFrames();
-		expect(strip.openNibSlider).toBeNull();
+		const taps = [1, 2, 3].map(() => {
+			pen.fire("click", { pointerType: "touch" });
+			doc.flushFrames();
+			return { pop: strip.openNibSlider, lit: nibIsLit(host, "pen") };
+		});
+		expect(taps).toEqual([
+			{ pop: null, lit: false },
+			{ pop: "pen", lit: true },
+			{ pop: null, lit: true },
+		]);
 	});
 
-	it("MECHANISM: legacy-WebKit click (no pointerType) opens then closes the pen pop", () => {
-		const { doc, pane, strip } = litIpad();
+	it("MECHANISM: legacy-WebKit click (no pointerType) puts the lit pen down, the next opens its pop lit, the next closes it", () => {
+		const { doc, pane, strip, host } = litIpad();
 		const pen = pane.findByTipLabel("Pen");
 		if (!pen) throw new Error("no Pen button");
-		pen.fireLegacyWebKitClick();
-		doc.flushFrames();
-		expect(strip.openNibSlider).toBe("pen");
-		pen.fireLegacyWebKitClick();
-		doc.flushFrames();
-		expect(strip.openNibSlider).toBeNull();
+		const taps = [1, 2, 3].map(() => {
+			pen.fireLegacyWebKitClick();
+			doc.flushFrames();
+			return { pop: strip.openNibSlider, lit: nibIsLit(host, "pen") };
+		});
+		expect(taps).toEqual([
+			{ pop: null, lit: false },
+			{ pop: "pen", lit: true },
+			{ pop: null, lit: true },
+		]);
 	});
 });

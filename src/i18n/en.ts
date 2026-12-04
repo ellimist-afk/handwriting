@@ -292,6 +292,8 @@ export const EN = [
 	"Choose lined, grid, or dotted paper. Global setting. Default none.",
 	"Page guides",
 	"Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on.",
+	"Readable ink on any theme",
+	"On notes, show white, gray, and black ink in a color you can see on light and dark themes. Your saved colors stay the same. Default off.",
 	"Toolbar",
 	"Toolbar visibility",
 	"Show or hide the pen toolbar. Auto hides it while you write. Default auto.",

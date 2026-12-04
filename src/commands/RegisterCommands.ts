@@ -180,12 +180,16 @@ interface RegisterCommandsDeps {
 					},
 					// A restored page goes through the open note or PDF that
 					// holds it, so the screen shows it and the next save keeps it.
-					restoreOpen: async (pageId, data) => {
+					restoreOpen: async (pageId, data, askBeforeHandOver) => {
 						// Asked again after the copy: a pane that went mid-gesture meanwhile is not handed the ink.
 						if (host.pdfPaneBusy?.(pageId) === true) throw new Error("a pane on the PDF is mid-gesture");
-						// A note on the page whose file is still read holds ink drawn since in memory only: not handed the page.
-						const reading = inlineInk.pathForPageId(pageId);
-						if (reading !== null && !inlineInk.isLoaded(reading) && !inlineInk.isDamagedLocked(reading)) throw new Error("a note on the page is still read");
+						// Every note on the page id: one still read, damage-locked (open or closed), or mid-claim holds ink in memory only.
+						for (const rec of inlineInk.byPath.values()) {
+							if (rec.pageId !== pageId) continue;
+							if (rec.damagedLocked) throw new Error("a note on the page is damage-locked");
+							if (rec.load !== "yes") throw new Error("a note on the page is still read");
+							if (rec.claimInFlight !== null || rec.claimFollowUpArmed) throw new Error("a note on the page is claiming its page id");
+						}
 						const path = await inlineInk.restoreRevision(pageId, data);
 						if (path) {
 							// The note's ink undo steps go with the page they were made on.
@@ -193,6 +197,8 @@ interface RegisterCommandsDeps {
 							inkExternallyReloaded(path);
 							return true;
 						}
+						// Asked again after the note store's wait, with none before the PDF store takes the page.
+						askBeforeHandOver?.();
 						if (this.pdfStore.restoreRevision(pageId, data)) {
 							for (const [root, controller] of this.pdfInk) {
 								if (this.pdfIds.get(root) !== pageId) continue;

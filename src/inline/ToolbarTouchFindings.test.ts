@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileTools, type MobileToolsHost } from "./MobileTools";
-import { markPenHardwareSeen, resetPenToolsForTest } from "./PenToolsMode";
+import { markPenHardwareSeen, releaseMouseInkQuietly, resetPenToolsForTest } from "./PenToolsMode";
 import { clearToolPicked, markToolPicked } from "./MouseInk";
 import { penInkEnabled } from "./PenInk";
 import type { InkPreset } from "../ink/InkPresets";
@@ -216,14 +216,19 @@ describe("F4 quick-pen chip: hold-to-delete, then the finger lifts", () => {
 		const strip = new MobileTools(pane as unknown as HTMLElement, fakeHost({
 			presetsFor: () => presets,
 			forgetPreset: (_t, i) => void presets.splice(i, 1),
+			// The put-down's seam as the real host wires it.
+			disarmMouseInkQuietly: () => releaseMouseInkQuietly(),
 			...over,
 		}));
 		doc.flushFrames();
 		const pen = pane.findByTipLabel("Pen")!;
-		pen.fire("pointerdown", { pointerType: "touch" });
-		pen.fire("pointerup", { pointerType: "touch" });
-		pen.fire("click", { pointerType: "touch" });
-		doc.flushFrames();
+		// The first finger tap on the lit nib puts it down; the second opens its pop lit.
+		for (let i = 0; i < 2; i++) {
+			pen.fire("pointerdown", { pointerType: "touch" });
+			pen.fire("pointerup", { pointerType: "touch" });
+			pen.fire("click", { pointerType: "touch" });
+			doc.flushFrames();
+		}
 		expect(strip.openNibSlider).toBe("pen");
 		return { doc, pane, strip };
 	};

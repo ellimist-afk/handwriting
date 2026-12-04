@@ -228,6 +228,8 @@ declare module "./InkOverlay" {
 		// the note's ink takes its stored frame when the contact ends rather
 		// than jumping at some later lift.
 		this.releaseHeldFontRef();
+		// A contact dropped with no stroke owes nothing to the next one.
+		this.owedNoteMove = 0;
 		this.bandSyncDeferred = false;
 		// A lift's "the band may wait" mark belongs to the note it was made on. Obsidian reuses the editor across notes, so
 		// a switch reaches here without an unmount, and the next note's sideways margin must not wait for a scroll.

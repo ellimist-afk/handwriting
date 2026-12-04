@@ -36,6 +36,7 @@ declare module "./InkOverlay" {
 		reloadBinding(): InlineReloadBinding | null;
 		reloadCandidatePath(): string | null;
 		setCanvasMomentumDisabled(on: boolean): void;
+		oweNoteMoveAtLift(): void;
 	}
 }
 
@@ -161,8 +162,44 @@ declare module "./InkOverlay" {
 		return textAt === null ? null : { pos, offset: textAt - top };
 	}
 
-	/** One page id write, shared by every editor of the note armed for it: the ink's move, world units, once the first hold decides it. */
-	interface ClaimWrite { dy: number | null }
+	/** One page id write, shared by every editor of the note armed for it. */
+	interface ClaimWrite {
+		/** The ink's move, world units, once the first hold decides it. */
+		dy: number | null;
+		/** The stroke under the pen in each editor the write has settled in, as it settled. */
+		reachedWith: WeakMap<InkOverlayPlugin, object | null>;
+		/** The strokes already owed this write's move. */
+		owed: WeakSet<object>;
+		/** Its page id. */
+		pageId: string;
+		/** The strokes handed to the note since the write was armed, which it never moves. */
+		handed: Set<string>;
+	}
+
+	/** An editor's page id write that has not settled there yet, when it was armed, whether the editor has been asked for its text, and the stroke under its pen at the update that asked. */
+	interface ClaimReach { claim: ClaimWrite; path: string; pageId: string; at: number; asked: boolean; atUpdate: object | null }
+
+	/** Each editor's page id write that has not settled there: the editor has put its text back, or will not. */
+	const claimReach = new WeakMap<InkOverlayPlugin, ClaimReach>();
+
+	/** An editor's waiting page id write; none once it has settled, or has waited past the keep time for the update that carries the id. */
+	function waitingReach(pane: InkOverlayPlugin): ClaimReach | undefined {
+		const reach = claimReach.get(pane);
+		if (reach && !reach.asked && performance.now() - reach.at > CLAIM_KEEP_MS) {
+			claimReach.delete(pane);
+			return undefined;
+		}
+		return reach;
+	}
+
+	/** Each note's page id write whose move no hold has decided yet, by page id. */
+	const openWrites = new Map<string, ClaimWrite>();
+
+	/** Strokes about to be handed whole to the note of `pageId`, at their own place (Restore): that note's open page id write never moves them. */
+	export function handOverInk(pageId: string, ids: Iterable<string>): void {
+		const write = openWrites.get(pageId);
+		if (write) for (const id of ids) write.handed.add(id);
+	}
 
 	/** An armed editor's write and its ink layer's top before the write, px below the scroller's top, the frame the text hold uses. */
 	interface ClaimInk { claim: ClaimWrite; layerTop: number }
@@ -185,8 +222,8 @@ declare module "./InkOverlay" {
 		}
 	}
 
-	/** Note the anchor of one editor of the note. */
-	function armClaimAnchor(pane: InkOverlayPlugin, path: string, pageId: string, write: ClaimWrite): void {
+	/** Note the anchor of one editor of the note, for a write armed at `at`. */
+	function armClaimAnchor(pane: InkOverlayPlugin, path: string, pageId: string, write: ClaimWrite, at: number): void {
 		claimAnchors.delete(pane);
 		claimInk.delete(pane);
 		if (!pane.showsPath(path) || !pane.ownsMarkdownEditorRoot()) return;
@@ -195,7 +232,7 @@ declare module "./InkOverlay" {
 			const doc = pane.view.state.doc;
 			const from = bodyStart(doc);
 			if (anchor && anchor.pos >= from) {
-				claimAnchors.set(pane, { path, pageId, doc, ...anchor, fromBody: anchor.pos - from, scrollTop: pane.view.scrollDOM.scrollTop, at: performance.now() });
+				claimAnchors.set(pane, { path, pageId, doc, ...anchor, fromBody: anchor.pos - from, scrollTop: pane.view.scrollDOM.scrollTop, at });
 				const layerTop = inkLayerTop(pane);
 				if (layerTop !== null) claimInk.set(pane, { claim: write, layerTop: layerTop - pane.view.scrollDOM.getBoundingClientRect().top });
 			}
@@ -206,18 +243,24 @@ declare module "./InkOverlay" {
 
 	/** Before our page id write: note the anchor of each open editor of the note, after any update it is inside. */
 	function anchorTextForClaim(path: string, pageId: string): void {
-		const write: ClaimWrite = { dy: null };
+		const write: ClaimWrite = { dy: null, reachedWith: new WeakMap(), owed: new WeakSet(), pageId, handed: new Set() };
+		openWrites.set(pageId, write);
+		const at = performance.now();
 		for (const pane of instances) {
 			if (!pane.showsPath(path)) continue;
-			if (editorUpdating(pane)) queueMicrotask(() => armClaimAnchor(pane, path, pageId, write));
-			else armClaimAnchor(pane, path, pageId, write);
+			claimReach.set(pane, { claim: write, path, pageId, at, asked: false, atUpdate: null });
+			if (editorUpdating(pane)) queueMicrotask(() => armClaimAnchor(pane, path, pageId, write, at));
+			else armClaimAnchor(pane, path, pageId, write, at);
 		}
 	}
 
-	/** After our page id claim: a claim that wrote nothing drops its anchors. */
+	/** After our page id claim: a claim that wrote nothing drops its anchors and its open write. */
 	function settleClaimAnchors(path: string, pageId: string, written: boolean): void {
 		if (written) return;
+		openWrites.delete(pageId);
 		for (const pane of instances) {
+			const reach = claimReach.get(pane);
+			if (reach && reach.path === path && reach.pageId === pageId) claimReach.delete(pane);
 			const anchor = claimAnchors.get(pane);
 			if (anchor && anchor.path === path && anchor.pageId === pageId) {
 				claimAnchors.delete(pane);
@@ -235,23 +278,34 @@ declare module "./InkOverlay" {
 		return holds;
 	}
 
-	/** When our page id write reaches this editor, ask it once for the anchor's text at its offset, after the update, same task; never on a line drawn in parts. */
+	/** When our page id write reaches this editor, ask it once for the anchor's text at its offset; an asked editor then waits with no time limit, one that is not asked has settled. */
 	function restoreAfterClaim(pane: InkOverlayPlugin, u: ViewUpdate): void {
+		const reach = waitingReach(pane);
+		const reached = reach !== undefined && u.docChanged && pane.filePath() === reach.path && insertsHolding(u.changes, reach.pageId);
+		const asked = claimTextAsked(pane, u);
+		if (!reach || !reached) return;
+		if (asked) { reach.asked = true; reach.atUpdate = pane.builder; }
+		else settleReach(pane);
+	}
+
+	/** Queue the one request for the anchor's text, after the update, same task; never on a line drawn in parts. False when nothing is asked. */
+	function claimTextAsked(pane: InkOverlayPlugin, u: ViewUpdate): boolean {
 		const anchor = claimAnchors.get(pane);
-		if (!anchor || !u.docChanged) return;
+		if (!anchor || !u.docChanged) return false;
 		claimAnchors.delete(pane);
 		const ink = claimInk.get(pane);
 		claimInk.delete(pane);
-		if (performance.now() - anchor.at > CLAIM_KEEP_MS || pane.filePath() !== anchor.path || u.startState.doc !== anchor.doc) return;
-		if (!insertsHolding(u.changes, anchor.pageId)) return;
-		if (Math.abs(pane.view.scrollDOM.scrollTop - anchor.scrollTop) > 1) return;
+		if (performance.now() - anchor.at > CLAIM_KEEP_MS || pane.filePath() !== anchor.path || u.startState.doc !== anchor.doc) return false;
+		if (!insertsHolding(u.changes, anchor.pageId)) return false;
+		if (Math.abs(pane.view.scrollDOM.scrollTop - anchor.scrollTop) > 1) return false;
 		const doc = u.state.doc;
 		const from = bodyStart(doc);
 		const pos = from + anchor.fromBody;
 		const len = Math.min(CLAIM_TEXT_CHECK, anchor.doc.length - anchor.pos);
-		if (pos + len > doc.length || doc.sliceString(pos, pos + len) !== anchor.doc.sliceString(anchor.pos, anchor.pos + len)) return;
-		if (drawnInParts(pane.view, doc, from) || drawnInParts(pane.view, doc, pos)) return;
+		if (pos + len > doc.length || doc.sliceString(pos, pos + len) !== anchor.doc.sliceString(anchor.pos, anchor.pos + len)) return false;
+		if (drawnInParts(pane.view, doc, from) || drawnInParts(pane.view, doc, pos)) return false;
 		queueMicrotask(() => askClaimText(pane, anchor.path, doc, pos, anchor.offset, ink));
+		return true;
 	}
 
 	/** One request after a page id write: its anchor's offset from the view's top, px, and the editor, note and ink side that asked. */
@@ -264,21 +318,23 @@ declare module "./InkOverlay" {
 	export function scrollClaimText(view: EditorView, range: SelectionRange, request: object | undefined): boolean {
 		const asked = request === undefined ? undefined : claimRequests.get(request);
 		if (asked === undefined) return false;
-		let boxTop: number;
+		let held = false, boxTop = 0;
 		try {
 			const scroller = view.scrollDOM;
-			if (scroller.clientHeight === 0) return true;
-			const at = textTop(view, range.head);
-			if (at === null) return true;
-			const box = scroller.getBoundingClientRect();
-			boxTop = box.top;
-			const move = (at - box.top - asked.offset) / screenScale(box.height, scroller.offsetHeight);
-			if (move !== 0) scroller.scrollTop += move;
+			const at = scroller.clientHeight === 0 ? null : textTop(view, range.head);
+			if (at !== null) {
+				const box = scroller.getBoundingClientRect();
+				boxTop = box.top;
+				const move = (at - box.top - asked.offset) / screenScale(box.height, scroller.offsetHeight);
+				if (move !== 0) scroller.scrollTop += move;
+				held = true;
+			}
 		} catch (err) {
 			console.error("[handwriting] keeping the text after the page id write failed", err);
-			return true;
 		}
-		keepInkOnScreen(asked, boxTop);
+		// The editor has settled, moved or not: the stroke under its pen now was put down before that.
+		settleReach(asked.pane);
+		if (held) keepInkOnScreen(asked, boxTop);
 		return true;
 	}
 
@@ -292,7 +348,11 @@ declare module "./InkOverlay" {
 				if (now === null) return;
 				const moved = ink.layerTop - (now - boxTop), scale = asked.pane.scale;
 				ink.claim.dy = Math.abs(moved) >= LAYER_MOVED_PX && scale > 0 ? moved / scale : 0;
-				if (ink.claim.dy !== 0) moveNoteInk(asked.path, ink.claim.dy);
+				if (openWrites.get(ink.claim.pageId) === ink.claim) openWrites.delete(ink.claim.pageId);
+				if (ink.claim.dy !== 0) {
+					moveNoteInk(asked.path, ink.claim.dy, ink.claim.handed);
+					for (const p of instances) if (p.filePath() === asked.path) oweIfFrozenBefore(p, ink.claim);
+				}
 			}
 			if (ink.claim.dy !== 0) paintBeforeFrame(asked.pane);
 		} catch (err) {
@@ -300,11 +360,11 @@ declare module "./InkOverlay" {
 		}
 	}
 
-	/** Move every stroke of the note but attached groups' members, which follow their text, by `dy` world units, and save. */
-	function moveNoteInk(path: string, dy: number): void {
+	/** Move every stroke of the note but attached groups' members, which follow their text, and the `handed` ones, by `dy` world units, and save. */
+	function moveNoteInk(path: string, dy: number, handed: ReadonlySet<string>): void {
 		const members = new Set<string>();
 		for (const a of inlineInk.attachments(path)) if (!isOpaqueAttachment(a)) for (const id of a.strokeIds) members.add(id);
-		const ids = inlineInk.strokes(path).filter((s) => !members.has(s.id)).map((s) => s.id);
+		const ids = inlineInk.strokes(path).filter((s) => !members.has(s.id) && !handed.has(s.id)).map((s) => s.id);
 		if (ids.length === 0) return;
 		inlineInk.moveStrokes(path, ids, 0, dy);
 		for (const p of instances) {
@@ -313,6 +373,40 @@ declare module "./InkOverlay" {
 			p.scheduleRepaint();
 		}
 		inlineInk.save(path);
+	}
+
+	/** This editor has settled for its waiting page id write: note the stroke under its pen, and owe it a move already decided. */
+	function settleReach(pane: InkOverlayPlugin): void {
+		const reach = waitingReach(pane);
+		if (!reach) return;
+		claimReach.delete(pane);
+		if (pane.filePath() !== reach.path) return;
+		reach.claim.reachedWith.set(pane, pane.builder);
+		oweIfFrozenBefore(pane, reach.claim);
+	}
+
+	/** After the measure that should have carried this editor's request, when no hold ran in it: the editor settles, and only the stroke that was under its pen at the update, if the pen still draws it, is noted and owed a move. */
+	function settleUnheld(pane: InkOverlayPlugin, reach: ClaimReach): void {
+		if (claimReach.get(pane) !== reach) return;
+		claimReach.delete(pane);
+		if (pane.filePath() !== reach.path) return;
+		reach.claim.reachedWith.set(pane, pane.builder === reach.atUpdate ? pane.builder : null);
+		oweIfFrozenBefore(pane, reach.claim);
+	}
+
+	/** Owe the write's decided move, once, to the stroke under this pane's pen when its frame froze before the write settled in this editor; the stroke takes it at the lift. */
+	function oweIfFrozenBefore(p: InkOverlayPlugin, claim: ClaimWrite): void {
+		const live = p.builder, dy = claim.dy;
+		if (!live || dy === null || dy === 0 || claim.owed.has(live)) return;
+		if (waitingReach(p)?.claim !== claim && claim.reachedWith.get(p) !== live) return;
+		claim.owed.add(live);
+		p.owedNoteMove = (Number.isFinite(p.owedNoteMove) ? p.owedNoteMove : 0) + dy;
+	}
+
+	/** At the lift, before the stroke ends: owe the note's decided move to a stroke drawn in this editor while the write has not settled in it. */
+	function oweNoteMoveAtLift(this: InkOverlayPlugin): void {
+		const reach = waitingReach(this);
+		if (reach && this.filePath() === reach.path) oweIfFrozenBefore(this, reach.claim);
 	}
 
 	/** Paint a pane now, before this frame shows, when no stroke is live and its repaint waits for a frame. */
@@ -327,19 +421,25 @@ declare module "./InkOverlay" {
 		}
 	}
 
-	/** Ask the editor once for the anchor's text at its offset. */
+	/** Ask the editor once for the anchor's text at its offset; an editor no hold has settled by the end of the measure that should carry the request settles then. */
 	function askClaimText(pane: InkOverlayPlugin, path: string, doc: Text, pos: number, offset: number, ink: ClaimInk | undefined): void {
 		const view = pane.view;
-		if (!pane.showsPath(path) || view.state.doc !== doc || view.scrollDOM.clientHeight === 0) return;
+		if (!pane.showsPath(path) || view.state.doc !== doc || view.scrollDOM.clientHeight === 0) {
+			settleReach(pane);
+			return;
+		}
 		try {
 			const ask = EditorView.scrollIntoView(EditorSelection.cursor(pos, 1), { y: "start", yMargin: offset });
 			claimRequests.set(ask.value as object, { offset, pane, path, ink });
+			const reach = claimReach.get(pane);
+			view.requestMeasure({ read: () => { if (reach) queueMicrotask(() => settleUnheld(pane, reach)); } });
 			view.dispatch({
 				effects: ask,
 				annotations: [claimScrollKept.of(true), Transaction.addToHistory.of(false)],
 			});
 		} catch (err) {
 			console.error("[handwriting] keeping the text after the page id write failed", err);
+			settleReach(pane);
 		}
 	}
 
@@ -625,5 +725,6 @@ export function installReload(proto: InkOverlayPlugin): void {
 		reloadBinding,
 		reloadCandidatePath,
 		setCanvasMomentumDisabled,
+		oweNoteMoveAtLift,
 	});
 }

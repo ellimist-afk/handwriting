@@ -1408,6 +1408,9 @@ export class InkOverlayPlugin {
 	/** A font reference adoption held while a contact owned the frame; see adoptStoredFontRef. */
 	heldFontRef: string | null = null;
 
+	/** World units a page id write moved the note's ink by while this contact's stroke was live; taken at its lift. */
+	owedNoteMove = 0;
+
 	// Property so a detached observer callback cannot arrive with a stray
 	// `this`. 4000 chars is far past any id-only frontmatter; a block the
 	// slice truncates parses as null, and null never hides anything.

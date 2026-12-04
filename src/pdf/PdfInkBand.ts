@@ -10,7 +10,7 @@ import { drawStroke } from "../ink/StrokeRenderer";
 import { livePages, PageBox } from "./PageMap";
 import { bandBacking, bandFor, bandNeedsMove, PageBandBox, pageBandFor, scrollerSizeOf, viewportAt, wholePage } from "./PageBand";
 import { installMethods } from "../inline/InstallMethods";
-import { isDarkTheme } from "../ink/InkTheme";
+import { isDarkTheme, withRawInk } from "../ink/InkTheme";
 import { getInlineTool } from "../inline/InkOverlay";
 import { pageDrawFinished, readCanvasDark, wholePageCanvasOf } from "./PdfViewerProbe";
 import type { Attached, PenFrame, WetPair, PdfInkController } from "./PdfInkController";
@@ -873,6 +873,8 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 			const headCanvas = pageEl.createEl("canvas", { cls: OVERLAY_CLASS });
 			headCanvas.setAttribute("aria-hidden", "true");
 			const wet = new WetInkRenderer(wetCanvas, false);
+			// A PDF page is not the theme's page: live ink here paints as saved.
+			wet.asSaved = true;
 			const tail = new TailRenderer(headCanvas);
 			// ON, with a known cost this surface has not yet paid off.
 			//
@@ -1364,10 +1366,13 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 	 * away is the picture they were looking at.
 	 */
 	function drawCommitted(this: PdfInkController, ctx: CanvasRenderingContext2D, cam: CameraState, strokes: readonly InkStroke[]): void {
-		ctx.globalAlpha = 0.35;
-		for (const s of strokes) if (s.tool === "highlighter") drawStroke(ctx, cam, s, undefined, true);
-		ctx.globalAlpha = 1;
-		for (const s of strokes) if (s.tool !== "highlighter") drawStroke(ctx, cam, s, undefined, true);
+		// As saved on screen: a PDF page is not the theme's page. A snip's destination still comes first.
+		withRawInk(() => {
+			ctx.globalAlpha = 0.35;
+			for (const s of strokes) if (s.tool === "highlighter") drawStroke(ctx, cam, s, undefined, true);
+			ctx.globalAlpha = 1;
+			for (const s of strokes) if (s.tool !== "highlighter") drawStroke(ctx, cam, s, undefined, true);
+		});
 	}
 
 	/**
@@ -1376,7 +1381,9 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 	 */
 	function drawHighlights(this: PdfInkController, ctx: CanvasRenderingContext2D, cam: CameraState, strokes: readonly InkStroke[]): void {
 		ctx.globalAlpha = 1;
-		for (const s of strokes) if (s.tool === "highlighter") drawStroke(ctx, cam, s, undefined, true);
+		withRawInk(() => {
+			for (const s of strokes) if (s.tool === "highlighter") drawStroke(ctx, cam, s, undefined, true);
+		});
 	}
 
 	/**

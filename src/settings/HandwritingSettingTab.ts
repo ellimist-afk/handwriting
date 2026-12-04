@@ -8,7 +8,7 @@
 import { App, ButtonComponent, ColorComponent, ExtraButtonComponent, Notice, Platform, PluginSettingTab, Setting, SettingDefinitionItem, type SettingGroup } from "obsidian";
 import { gatedCommands, type PaletteCommand } from "../CommandPaletteSplit";
 import { applyToolbarPlacement, refreshPenToolsAll, refreshAllStrips, repaintAllInkOverlays, setScribbleErase, setShapeSnap } from "../inline/InkOverlay";
-import { refreshInkTheme, setInkExportReadability, setInkThemeAdaptation } from "../ink/InkTheme";
+import { refreshInkTheme, setInkExportReadability, setInkReadableOnScreen, setInkThemeAdaptation } from "../ink/InkTheme";
 import { colorsFor, defaultColorsFor, getInkColorHex, setInkColorHex, setInkPalette, setInkPaletteSlot } from "../ink/InkColor";
 import { paletteSlots } from "./SettingsModel";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
@@ -25,6 +25,7 @@ import { runDetached } from "../util/Detached";
 import { DEFAULT_INK_FOLDER, inkFolderSyncs, SYNCED_INK_FOLDER } from "../persistence/InkFolder";
 import { TOOLBAR_CORNER_LABELS, normalizeToolbarCorner } from "../inline/ToolbarCorner";
 import { resetPressureCalibration } from "../ink/PressureGain";
+import { airSwitchEnabled, saveAirSwitch, saveSideButtonErases, sideButtonErasesEnabled } from "../inline/TipMode";
 import type HandwritingPlugin from "../main";
 import type { HandwritingSettings } from "../main";
 import { tl } from "../i18n/tl";
@@ -280,6 +281,11 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						desc: tl("Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on."),
 						control: { type: "toggle", key: "pageGuides" },
 					},
+					{
+						name: tl("Readable ink on any theme"),
+						desc: tl("On notes, show white, gray, and black ink in a color you can see on light and dark themes. Your saved colors stay the same. Default off."),
+						control: { type: "toggle", key: "inkReadableOnScreen" },
+					},
 				],
 			},
 			{
@@ -330,8 +336,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						name: tl("Pen side button"),
 						desc:
 							tl("Switch pen and eraser with a side button click while the pen hovers. Remembered on this device."),
-						render: async (setting) => {
-							const { airSwitchEnabled, saveAirSwitch } = await import("../inline/TipMode");
+						// Returns nothing: Obsidian calls a render's return value when Settings closes.
+						render: (setting) => {
 							setting.addToggle((toggle) => {
 								toggle.setValue(airSwitchEnabled())
 									.setTooltip(tl("Click while hovering over the screen switches pen and eraser"))
@@ -341,8 +347,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 					} : {
 						name: tl("Pen side button"),
 						desc: tl("Choose what a held pen side button does on contact. The mouse right button follows this choice. Remembered on this device."),
-						render: async (setting) => {
-							const { sideButtonErasesEnabled, saveSideButtonErases } = await import("../inline/TipMode");
+						render: (setting) => {
 							setting.addDropdown((dropdown) => {
 								dropdown.addOption("lasso", tl("Lasso select")).addOption("erase", tl("Hold to erase"))
 									.setValue(sideButtonErasesEnabled() ? "erase" : "lasso")
@@ -752,6 +757,15 @@ export class HandwritingSettingTab extends PluginSettingTab {
 				// `refreshInkTheme` is now a no-op and the repaint reads live state.
 				refreshInkTheme(document);
 				repaintAllInkOverlays();
+				refreshAllStrips();
+				break;
+			case "inkReadableOnScreen":
+				// Paint time only: redraw every surface as a theme switch does.
+				s.inkReadableOnScreen = on;
+				setInkReadableOnScreen(on);
+				refreshInkTheme(document);
+				repaintAllInkOverlays();
+				embedInkRepaintAll();
 				refreshAllStrips();
 				break;
 			case "inkPdfColorMode":

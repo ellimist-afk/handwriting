@@ -218,6 +218,17 @@ describe("decideWhatsNew", () => {
 		]);
 	});
 
+	it("1.5.4 notes are his five lines, character for character", () => {
+		// Typed by hand for this release: case, punctuation and order as given, nothing added.
+		expect(RELEASE_NOTES["1.5.4"]).toEqual([
+			"pdf pinch hotfix",
+			"new setting added:white/black ink changes color on white/dark themes",
+			"dark page background for native export to pdf",
+			"ink recovery ui changes",
+			"ink sync fixes",
+		]);
+	});
+
 	it("1.3.10 -> 1.4.5 is five versions, but only the newest two show in full - this test used to pin all five (23 lines) at once, which is exactly the spam this feature exists to stop", () => {
 		// Measured against the shipped RELEASE_NOTES: 1.3.10 -> 1.4.5 is five
 		// versions (1.3.11, 1.4.1, 1.4.2, 1.4.4, 1.4.5). This test formerly
@@ -615,25 +626,25 @@ describe("collapsing groups older than the two most recent", () => {
 });
 
 describe("release version files", () => {
-	// The release is 1.5.3 only when every file Obsidian and npm read says so.
+	// The release is 1.5.4 only when every file Obsidian and npm read says so.
 	// The store reads manifest.json and versions.json; versions.json maps each
-	// release to the oldest Obsidian it runs on, and 1.5.3 asks for no newer
-	// Obsidian than 1.5.2 did.
+	// release to the oldest Obsidian it runs on, and 1.5.4 asks for no newer
+	// Obsidian than 1.5.3 did.
 	const json = (path: string) =>
 		JSON.parse(readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), "utf8")) as Record<string, unknown>;
 
-	it("manifest.json, package.json and package-lock.json all say 1.5.3", () => {
-		expect(json("manifest.json").version, "manifest.json").toBe("1.5.3");
-		expect(json("package.json").version, "package.json").toBe("1.5.3");
+	it("manifest.json, package.json and package-lock.json all say 1.5.4", () => {
+		expect(json("manifest.json").version, "manifest.json").toBe("1.5.4");
+		expect(json("package.json").version, "package.json").toBe("1.5.4");
 		const lock = json("package-lock.json") as { version: string; packages: Record<string, { version?: string }> };
-		expect(lock.version, "package-lock.json top").toBe("1.5.3");
-		expect(lock.packages[""]?.version, "package-lock.json root package").toBe("1.5.3");
+		expect(lock.version, "package-lock.json top").toBe("1.5.4");
+		expect(lock.packages[""]?.version, "package-lock.json root package").toBe("1.5.4");
 	});
 
-	it("versions.json lists 1.5.3 with the same oldest Obsidian as 1.5.2, and the manifest agrees", () => {
+	it("versions.json lists 1.5.4 with the same oldest Obsidian as 1.5.3, and the manifest agrees", () => {
 		const versions = json("versions.json");
-		expect(versions["1.5.3"], "versions.json 1.5.3").toBe(versions["1.5.2"]);
-		expect(versions["1.5.3"], "versions.json 1.5.3 value").toBe("1.12.3");
-		expect(json("manifest.json").minAppVersion, "manifest.json minAppVersion").toBe(versions["1.5.3"]);
+		expect(versions["1.5.4"], "versions.json 1.5.4").toBe(versions["1.5.3"]);
+		expect(versions["1.5.4"], "versions.json 1.5.4 value").toBe("1.12.3");
+		expect(json("manifest.json").minAppVersion, "manifest.json minAppVersion").toBe(versions["1.5.4"]);
 	});
 });

@@ -181,6 +181,11 @@ export function detectStripWidth(doc: Document, win: Window | null): number {
 	return win?.innerWidth ?? 0;
 }
 
+/** The workspace's document, also when the settings are drawn in a document of their own. */
+function workspaceDocument(own: Document): Document {
+	return typeof document === "undefined" ? own : document;
+}
+
 /** The live reads a preview strip is allowed to make of the real plugin. */
 export interface PreviewStripReads {
 	/** One nib's current ink, so the preview wears the colours the strip wears. */
@@ -829,7 +834,8 @@ export class FoldOrderControl {
 		if (this.measuring) return;
 		this.measuring = true;
 		try {
-			const width = detectStripWidth(this.root.ownerDocument, this.win);
+			const doc = workspaceDocument(this.root.ownerDocument);
+			const width = detectStripWidth(doc, doc === this.root.ownerDocument ? this.win : doc.defaultView);
 			if (width > 0 && width !== this.width) {
 				this.width = width;
 				this.previewPane.setCssStyles({ width: `${width}px` });

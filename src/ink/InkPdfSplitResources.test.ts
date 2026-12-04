@@ -411,7 +411,7 @@ describe("the wash road, as before", () => {
 // sha256 of each copy as the writer at 163c8779 made it, taken there and pinned.
 const SAME_AS_BASE: Record<string, string> = {
 	"the page holds both, the tree both with other names, darken": "81db4d2d6005833b854df34dde74927a847a23e63bdf11ed00fa32df39c73713",
-	"the page holds both, the tree both with other names, lighten": "e23911a6cb1a9aba50639f5c084b0a0c84ce26e92ce0c9392091a149b2bd43f9",
+	"the page holds both, the tree both with other names, lighten": "9c7dbfb866336d2b13aae09b7e5e643a383cea6649afb71ad6120173bc1e4250",
 	"the page inherits a level with both, the root both with other names": "9f1cfd7a560bae99d30a2694ebb6ca8eddcff4a0c833c3042db7bd2097f7e4ca",
 	"the page's both by reference, the root both inline": "6bc87670b8521f08f14376f77675b678cdeaeb6b7033ad2eb34ea3045b433f6e",
 	"no level above holds either key": "81beefc2028d59ee20db77cc187dcf1b7730ab2d7be17e5f176d34b90f91cbfa",

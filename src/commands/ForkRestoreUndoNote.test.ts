@@ -99,6 +99,7 @@ async function rig() {
 			readPdfPaths: async () => null,
 			scheduled: new Map<string, number>(),
 			resolvePath: async (id: string) => `.handwriting/${id}.json`,
+			fileMark: () => "unchanged",
 		},
 		installId: () => "this-device",
 		notePathFor: () => null,

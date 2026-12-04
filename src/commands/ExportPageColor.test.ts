@@ -8,7 +8,8 @@
  * fills the note snip with the same colour; in both the ink is made readable on
  * that page, or left as drawn under "Keep original colors". White, and any
  * value this build does not know, writes what the writer wrote before the
- * setting existed.
+ * setting existed. Obsidian's own Export to PDF of a note, on the desktop,
+ * answers to Dark too: its print page takes the dark theme.
  *
  * Everything runs through the real registered commands on a plugin built
  * without its constructor, so the setting is read where the export reads it:
@@ -18,13 +19,16 @@
  * The white pins are sha256 hashes of the bytes the export command wrote at
  * 59703a92, the last writer without the setting, for three notes: a small one,
  * one past the page-size limit, and one with ink left of the origin. The dark
- * pins are the same three notes' bytes at a51b8996, where Dark landed.
+ * pins are the same three notes' bytes with the black pen light on the dark page.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Platform } from "obsidian";
 
 import { HandwritingPlugin, HandwritingSettingTab } from "../main";
 import { inlineInk, InkOverlayPlugin } from "../inline/InkOverlay";
-import { contrastRatio, EXPORT_MIN_CONTRAST, relativeLuminance, resetInkTheme, setInkExportReadability } from "../ink/InkTheme";
+import { armPrintSwap, disarmPrintSwaps, printInkPage } from "../inline/EmbedInkPrint";
+import { contrastRatio, EXPORT_MIN_CONTRAST, exportInkColor, relativeLuminance, resetInkTheme, setInkExportReadability } from "../ink/InkTheme";
 import { DEFAULT_SETTINGS } from "../settings/SettingsModel";
 import type { InkStroke } from "../ink/Stroke";
 import { sha256 } from "../pdf/Sha256";
@@ -72,11 +76,11 @@ const BASE_SHA = {
 	negative: "004237ada95f37b5e4b1b4957b97986e368bd1a1cc96694a85bccd4a5e79837a",
 } as const;
 
-/** sha256 of the bytes the export command wrote on the dark page at a51b8996 for each note. */
+/** sha256 of the bytes the export command writes on the dark page for each note. */
 const DARK_SHA = {
-	small: "04faca751e759920c7c3ad7481fb197e4e16b8f33a7998a8164ce4bc0edecdd5",
-	tall: "63ed456716fbbb3055b8b2b0eb9f2fe49be1e65c7534cca22ed64deece1d5f40",
-	negative: "79bf49d3a4e625ebc3977d6de237d58d3b9fd214db171b0f121c9739186118ec",
+	small: "a598c295d0bb47e96b022b882f8b42429ef0478f37c439a96cbfc6c5d5f3b66f",
+	tall: "5aaddde2762f66309123fdb66a9f236d01ea67f75a056826d7931f6b4dc46250",
+	negative: "74be044520de3559cda0994fca621c31334cad0661fc456896a1d4a94da6c567",
 } as const;
 
 /**
@@ -333,9 +337,9 @@ describe("White, and a missing or unknown value, write what the writer wrote bef
 	}
 });
 
-describe("Dark writes what it wrote when it landed", () => {
+describe("Dark writes its pinned bytes", () => {
 	for (const name of Object.keys(NOTES) as (keyof typeof NOTES)[]) {
-		it(`the ${name} note's dark PDF is the landed bytes`, async () => {
+		it(`the ${name} note's dark PDF is the pinned bytes`, async () => {
 			expect((await exportPdf({ exportPage: "dark" }, NOTES[name])).sha).toBe(DARK_SHA[name]);
 		});
 	}
@@ -346,7 +350,7 @@ describe("Match theme: each export takes the page of Obsidian's theme at that mo
 		it(`in a dark theme, the ${name} note's PDF is Dark's bytes`, async () => {
 			inTheme(true);
 			const dark = await exportPdf({ exportPage: "dark" }, NOTES[name]);
-			expect(dark.sha, "premise: Dark writes its landed bytes in a dark theme too").toBe(DARK_SHA[name]);
+			expect(dark.sha, "premise: Dark writes its pinned bytes in a dark theme too").toBe(DARK_SHA[name]);
 			expect((await exportPdf({ exportPage: "theme" }, NOTES[name])).sha).toBe(dark.sha);
 		});
 
@@ -453,5 +457,264 @@ describe("the export page setting", () => {
 		expect(t.plugin.settings.exportPage).toBe("theme");
 		expect(t.getControlValue("exportPage")).toBe("theme");
 		expect(tab({ exportPage: "theme" }).getControlValue("exportPage"), "a stored Match theme reads back").toBe("theme");
+	});
+});
+
+/** What the window's styles compute for each theme class, as a browser resolves them. */
+const THEME_VALUES = {
+	dark: { blend: "lighten", code: "hsl(0, 0%, calc(15% - 2%))", page: "rgb(28, 28, 28)" },
+	light: { blend: "darken", code: "#fafafa", page: "rgb(255, 255, 255)" },
+} as const;
+
+type ExportWindowOpts = { print?: boolean; exportDiv?: boolean; darkPage?: string };
+
+type FakeEl = {
+	tagName: string;
+	parentElement: unknown;
+	style: Map<string, string>;
+	setCssProps(props: Record<string, string>): void;
+	remove(): void;
+};
+
+/** setCssProps as Obsidian's: each property through style.setProperty, where an empty value takes it off. */
+const cssProps = (style: Map<string, string>) => (props: Record<string, string>) => {
+	for (const [p, v] of Object.entries(props)) {
+		if (v) style.set(p, v);
+		else style.delete(p);
+	}
+};
+
+/**
+ * Obsidian's desktop Export to PDF window at the export's render: its body holds the export div and is stamped light,
+ * and each computed value is the one the body's theme class gives. `print` is whether print media is on; `darkPage` is
+ * what the page colour computes to under the dark theme, when a theme gives something other than rgb(). The document
+ * has no head: a style element made in it fails the cell.
+ */
+function exportWindow(opts: ExportWindowOpts = {}) {
+	const classes = new Set(["is-popout-window", "theme-light"]);
+	const htmlClasses = new Set<string>();
+	const theme = () => (classes.has("theme-dark") ? THEME_VALUES.dark : THEME_VALUES.light);
+	const bodyStyle = new Map<string, string>();
+	const attrs = new Map<string, string>();
+	const listeners = new Map<string, Set<() => void>>();
+	let created = 0;
+	const doc: Record<string, unknown> = {};
+	const body: Record<string, unknown> = {
+		tagName: "BODY",
+		ownerDocument: doc,
+		classList: { contains: (c: string) => classes.has(c), add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c) },
+		setCssProps: cssProps(bodyStyle),
+		setAttribute: (n: string, v: string) => void attrs.set(n, v),
+		removeAttribute: (n: string) => void attrs.delete(n),
+		createDiv: () => {
+			const el = make("div");
+			el.parentElement = body;
+			return el;
+		},
+		querySelector: (sel: string) => (sel === ":scope > div.print" && opts.exportDiv !== false ? div : null),
+	};
+	const div = { tagName: "DIV", parentElement: body, ownerDocument: doc, classList: { contains: (c: string) => c === "print" }, closest: (s: string) => (s === ".print" ? div : null) };
+	const root = { tagName: "DIV", parentElement: div, ownerDocument: doc, closest: (s: string) => (s === ".print" ? div : null) };
+	const make = (tag: string): FakeEl => {
+		created++;
+		const style = new Map<string, string>();
+		const el: FakeEl = { tagName: tag.toUpperCase(), parentElement: null, style, setCssProps: cssProps(style), remove: () => void (el.parentElement = null) };
+		return el;
+	};
+	const win = {
+		document: doc,
+		addEventListener: (type: string, fn: () => void) => void (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn),
+		removeEventListener: (type: string, fn: () => void) => void listeners.get(type)?.delete(fn),
+		matchMedia: (q: string) => ({ matches: q === "print" && opts.print === true, addEventListener: () => undefined, removeEventListener: () => undefined }),
+		getComputedStyle: (el: unknown) => ({
+			// An element in the body whose colour is the page variable computes the page colour.
+			color: el !== body && (el as FakeEl).parentElement === body && (el as FakeEl).style.get("color") === "var(--background-primary)" ? (theme() === THEME_VALUES.dark ? opts.darkPage ?? theme().page : theme().page) : "",
+			getPropertyValue: (p: string) => (el !== body ? "" : p === "--highlight-mix-blend-mode" ? theme().blend : p === "--code-background" ? theme().code : ""),
+		}),
+	};
+	const html = { tagName: "HTML", classList: { contains: (c: string) => htmlClasses.has(c), add: (c: string) => htmlClasses.add(c), remove: (c: string) => htmlClasses.delete(c) } };
+	Object.assign(doc, { body, documentElement: html, defaultView: win });
+	return {
+		win: win as unknown as Window,
+		root: root as unknown as HTMLElement,
+		classes: () => [...classes].sort(),
+		htmlClasses: () => [...htmlClasses].sort(),
+		/** Something else took the class off the body mid-export. */
+		dropBodyClass: () => void classes.delete("handwriting-dark-export"),
+		/** What the export leaves on the body for styles.css: the read values and the ink page mark. */
+		marks: () => ({ vars: Object.fromEntries(bodyStyle), attrs: Object.fromEntries(attrs) }),
+		fire: (type: string) => [...(listeners.get(type) ?? [])].forEach((fn) => fn()),
+		created: () => created,
+	};
+}
+
+/** The body of an export window Dark did not touch, or one whose export has ended. */
+const NO_MARKS = { vars: {}, attrs: {} };
+
+/** The print rules for the dark export page in styles.css: each @media print block that names the body class. */
+function darkExportCss(): { blocks: string[]; mentions: number } {
+	const css = readFileSync("styles.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+	const blocks: string[] = [];
+	for (let at = css.indexOf("@media print"); at >= 0; at = css.indexOf("@media print", at + 1)) {
+		const open = css.indexOf("{", at);
+		let depth = 0, end = open;
+		for (; end < css.length; end++) {
+			if (css[end] === "{") depth++;
+			else if (css[end] === "}" && --depth === 0) break;
+		}
+		const inner = css.slice(open + 1, end);
+		if (inner.includes("handwriting-dark-export")) blocks.push(inner);
+	}
+	return { blocks, mentions: css.split(/handwriting-dark-export|handwriting-export-(?:blend|code)/).length - 1 };
+}
+
+/** Arm the print swap on a fresh export window, as an attach in the export does, with the plugin's commands registered. */
+function exportedWith(settings: Settings, opts: ExportWindowOpts = {}) {
+	pluginWith(settings);
+	const w = exportWindow(opts);
+	armPrintSwap(w.win);
+	return w;
+}
+
+describe("Obsidian's Export to PDF of a note, on the desktop", () => {
+	afterEach(() => disarmPrintSwaps());
+
+	it("Dark: the print page takes the dark theme and its class, with the blend and code background read under it", () => {
+		const w = exportedWith({ exportPage: "dark" });
+		expect(w.classes(), "the dark theme's class and the dark export page's").toEqual(["handwriting-dark-export", "is-popout-window", "theme-dark"]);
+		expect(w.htmlClasses(), "the dark export page's class on html too").toEqual(["handwriting-dark-export"]);
+		expect(w.marks(), "the two values read under the dark theme, and the ink took the page colour read").toEqual({
+			vars: { "--handwriting-export-blend": "lighten", "--handwriting-export-code": "hsl(0, 0%, calc(15% - 2%))" },
+			attrs: { "data-handwriting-ink-page": "read" },
+		});
+
+		const page = printInkPage(w.root);
+		expect(page, "the ink is made readable on the page colour read under the dark theme").toBe(THEME_VALUES.dark.page);
+		const pen = exportInkColor(PEN_BLACK, page, "pen");
+		expect(contrastRatio(lum(pen), lum(cssHex(page))), `pen colour ${pen} reads on ${page}`).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
+	});
+
+	it("styles.css paints the dark export page to the edge in one print-only block, every rule behind the class", () => {
+		const { blocks, mentions } = darkExportCss();
+		expect(blocks, "one @media print block").toHaveLength(1);
+		const block = blocks[0]!;
+		expect(block.split(/handwriting-dark-export|handwriting-export-(?:blend|code)/).length - 1, "no mention of the class or the two values outside it").toBe(mentions);
+		expect(block, "no relational selector").not.toContain(":has(");
+		const rules = [...block.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selectors: m[1]!.split(",").map((s) => s.trim()), body: m[2]!.replace(/\s+/g, " ").trim() }));
+		expect(rules.flatMap((r) => r.selectors).filter((s) => s !== "html.handwriting-dark-export" && !s.includes("body.handwriting-dark-export")), "every selector is behind the class on html or body").toEqual([]);
+		const decls = (selector: string) => rules.filter((r) => r.selectors.includes(selector)).map((r) => r.body);
+		for (const edge of ["html.handwriting-dark-export", "body.handwriting-dark-export", "body.handwriting-dark-export > div.print"]) {
+			expect(decls(edge), `${edge}: the page colour to the edge`).toContain("background: var(--background-primary) !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;");
+		}
+		expect(decls("body.handwriting-dark-export > div.print .markdown-preview-view"), "the text in the theme's colour").toEqual(["color: var(--text-normal) !important;"]);
+		for (const pin of ["body.handwriting-dark-export", "body.handwriting-dark-export > div.print"]) {
+			expect(decls(pin), `${pin}: the blend read under the dark theme`).toContain("--highlight-mix-blend-mode: var(--handwriting-export-blend) !important;");
+		}
+		expect(decls("html body.handwriting-dark-export > div.print"), "the code background read under the dark theme").toEqual(["--code-background: var(--handwriting-export-code) !important;"]);
+		expect(block, "no colour in the block but the theme's and the ones read").not.toMatch(/#[0-9a-f]{3}|rgb|hsl/i);
+	});
+
+	it("Dark in a light app gives the print page Dark gives in a dark app", () => {
+		const out = (appDark: boolean) => {
+			inTheme(appDark);
+			const w = exportedWith({ exportPage: "dark" });
+			return { classes: w.classes(), marks: w.marks(), page: printInkPage(w.root) };
+		};
+		const light = out(false);
+		expect(light.classes, "premise: Dark painted the page").toContain("handwriting-dark-export");
+		expect(light).toEqual(out(true));
+	});
+
+	it("Match theme: a dark app gives Dark's print page, a light app White's", () => {
+		inTheme(true);
+		const dark = exportedWith({ exportPage: "dark" });
+		const match = exportedWith({ exportPage: "theme" });
+		expect([match.classes(), match.marks(), printInkPage(match.root)]).toEqual([dark.classes(), dark.marks(), printInkPage(dark.root)]);
+		inTheme(false);
+		const white = exportedWith({ exportPage: "theme" });
+		expect([white.classes(), white.htmlClasses(), white.marks(), printInkPage(white.root)]).toEqual([["is-popout-window", "theme-light"], [], NO_MARKS, WHITE]);
+	});
+
+	it("Dark: a page colour the ink code cannot read as opaque makes the ink readable on the dark export page instead", () => {
+		for (const darkPage of ["color(srgb 0.11 0.11 0.11)", "oklch(0.2 0 0)", "rgba(28, 28, 28, 0.5)", "#1c1c1c80", ""]) {
+			const w = exportedWith({ exportPage: "dark" }, { darkPage });
+			expect(w.classes(), `${darkPage}: the page is still painted from the theme`).toEqual(["handwriting-dark-export", "is-popout-window", "theme-dark"]);
+			expect(Object.values(w.marks().vars).join(" "), `${darkPage}: the dark export page is never painted`).not.toMatch(/#[0-9a-f]{3}|rgb/i);
+			expect(w.marks().attrs, `${darkPage}: the mark says the ink took the fallback`).toEqual({ "data-handwriting-ink-page": "fallback" });
+			expect(printInkPage(w.root), darkPage).toBe(DARK);
+			const pen = exportInkColor(PEN_BLACK, printInkPage(w.root), "pen");
+			expect(contrastRatio(lum(pen), lum(DARK)), `${darkPage}: pen colour ${pen}`).toBeGreaterThanOrEqual(EXPORT_MIN_CONTRAST);
+		}
+		const read = exportedWith({ exportPage: "dark" });
+		expect([printInkPage(read.root), read.marks().attrs], "an opaque rgb() read is the ink's page").toEqual([THEME_VALUES.dark.page, { "data-handwriting-ink-page": "read" }]);
+	});
+
+	it("Dark: the export ending takes the class, the two values, the ink page mark and the held page off", () => {
+		const w = exportedWith({ exportPage: "dark" });
+		expect(w.classes(), "premise: Dark painted the page").toContain("handwriting-dark-export");
+		w.fire("beforeprint");
+		w.fire("afterprint");
+		expect([w.classes(), w.marks(), printInkPage(w.root)]).toEqual([["is-popout-window", "theme-dark"], NO_MARKS, WHITE]);
+	});
+
+	it("Dark: the export window closing with no afterprint takes them off too", () => {
+		const w = exportedWith({ exportPage: "dark" });
+		expect(w.classes(), "premise: Dark painted the page").toContain("handwriting-dark-export");
+		w.fire("pagehide");
+		expect([w.classes(), w.marks(), printInkPage(w.root)]).toEqual([["is-popout-window", "theme-dark"], NO_MARKS, WHITE]);
+	});
+
+	it("Dark: the plugin unloading mid-export takes them off too", () => {
+		const w = exportedWith({ exportPage: "dark" });
+		expect(w.classes(), "premise: Dark painted the page").toContain("handwriting-dark-export");
+		disarmPrintSwaps();
+		expect([w.classes(), w.marks(), printInkPage(w.root)]).toEqual([["is-popout-window", "theme-dark"], NO_MARKS, WHITE]);
+	});
+
+	it("Dark: after the export ends, by any path, html and body are both clean, even when the body lost the class first", () => {
+		const ends: Array<[string, (w: ReturnType<typeof exportWindow>) => void]> = [
+			["afterprint", (w) => { w.fire("beforeprint"); w.fire("afterprint"); }],
+			["window gone", (w) => w.fire("pagehide")],
+			["plugin unload", () => disarmPrintSwaps()],
+		];
+		for (const [path, end] of ends) {
+			for (const bodyLostClass of [false, true]) {
+				const w = exportedWith({ exportPage: "dark" });
+				expect(w.htmlClasses(), `${path}: premise, the class on html`).toEqual(["handwriting-dark-export"]);
+				if (bodyLostClass) w.dropBodyClass();
+				end(w);
+				expect([w.htmlClasses(), w.classes()], `${path}, body lost the class first: ${bodyLostClass}`).toEqual([[], ["is-popout-window", "theme-dark"]]);
+			}
+		}
+	});
+
+	for (const [label, settings] of [
+		["white", { exportPage: "white" }],
+		["missing", {}],
+		["unknown", { exportPage: "purple" }],
+		["not a string", { exportPage: 1 }],
+	] as const) {
+		it(`${label}: the print page is left as Obsidian made it and the ink is made readable on white`, () => {
+			const w = exportedWith(settings);
+			expect(w.classes()).toEqual(["is-popout-window", "theme-light"]);
+			expect(w.htmlClasses(), "html untouched").toEqual([]);
+			expect(w.marks()).toEqual(NO_MARKS);
+			expect(w.created(), "nothing made in the export window").toBe(0);
+			expect(printInkPage(w.root)).toBe(WHITE);
+		});
+	}
+
+	it("Dark leaves a window with no export div, an export already in print media, and a phone or tablet as they were", () => {
+		for (const w of [exportedWith({ exportPage: "dark" }, { exportDiv: false }), exportedWith({ exportPage: "dark" }, { print: true })]) {
+			expect([w.classes(), w.htmlClasses(), w.marks(), w.created(), printInkPage(w.root)]).toEqual([["is-popout-window", "theme-light"], [], NO_MARKS, 0, WHITE]);
+		}
+		const mobile = Platform.isMobileApp;
+		Platform.isMobileApp = true;
+		try {
+			const w = exportedWith({ exportPage: "dark" });
+			expect([w.classes(), w.htmlClasses(), w.marks(), w.created(), printInkPage(w.root)]).toEqual([["is-popout-window", "theme-light"], [], NO_MARKS, 0, WHITE]);
+		} finally {
+			Platform.isMobileApp = mobile;
+		}
 	});
 });

@@ -11,7 +11,7 @@ import { endReadMarks, oweReloadRead } from "./PageStoreWrite";
 
 declare module "./PageStore" {
 	interface PageStore {
-		preserve(pageId: string): Promise<string | null>;
+		preserve(pageId: string, tag?: PreserveTag): Promise<string | null>;
 		prepareExternalAdoption(pageId: string, outgoing: PageData, expectedSurface?: "inline" | "pdf" | "slides", again?: boolean): Promise<ExternalAdoptionPrep>;
 		acceptExternalAdoption(prepared: PreparedExternalAdoption): void;
 		preserveAdoptionPair(pageId: string, final: string, outgoing: PageData, incomingStamp: string, incomingText: string): Promise<{ outgoingPath: string; incomingPath: string; reused: boolean }>;
@@ -23,6 +23,9 @@ declare module "./PageStore" {
 		readonly futureVersion?: number;
 	}
 }
+
+/** The name tag of a preserved copy: Delete all's own, or Restore's copy of the page it writes over. */
+export type PreserveTag = "wipe" | "restore";
 
 /** The baseline at a deck's first pair step's hold, per page: the same reload's second step puts it back. */
 type Baseline = { readonly mtime: number | undefined; readonly hash: string | undefined };
@@ -96,7 +99,7 @@ function adoptionToken(): string {
 	 * THROWS when the copy itself cannot be made. The caller must then refuse
 	 * the wipe rather than proceed without the net.
 	 */
-	async function preserve(this: PageStore, pageId: string): Promise<string | null> {
+	async function preserve(this: PageStore, pageId: string, tag: PreserveTag = "wipe"): Promise<string | null> {
 		this.clearTimers(pageId);
 		await this.writePending(pageId); // no-op when nothing is queued
 		if (this.pending.has(pageId)) {
@@ -129,7 +132,7 @@ function adoptionToken(): string {
 			if (queued !== undefined) {
 				const final = await this.resolvePath(pageId);
 				await ensureFolder(adapter, this.trashDirOf(final));
-				const to = await this.freeTrashPath(pageId, folderOf(final), "wipe");
+				const to = await this.freeTrashPath(pageId, folderOf(final), tag);
 				await adapter.write(to, serializePage(queued));
 				// On the device before the caller wipes the note (flushToDisk).
 				const flushed = this.flushToDisk(to);
@@ -150,7 +153,7 @@ function adoptionToken(): string {
 			const trashDir = this.trashDirOf(final);
 			await ensureFolder(adapter, trashDir);
 			const text = await adapter.read(final);
-			const to = await this.freeTrashPath(pageId, folderOf(final), "wipe");
+			const to = await this.freeTrashPath(pageId, folderOf(final), tag);
 			await adapter.write(to, text);
 			// On the device before the caller wipes the note (flushToDisk).
 			const flushed = this.flushToDisk(to);

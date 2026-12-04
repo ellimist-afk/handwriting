@@ -20,6 +20,8 @@ import { PenSample } from "../input/PointerRouter";
 import { resetTipModeForTest } from "../inline/TipMode";
 import { setInlineTool } from "../inline/InkOverlay";
 import type { PdfPageAssumption } from "../ink/InkPdf";
+import * as InkTheme from "../ink/InkTheme";
+import { getInkColorHex, setInkColorHex } from "../ink/InkColor";
 
 class NoopObserver {
 	observe(): void {}
@@ -104,6 +106,8 @@ interface Paint {
 	op: string;
 	alpha: number;
 	composite: string;
+	/** The fill or stroke colour the paint used. */
+	style?: string;
 }
 
 /** What one canvas's 2d context was asked to do. */
@@ -169,10 +173,10 @@ class Ctx {
 			arc: (x, y) => point(x!, y!),
 			ellipse: (x, y) => point(x!, y!),
 			fill: () => {
-				self.paints.push({ op: "fill", alpha: Number(self.state.globalAlpha), composite: String(self.state.globalCompositeOperation) });
+				self.paints.push({ op: "fill", alpha: Number(self.state.globalAlpha), composite: String(self.state.globalCompositeOperation), style: String(self.state.fillStyle) });
 			},
 			stroke: () => {
-				self.paints.push({ op: "stroke", alpha: Number(self.state.globalAlpha), composite: String(self.state.globalCompositeOperation) });
+				self.paints.push({ op: "stroke", alpha: Number(self.state.globalAlpha), composite: String(self.state.globalCompositeOperation), style: String(self.state.strokeStyle) });
 			},
 			drawImage: () => {
 				self.paints.push({ op: "drawImage", alpha: Number(self.state.globalAlpha), composite: String(self.state.globalCompositeOperation) });
@@ -888,5 +892,46 @@ describe("H4: a sync while a highlighter is down keeps the live pair in the grou
 		expect(r.priv.pair!.wetCanvas.parentElement, "H4 a sync mid-stroke took the live pair out of the group").toBe(layer!.group);
 		expect(r.priv.pair!.wetCanvas.css.opacity, "H4 live pair not opaque inside the group").toBe("1");
 		r.priv.penUp();
+	});
+});
+
+describe("the readable-ink switch on a PDF page", () => {
+	const theme = InkTheme as unknown as { setInkReadableOnScreen?: (on: boolean) => void };
+	const WHITE = "#f4f4f2";
+	const GREY = "#9e9e9e";
+	/** Every colour the saved and live ink of a white pen and a grey highlighter paint, with the switch as given. */
+	function paintedWith(on: boolean): string[] {
+		InkTheme.resetInkTheme();
+		expect(typeof theme.setInkReadableOnScreen, "the switch has a setter").toBe("function");
+		theme.setInkReadableOnScreen!(on);
+		const r = rig([stroke("p", "pen", 300, 200, WHITE), stroke("h", "highlighter", 300, 400, GREY)]);
+		r.sync();
+		r.frames();
+		const live: El[] = [];
+		for (const [tool, y] of [["pen", 600], ["highlighter", 700]] as const) {
+			strokeDown(r, tool, y);
+			live.push(r.priv.pair!.wetCanvas, r.priv.pair!.headCanvas);
+			r.priv.penUp();
+		}
+		r.sync();
+		r.frames();
+		const canvases = new Set([...r.page.all().filter((c) => c.tag === "canvas"), ...live]);
+		return [...canvases].flatMap((c) => (c.ctx?.paints ?? []).filter((p) => p.style !== undefined).map((p) => p.style!));
+	}
+	it("a white pen and a grey highlighter paint the same with the switch on as off: wet, head, tail and saved ink", () => {
+		const pen = getInkColorHex("pen");
+		const hl = getInkColorHex("highlighter");
+		setInkColorHex("pen", WHITE);
+		setInkColorHex("highlighter", GREY);
+		try {
+			const off = paintedWith(false);
+			expect(off, "the saved and live white pen painted").toContain(WHITE);
+			expect(off, "the saved and live grey highlighter painted").toContain(GREY);
+			expect(paintedWith(true)).toEqual(off);
+		} finally {
+			setInkColorHex("pen", pen);
+			setInkColorHex("highlighter", hl);
+			InkTheme.resetInkTheme();
+		}
 	});
 });

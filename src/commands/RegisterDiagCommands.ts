@@ -68,7 +68,8 @@ interface RegisterDiagCommandsDeps {
 						clearInlinePenTrace();
 						this.syncRecordingBadge();
 						refreshAllStrips();
-					}
+					},
+					true
 				).open();
 			},
 		});
@@ -164,7 +165,9 @@ interface RegisterDiagCommandsDeps {
 						clearInlinePenTrace();
 						this.syncRecordingBadge();
 						refreshAllStrips();
-					}				).open();
+					},
+					true
+				).open();
 			},
 		});
 		// The deep diagnostics are instruments, not features. Off by

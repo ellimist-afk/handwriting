@@ -118,6 +118,13 @@ it("another device turning ink theme adaptation on redraws every overlay on this
 	expect(r.overlays, "the synced theme adaptation left every overlay's ink in its old colour").toBeGreaterThan(0);
 });
 
+it("another device turning the readable-ink switch on redraws every overlay and every embed on this device", async () => {
+	const r = await sync("inkReadableOnScreen", false, true);
+	expect(r.taken, "the synced value was not taken, so this cell proves nothing").toBe(true);
+	expect(r.overlays, "the synced switch left every overlay's ink in its old colour").toBeGreaterThan(0);
+	expect(r.embeds, "the synced switch left embeds and reading views in their old colour").toBeGreaterThan(0);
+});
+
 it("a synced change that does not shape ink (the toolbar corner) redraws nothing", async () => {
 	const r = await sync("toolbarCorner", "top-right", "top-left");
 	expect(r.taken, "the synced value was not taken, so this cell proves nothing").toBe("top-left");

@@ -552,6 +552,8 @@ declare module "./InlinePenRouter" {
 			}
 			if (r !== this) r.finishStrandedPenStroke();
 			r.voidParoleOnPenDown(e);
+			// A touch the pen overlapped is the writing hand: never a tap.
+			tapStarts.get(r)?.clear();
 			// The other pane's guard hears it too, as a pen in that pane would tell it: its fingers are palm now. Left
 			// in its finger state, their lift opened that pane's native window and the writing hand's edge panned it.
 			// Only a pane whose fingers are under the guard ("armed-assist": a pan, a pinch, a pair watched for one);
@@ -1206,7 +1208,9 @@ declare module "./InlinePenRouter" {
 				e.type === "pointerup" && start !== undefined && !start.caught && !panned && !endedLivePinch && !duringStroke &&
 				!blockedFingerGesture && this.touchPos.size === 0 && this.guardTouches.size === 0 &&
 				Math.hypot(e.clientX - start.x, e.clientY - start.y) <= TAP_MAX_MOVE_PX &&
-				e.timeStamp - start.at <= TAP_MAX_MS
+				e.timeStamp - start.at <= TAP_MAX_MS &&
+				// A lift while the pen is near, in any pane, is the writing hand's.
+				!this.anyGateBlocksNewTouch(performance.now())
 			) {
 				if (this.cb.onTapLift?.(this.sampleFrom(e), e) === true) {
 					e.preventDefault();

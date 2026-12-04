@@ -111,6 +111,7 @@ export function recoverRig(disk: ListingAdapter, folder: string, now: () => numb
 			},
 			preserve: (id) => store.preserve(id),
 			resolvePath: (id) => store.resolvePath(id),
+			fileMark: (id) => store.fileMark(id),
 			scheduled: store.scheduled,
 			load: (id, options) => store.load(id, options),
 		},

@@ -3,8 +3,9 @@ import { parsePage, serializePage, type PageData } from "../model/PageData";
 import { familyOf, isPdfInkId, pdfInkIdFromHead } from "../pdf/PdfIdentity";
 import { forkHostFor, type ForkHostSources } from "../persistence/ForkResolution";
 import { ADOPTED_BY_KEY, EXACT_OUTGOING_KEY } from "../persistence/PageStore";
+import type { PreserveTag } from "../persistence/PageStoreAdopt";
 import { SLIDES_SIDECAR_SUFFIX } from "../slides/SlidesSections";
-import { deletedAsk, FIND_INK_RULE_WORDS, FIND_INK_WORDS, fileName, inkReadStamp, noteName, rowReason, type FindInkLookups, type FoundRow } from "./FindInk";
+import { deletedAsk, FIND_INK_RULE_WORDS, FIND_INK_WORDS, fileName, inkReadStamp, noteName, readsAsDeleted, rowReason, type FindInkLookups, type FoundRow } from "./FindInk";
 import { tl } from "../i18n/tl";
 
 /** The note in the active pane. */
@@ -28,6 +29,8 @@ export interface OpenPdf {
 export interface ReplaceHost extends ForkHostSources {
 	adapter: ForkHostSources["adapter"] & { rename(from: string, to: string): Promise<void> };
 	store: ForkHostSources["store"] & {
+		/** Copies the page's file to the trash under the tag; Restore's copy is not named as a Delete all copy. */
+		preserve(pageId: string, tag?: PreserveTag): Promise<string | null>;
 		resolvePath(pageId: string): Promise<string>;
 		/** Reads the page into the store; `restore: false` leaves the trash alone. */
 		load(pageId: string, options: { restore?: boolean }): Promise<unknown>;
@@ -143,7 +146,7 @@ async function planFor(row: FoundRow, host: ReplaceHost): Promise<Planned> {
 	else if (row.presentation) planned = slidesPlan(src, page, host);
 	else planned = notePlan(src, page, host);
 	if ("refused" in planned) return planned;
-	if (row.kind === "trash-wipe") planned.plan.ask = [deletedAsk(row.date, planned.plan.name)];
+	if (readsAsDeleted(row)) planned.plan.ask = [deletedAsk(row.date, planned.plan.name)];
 	if (planned.plan.target !== null) {
 		const why = await targetRefusal(host, planned.plan.target, row.pdf);
 		if (why !== null) return refuse(why);
@@ -294,7 +297,7 @@ async function write(row: FoundRow, plan: Plan, host: ReplaceHost): Promise<Repl
 		asksAfterCopyItself: true,
 		store: {
 			saveNow: (id, data) => host.store.saveNow(id, data),
-			preserve: async (id) => (kept = await host.store.preserve(id)),
+			preserve: async (id) => (kept = await host.store.preserve(id, "restore")),
 			resolvePath: (id) => host.store.resolvePath(id),
 		},
 		// Asked again after the copy: a wait that started, or a pane that went mid-gesture, meanwhile is not handed the ink.

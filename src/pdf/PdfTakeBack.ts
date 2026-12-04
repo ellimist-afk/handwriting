@@ -47,6 +47,9 @@ const STAMPED = /^(\d+)(?:-(\d+))?(?:-([a-z]+))?\.json$/;
 // The tags of a cut-off save, a carrier, a file from elsewhere and a save set aside for a queued state: copies a restore never opens.
 const LEFTOVER = new Set(["tmp", "flush", "external", "superseded"]);
 
+// The tags of a Delete all copy and a restore's copy: each blocks a take-back of older ink.
+const BLOCKING = new Set(["wipe", "restore"]);
+
 function stamped(id: string, rest: string): TrashReading | null {
 	const m = STAMPED.exec(rest);
 	return m ? { id, key: Number(m[1]) * 1000 + Number(m[2] ?? 1), tag: m[3] ?? "" } : null;
@@ -121,15 +124,15 @@ export async function takeBack(disk: TakeBackDisk, places: TakeBackPlaces, sessi
 	for (const f of found) {
 		// A leftover is never read: never taken, never the end of the take-back, never an id's newest after the wait.
 		if (f.readings.every((r) => LEFTOVER.has(r.tag))) continue;
-		// Past the pick only a -wipe copy can block it.
-		if (pick && !f.readings.some((r) => r.tag === "wipe")) continue;
+		// Past the pick only a -wipe or -restore copy can block it.
+		if (pick && !f.readings.some((r) => BLOCKING.has(r.tag))) continue;
 		const page = await readTwice(disk, f.file, session);
 		if (page === undefined) return { blocked: "the open moved on" };
 		if (page === null) return { blocked: `${f.file} could not be read` };
 		pages.set(f.file, page);
 		const own = f.readings.find((r) => r.id === page.id);
 		if (!own || familyOf(page.id) !== family || !page.paths.includes(path)) continue;
-		if (own.tag === "wipe") wipes.push({ file: f.file, id: own.id, key: own.key });
+		if (BLOCKING.has(own.tag)) wipes.push({ file: f.file, id: own.id, key: own.key });
 		else if (own.tag === "" && !pick) pick = { file: f.file, home: f.home, id: own.id, key: own.key };
 	}
 	// No copy claims the path: one the wait would have let follow the file here, from the copies read above.
@@ -193,7 +196,7 @@ function afterWait(
 	const ids: string[] = [];
 	for (const { file, home, own, paths } of newest.values()) {
 		if (!session.newNameFor(own.id, paths)) continue;
-		if (own.tag === "wipe") wipes.push({ file, id: own.id, key: own.key });
+		if (BLOCKING.has(own.tag)) wipes.push({ file, id: own.id, key: own.key });
 		else if (own.tag === "") {
 			ids.push(own.id);
 			pick ??= { file, home, id: own.id, key: own.key, from: paths };

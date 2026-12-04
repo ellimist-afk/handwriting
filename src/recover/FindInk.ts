@@ -67,6 +67,8 @@ export interface FoundRow {
 	images: number;
 	readable: boolean;
 	date: number;
+	/** On a -wipe row: ink in its copy is gone from its page now. Unset reads as gone. */
+	inkGone?: boolean;
 }
 
 export interface FindInkResult {
@@ -246,6 +248,36 @@ function readPage(text: string, fallbackId: string): ReadPage {
 	return { page: whole ? parsed.data : null, innerId, foreign: false };
 }
 
+/** Gone: a stroke, text box or picture in the copy, by id, is in none of the page's live ink files, or there is no live file. Not gone: an empty copy, a call that throws, a live file that is not a whole page. */
+async function inkGoneFromPage(adapter: FindInkAdapter, folders: readonly string[], pageId: string, copy: PageData): Promise<boolean> {
+	const wanted = inkIds(copy);
+	if (wanted.size === 0) return false;
+	const held = new Set<string>();
+	let anyLive = false;
+	for (const folder of folders) {
+		const path = `${folder}/${pageId}.json`;
+		let text: string;
+		try {
+			if (!(await adapter.exists(path))) continue;
+			text = await adapter.read(path);
+		} catch {
+			return false;
+		}
+		const live = readPage(text, pageId).page;
+		if (live === null) return false;
+		anyLive = true;
+		for (const id of inkIds(live)) held.add(id);
+	}
+	if (!anyLive) return true;
+	for (const id of wanted) if (!held.has(id)) return true;
+	return false;
+}
+
+/** Every stroke, text box and picture id in a page, each kind kept apart. */
+function inkIds(page: PageData): Set<string> {
+	return new Set([...page.strokes.map((s) => `stroke:${s.id}`), ...page.textBoxes.map((b) => `text:${b.id}`), ...page.images.map((i) => `picture:${i.id}`)]);
+}
+
 type HeadAnswer = { kind: "none" } | { kind: "threw" } | { kind: "family"; family: string };
 
 /** Lists every ink file no note or PDF is showing; it writes, renames and deletes nothing. */
@@ -253,7 +285,8 @@ export async function findInkOffPage(adapter: FindInkAdapter, folders: readonly 
 	if (!lookups.censusReady) return { ready: false, rows: [], unchecked: false };
 	const named: Named[] = [];
 	let unchecked = false;
-	for (const folder of [...new Set(folders)]) {
+	const inkFolders = [...new Set(folders)];
+	for (const folder of inkFolders) {
 		const kept = await listFiles(adapter, folder);
 		const trash = await listFiles(adapter, `${folder}/trash`);
 		if (kept === null || trash === null) unchecked = true;
@@ -283,7 +316,7 @@ export async function findInkOffPage(adapter: FindInkAdapter, folders: readonly 
 	};
 	const rows: FoundRow[] = [];
 	for (const n of named) {
-		const row = await rowOf(adapter, lookups, n, headAt);
+		const row = await rowOf(adapter, lookups, n, headAt, inkFolders);
 		if (row) rows.push(row);
 	}
 	rows.sort((a, b) => b.date - a.date || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -310,7 +343,7 @@ function noteIdOf(pageId: string): string {
 	return pageId.endsWith(SLIDES_SIDECAR_SUFFIX) ? pageId.slice(0, -SLIDES_SIDECAR_SUFFIX.length) : pageId;
 }
 
-async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named, headAt: (path: string) => Promise<HeadAnswer>): Promise<FoundRow | null> {
+async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named, headAt: (path: string) => Promise<HeadAnswer>, folders: readonly string[]): Promise<FoundRow | null> {
 	const live = n.kind === "live";
 	const nameId = n.nameId !== null && isSafePageId(n.nameId) ? n.nameId : null;
 	// A file a save or a wait still holds is left out.
@@ -327,6 +360,8 @@ async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named,
 	if (live && read.foreign) return null;
 	const pageId = read.innerId ?? nameId;
 	const page = read.page;
+	// A copy that holds no stroke, text box or picture is no row; one that cannot be read still is.
+	if (!live && page !== null && page.strokes.length === 0 && page.textBoxes.length === 0 && page.images.length === 0) return null;
 	const pdf = page?.surface === "pdf" || (pageId !== null && isPdfInkId(pageId));
 	const pdfPaths = pdf && page ? [...(page.pdfPaths ?? [])] : [];
 	// Live PDF ink a PDF deletion still holds by its path is left out, as any wait is.
@@ -355,6 +390,7 @@ async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named,
 	const stamp = n.where === "trash" ? trashStamp(n, read.innerId) : null;
 	const date = stamp ?? (await adapter.stat(n.path).catch(() => null))?.mtime ?? 0;
 	const readStamp = text === null ? null : await inkReadStamp(text);
+	const inkGone = n.kind !== "trash-wipe" ? undefined : page !== null && pageId !== null && isSafePageId(pageId) && (await inkGoneFromPage(adapter, folders, pageId, page));
 	return {
 		path: n.path,
 		where: n.where,
@@ -373,6 +409,7 @@ async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named,
 		images: page ? page.images.length : 0,
 		readable,
 		date,
+		...(inkGone === undefined ? {} : { inkGone }),
 	};
 }
 
@@ -456,12 +493,12 @@ export function dayGroups(rows: readonly FoundRow[]): { day: string; date: strin
 
 /** His question before Restore on ink he deleted: the day and the time to the second, then where it goes back to. */
 export function deletedAsk(ms: number, name: string): string {
-	return FIND_INK_WORDS.deletedAsk.replace("{date}", dayOf(ms)).replace("{time}", timeOf(ms, true)).replace("{name}", name);
+	return FIND_INK_WORDS.deletedAsk.replace("{date}", dayOf(ms)).replace("{time}", timeOf(ms, true)).replace("{name}", () => name);
 }
 
 /** The line in place of Restore on a row whose own note or PDF has ink now. */
 export function hasInkLine(name: string): string {
-	return FIND_INK_WORDS.hasInk.replace("{name}", name);
+	return FIND_INK_WORDS.hasInk.replace("{name}", () => name);
 }
 
 function count(n: number, one: string, many: string): string {
@@ -493,9 +530,14 @@ export function rowName(row: FoundRow): string {
 	return row.presentation ? `${name} ${FIND_INK_RULE_WORDS.slides}` : name;
 }
 
+/** Ink he deleted: a -wipe row whose copy holds ink gone from its page. */
+export function readsAsDeleted(row: FoundRow): boolean {
+	return row.kind === "trash-wipe" && row.inkGone !== false;
+}
+
 /** Ink he deleted carries its time in its line; every other row shows its time on the right. */
 export function showsTime(row: FoundRow): boolean {
-	return row.kind !== "trash-wipe";
+	return !readsAsDeleted(row);
 }
 
 /** The line under the row's name: its counts, then the deleted-at line on ink he deleted, then its reason or PDF moved or deleted. */
@@ -576,14 +618,16 @@ export async function lookRow(row: FoundRow, src: LookSources): Promise<RowLook>
 
 /** The line beside Restore: where it puts the ink back, or what to open first; null where neither is known. */
 export function restoreDoes(row: FoundRow, look: RowLook): string | null {
-	if (look.target !== null) return FIND_INK_RULE_WORDS.restoreDoes.replace("{name}", look.target);
+	const target = look.target;
+	if (target !== null) return FIND_INK_RULE_WORDS.restoreDoes.replace("{name}", () => target);
 	if (row.pdf) return FIND_INK_RULE_WORDS.restorePdfFirst;
 	return row.presentation ? null : FIND_INK_RULE_WORDS.restoreNoteFirst;
 }
 
 /** The line beside New note: the new note's name, or a new note when the row has no old note. */
 export function newNoteDoes(look: RowLook): string {
-	return look.newNote !== null ? FIND_INK_RULE_WORDS.newNoteDoes.replace("{name}", look.newNote) : FIND_INK_RULE_WORDS.newNoteDoesUnnamed;
+	const newNote = look.newNote;
+	return newNote !== null ? FIND_INK_RULE_WORDS.newNoteDoes.replace("{name}", () => newNote) : FIND_INK_RULE_WORDS.newNoteDoesUnnamed;
 }
 
 /** Why a row has no Restore; null when it has one. */

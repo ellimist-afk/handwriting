@@ -165,6 +165,7 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 			`  overlays detached by the viewer: ${this.orphanCount}`,
 			`  pages refused as rotated: ${[...this.rotated].join(", ") || "(none)"}`,
 			`  palm touches shielded: ${this.palmShield.rejected}`,
+			`  palm line: ${this.palmShield.describeLine()}`,
 			`  recent touch contacts (radius px, shield verdict):` +
 				(this.palmShield.recent.length > 0
 					? "\n" +

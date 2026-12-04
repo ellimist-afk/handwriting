@@ -408,6 +408,28 @@ div.handwriting-snap-chip.handwriting-snap-chip {
 	overflow-y: clip;
 }
 
+/* Obsidian's Export to PDF of a note with the export page on Dark: EmbedInkPrint.ts puts the class on the export
+   window's html and body, and the two values read under the dark theme on its body. Print only, never the screen. */
+@media print {
+	html.handwriting-dark-export,
+	body.handwriting-dark-export,
+	body.handwriting-dark-export > div.print {
+		background: var(--background-primary) !important;
+		-webkit-print-color-adjust: exact;
+		print-color-adjust: exact;
+	}
+	body.handwriting-dark-export > div.print .markdown-preview-view {
+		color: var(--text-normal) !important;
+	}
+	body.handwriting-dark-export,
+	body.handwriting-dark-export > div.print {
+		--highlight-mix-blend-mode: var(--handwriting-export-blend) !important;
+	}
+	html body.handwriting-dark-export > div.print {
+		--code-background: var(--handwriting-export-code) !important;
+	}
+}
+
 /* A reading view's scroll room for ink left of its column: a 1 px spacer that
    widens the scroll range, and the sideways scroll it needs to reach it. */
 .handwriting-embed-scroll-reserve {

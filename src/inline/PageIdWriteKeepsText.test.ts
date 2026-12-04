@@ -253,6 +253,8 @@ function pane({ path = PATH, scroll = SCROLL, source = false, hidden = false, ab
 			(effect.value as { isSnapshot: boolean }).isSnapshot = true;
 			return effect;
 		},
+		/** The editor's measure reads are not run here: the scroll requests in the dispatch stand for its measure. */
+		requestMeasure() {},
 		dispatch: (input: Transaction | TransactionSpec) => {
 			if (screen.updateState === 2) throw new Error("Calls to EditorView.update are not allowed while an update is in progress");
 			const tr = input instanceof Transaction ? input : state.update(input);

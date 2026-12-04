@@ -3,6 +3,7 @@ import { App, Modal, Notice } from "obsidian";
 import type { HandwritingPlugin } from "../main";
 import { inkExternallyReloaded, inlineInk } from "../inline/InkOverlay";
 import { endLiveGesturesOn } from "../inline/InkOverlayGestureEnd";
+import { handOverInk } from "../inline/InkOverlayReload";
 import { isPdfInkId } from "../pdf/PdfIdentity";
 import { activeSlidesActions } from "../slides/SlidesController";
 import { slidesDeckHolds } from "../slides/SlidesPersistence";
@@ -81,6 +82,8 @@ export function replaceHostFor(plugin: HandwritingPlugin, lookups: FindInkLookup
 		restoreOpen: async (pageId, data) => {
 			// Ended again just before the swap: a gesture begun since the first end, the copy included.
 			endGesturesOn(pageId);
+			// Before the swap: the note's open page id write leaves the kept page's ink at its own place.
+			handOverInk(pageId, data.strokes.map((s) => s.id));
 			const path = await inlineInk.restoreRevision(pageId, data);
 			if (path) {
 				// The note's ink undo steps go with the page they were made on.
@@ -88,6 +91,7 @@ export function replaceHostFor(plugin: HandwritingPlugin, lookups: FindInkLookup
 				inkExternallyReloaded(path);
 				return true;
 			}
+			// No note took the ink: the marks made above stay unused and move nothing.
 			if (plugin.pdfStore.restoreRevision(pageId, data)) {
 				for (const [root, controller] of plugin.pdfInk) {
 					if (plugin.pdfIds.get(root) !== pageId) continue;
