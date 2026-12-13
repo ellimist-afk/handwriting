@@ -52,7 +52,7 @@ import { Notice, normalizePath } from "obsidian";
 import snipsSource from "./export/Snips.ts?raw";
 import { installMethods } from "./inline/InstallMethods";
 import { createFreshFile } from "./export/CreateFreshFile";
-import { DiagnosticTextModal } from "./diag/DiagnosticTextModal";
+import { DiagnosticTextModal, reportBase } from "./diag/DiagnosticTextModal";
 import { stripMarkdownExtension } from "./util/MarkdownPath";
 import { tl } from "./i18n/tl";
 
@@ -325,7 +325,7 @@ const fireSnipPdf = (o: SnipOpts, pageNumber = 7): Promise<void> =>
 		snipSelection: async () => ({ ok: true, bytes: o.bytes, pageNumber }),
 	});
 
-/** The diagnostic modal, with the stub `Modal` given the app it never sets. */
+/** The diagnostic modal, with the stub `Modal` given the app it never sets; save() is the write behind the box's Create. */
 function makeModal(
 	host: ReturnType<typeof makeHost>,
 	tag: string,
@@ -336,11 +336,11 @@ function makeModal(
 	const modal = new DiagnosticTextModal({} as never, "heading", text, undefined, onDelivered) as unknown as {
 		app: unknown;
 		text: string;
-		saveToVault(): Promise<void>;
+		saveToVault(base: string, text: string): Promise<void>;
 	};
 	modal.app = { vault: host.view(tag, log) };
 	return {
-		save: () => modal.saveToVault(),
+		save: () => modal.saveToVault(reportBase(), modal.text),
 		setText: (v: string) => void (modal.text = v),
 	};
 }

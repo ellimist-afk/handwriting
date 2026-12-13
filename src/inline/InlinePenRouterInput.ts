@@ -5,8 +5,9 @@
 import { sideButtonErasesEnabled } from "./TipMode";
 import { sideButtonAirHover, sideButtonAirInterrupt } from "./SideButtonAir";
 import { telemetry } from "../diag/Telemetry";
-import { PAROLE_MAX_CONTACT_PX, paroleEarned } from "../input/PalmGate";
-import { isAppleTouchPlatform } from "../input/PalmShield";
+import { PAROLE_DIST_PX, PAROLE_MAX_CONTACT_PX, paroleEarned, paroleRefusals, type LoneWatch } from "../input/PalmGate";
+import { isAppleTouchPlatform, palmRadiusTrustworthy } from "../input/PalmShield";
+import { PALM_RADIUS_KEYBOARD_PX } from "./StylusTouch";
 import { PenSample, silentLift, TAP_MAX_MOVE_PX, TAP_MAX_MS } from "../input/PointerRouter";
 import { hideProbeMarkers, markRawPointer } from "./PenProbe";
 import { hitProbeDown, hitProbeHover, isHitProbeEnabled } from "./PenHitProbe";
@@ -16,21 +17,46 @@ import { isPenCompatMouseMove } from "./PenCursor";
 import { deviceHasNeverSeenAPen } from "./PenToolsMode";
 import { setPenInk } from "./PenInk";
 import { installMethods } from "./InstallMethods";
+import { withinHandReach, type Spot } from "./HandReach";
 import { backstopMayEnd, computedTouchActionNote, csOf, guardEnabled, liveRouters, tr, type InlinePenRouter } from "./InlinePenRouter";
+
+const oneDecimal = (v: number): string => String(Math.round(v * 10) / 10);
+
+/** The record row for a held touch watched for parole, at its lift: how far it went, how long, and why it stayed held. */
+function heldEndNote(router: InlinePenRouter, e: PointerEvent): string {
+	const travelPx = Math.abs(e.clientX - router.paroleDownX) + Math.abs(e.clientY - router.paroleDownY);
+	const sinceDownMs = performance.now() - router.paroleDownAt;
+	const why = paroleRefusals({
+		travelPx,
+		sinceDownMs,
+		penStrokeActive: router.anyPenStrokeActive(),
+		contactPx: router.paroleContactPx,
+		penContactOverlapped: router.paroleOverlapped,
+		watch: loneWatchOf(router)?.watch,
+	});
+	return `touch PALM-BLOCKED end: travel ${Math.round(travelPx)} px in ${Math.round(sinceDownMs)} ms, parole refused: ${why.length > 0 ? why.join("; ") : "none at the lift"}`;
+}
 
 /**
  * Each router's lone-finger landings, by pointer id, for the tap test at the lift (the same bounds as PointerRouter's
  * own tap: TAP_MAX_MOVE_PX, TAP_MAX_MS). Only a finger that lands alone can end as a tap; a second contact spoils
  * every start.
  */
-type TapStart = { x: number; y: number; at: number; caught: boolean };
+type TapStart = { x: number; y: number; at: number; caught: boolean; landedNow: number };
 const tapStarts = new WeakMap<InlinePenRouter, Map<number, TapStart>>();
 /** `caught`: the contact landed on a gliding or easing page, which stops a scroll and is scrolling, never a tap. */
 function noteTapStart(router: InlinePenRouter, e: PointerEvent, caught: boolean): void {
 	let starts = tapStarts.get(router);
 	if (!starts) tapStarts.set(router, (starts = new Map<number, TapStart>()));
-	if (router.touchPos.size === 0 && router.activePenId === null) starts.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp, caught });
-	else starts.clear();
+	if (router.touchPos.size === 0 && router.activePenId === null) {
+		starts.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp, caught, landedNow: performance.now() });
+	} else starts.clear();
+}
+
+/** A pen hovered in any pane since `since`; a pen-down clears the starts in its own claim loop instead. */
+function anyPaneHoveredSince(since: number): boolean {
+	for (const r of liveRouters) if (r.gate.penHoveredSince(since)) return true;
+	return false;
 }
 
 /**
@@ -38,9 +64,10 @@ function noteTapStart(router: InlinePenRouter, e: PointerEvent, caught: boolean)
  * claimTouch). Nothing claims it at the down: no ink, no pan, no lasso. Past TAP_MAX_MOVE_PX from `x, y` the selection
  * claims it with `down`, the sample where it landed, so the drag counts from there. A lift inside the limit is the tap
  * it is today (onTapLift). `settled`: a zoom that ended by its own quiet time during the wait moved the page, and `down`
- * was handed back in the page as it stands since (rebaseSelectionTouch).
+ * was handed back in the page as it stands since (rebaseSelectionTouch). `contactPx`: its larger side at the down, as the
+ * selection reads it (selectionContactPx).
  */
-type SelectionTouch = { pointerId: number; x: number; y: number; down: PenSample; settled?: boolean };
+type SelectionTouch = { pointerId: number; x: number; y: number; down: PenSample; contactPx: number; settled?: boolean };
 const selectionTouches = new WeakMap<InlinePenRouter, SelectionTouch>();
 
 /**
@@ -73,13 +100,202 @@ export function takeSelectionClaimAnchor(router: InlinePenRouter | null | undefi
 	return a;
 }
 
+/** The pointer a selection claim took, kept to its end for the end's row. */
+const selectionTaken = new WeakMap<InlinePenRouter, number>();
+
+/** The end of a finger the selection took: one row saying how it ended. */
+function traceTakenEnd(router: InlinePenRouter, pointerId: number, e: PointerEvent | null, how: string): void {
+	if (selectionTaken.get(router) !== pointerId) return;
+	selectionTaken.delete(router);
+	tr("selection-touch-end", e, `touch the selection took: ${how}`);
+}
+
+/** A contact whose larger radius is this many css px or more is a palm on a note: no pan, no pinch. */
+export const PALM_SIZED_RADIUS_PX = PALM_RADIUS_KEYBOARD_PX;
+
+/** The contact's larger radius, css px: a pointer's width and height are its diameters. */
+const contactRadius = (e: PointerEvent): number => Math.max(e.width || 0, e.height || 0) / 2;
+
+/** Is this touch palm-sized? Only where the platform reports honest contact sizes. */
+function palmSizedTouch(e: PointerEvent): boolean {
+	if (typeof navigator !== "undefined" && !palmRadiusTrustworthy(navigator)) return false;
+	return contactRadius(e) >= PALM_SIZED_RADIUS_PX;
+}
+
+/** Each router's touches down, by pointer id: where each one is now. */
+const touchSpots = new WeakMap<InlinePenRouter, Map<number, Spot>>();
+/** Each router's palm-sized contacts, the hand's anchors, by pointer id; one counts while the router still swallows it. */
+const handPalms = new WeakMap<InlinePenRouter, Set<number>>();
+
+function spotsOf(router: InlinePenRouter): Map<number, Spot> {
+	let spots = touchSpots.get(router);
+	if (!spots) touchSpots.set(router, (spots = new Map<number, Spot>()));
+	return spots;
+}
+
+/** How far the nearest palm-sized contact down within reach of `p` is, px; null when none is. */
+function palmWithinReach(router: InlinePenRouter, p: Spot, except: number): number | null {
+	const palms = handPalms.get(router);
+	if (!palms) return null;
+	const spots = spotsOf(router);
+	let near: number | null = null;
+	for (const id of palms) {
+		if (id === except) continue;
+		// Lifted, or retired with the browser's "no touch left": no longer down.
+		if (!router.swallowedTouches.has(id)) {
+			palms.delete(id);
+			continue;
+		}
+		const s = spots.get(id);
+		if (!s || !withinHandReach(p, s)) continue;
+		const d = Math.hypot(p.x - s.x, p.y - s.y);
+		if (near === null || d < near) near = d;
+	}
+	return near;
+}
+
+/**
+ * A touch already down is the hand's from now on: its pan stops where it is, a live pinch it is in ends as a lift would, its
+ * selection wait and parole end, and its lift is no tap.
+ */
+function handTakes(router: InlinePenRouter, id: number, e: PointerEvent, distance: number): void {
+	if (router.pinchLive && router.touchPos.has(id)) router.endPinch(e, router.pinchCentroid());
+	if (router.touchPos.has(id) || router.assistPointerId === id || router.guardTouches.has(id)) router.palmStopsPan(id);
+	tapStarts.get(router)?.delete(id);
+	if (selectionTouches.get(router)?.pointerId === id) selectionTouches.delete(router);
+	if (router.paroleId === id) {
+		router.paroleId = null;
+		router.paroleOverlapped = false;
+	}
+	router.swallowedTouches.add(id);
+	telemetry.bump("inline.hand");
+	tr(e.type, e, `touch HAND: touch ${id} already down ${Math.round(distance)} px from a palm, pan and pinch stopped`);
+}
+
+/** Each router's watched touch that landed alone where sizes are honest: its road, and whether it landed palm-sized. */
+const loneWatches = new WeakMap<InlinePenRouter, { id: number; watch: LoneWatch; palm: boolean }>();
+/** Each router's lone touch whose pan goes on at palm size till a second touch lands; `palm` once it is palm-sized. */
+const lonePans = new WeakMap<InlinePenRouter, { id: number; palm: boolean }>();
+
+/** The lone watch of the router's watched touch, if it has one. */
+function loneWatchOf(router: InlinePenRouter): { watch: LoneWatch; palm: boolean } | undefined {
+	const w = loneWatches.get(router);
+	return w && w.id === router.paroleId ? w : undefined;
+}
+
+/** Alone on this pane's glass: no pen and no other touch down on this router. The pen stop is cross-pane: callers add anyPenDown. */
+function aloneOnGlass(router: InlinePenRouter, id: number): boolean {
+	if (router.activePenId !== null || router.touchPos.size > 0 || router.guardTouches.size > 0 || router.assistPointerId !== null) return false;
+	for (const other of router.swallowedTouches) if (other !== id) return false;
+	return true;
+}
+
+/** Contact sizes say something here: not Android, not Apple. */
+const sizesHonest = (): boolean => typeof navigator === "undefined" || palmRadiusTrustworthy(navigator);
+
+/** A palm-sized touch landing alone is watched: a swipe-like start earns its pan, a resting one stays a palm. */
+function watchLonePalm(router: InlinePenRouter, e: PointerEvent): void {
+	router.paroleId = e.pointerId;
+	router.paroleDownX = e.clientX;
+	router.paroleDownY = e.clientY;
+	router.paroleDownAt = performance.now();
+	router.paroleContactPx = Math.max(e.width || 0, e.height || 0);
+	router.paroleOverlapped = false;
+	loneWatches.set(router, { id: e.pointerId, watch: router.anyGateBlocksNewTouch(performance.now()) ? "lone" : "away", palm: true });
+}
+
+/** A touch lands: a lone watch ends, and a lone pan at palm size stops where it is and anchors the hand. */
+function secondTouchLands(router: InlinePenRouter, e: PointerEvent): void {
+	const w = loneWatches.get(router);
+	loneWatches.delete(router);
+	if (w && w.id !== e.pointerId && w.id === router.paroleId) {
+		router.paroleId = null;
+		router.paroleOverlapped = false;
+		tr("pointerdown", e, `touch ${w.id} watch ended: a second touch landed`);
+	}
+	const p = lonePans.get(router);
+	lonePans.delete(router);
+	if (!p?.palm || p.id === e.pointerId) return;
+	if (!router.touchPos.has(p.id) && router.assistPointerId !== p.id && !router.guardTouches.has(p.id)) return;
+	router.palmStopsPan(p.id);
+	tapStarts.get(router)?.delete(p.id);
+	router.swallowedTouches.add(p.id);
+	if (router.nativeTouchWindow) {
+		let palms = handPalms.get(router);
+		if (!palms) handPalms.set(router, (palms = new Set<number>()));
+		palms.add(p.id);
+	}
+	telemetry.bump("inline.palmSized");
+	tr("pointerdown", e, `touch ${p.id} PALM-SIZED: a second touch landed, its lone pan stopped`);
+}
+
+/** A lone pan at palm size goes on till a second touch or a pen lands; its first palm-sized move writes the row. */
+function lonePanGoesOn(router: InlinePenRouter, e: PointerEvent): boolean {
+	const p = lonePans.get(router);
+	if (p?.id !== e.pointerId || router.anyPenDown()) return false;
+	if (!p.palm) {
+		p.palm = true;
+		tr("pointermove", e, `touch PALM-SIZED while panning alone: the pan goes on, radius ${oneDecimal(contactRadius(e))} px`);
+	}
+	return true;
+}
+
+/** Each router's touches that were down, in no started pinch, when a pen landed: they join no pinch till their own lift. */
+const restedThroughPen = new WeakMap<InlinePenRouter, Set<number>>();
+
+/** A touch down now rested through a pen: the pair it is in joins no pinch. */
+function restedInPair(router: InlinePenRouter): boolean {
+	const rested = restedThroughPen.get(router);
+	if (!rested || rested.size === 0) return false;
+	for (const id of router.touchPos.keys()) if (rested.has(id)) return true;
+	return false;
+}
+
+/** A contact landed or grew to palm size: it anchors the hand, and with pen input on every other touch down within reach is the hand from now on. */
+function palmAnchorsHand(router: InlinePenRouter, e: PointerEvent): void {
+	// A note's router only: a PDF's keeps its own palm line.
+	if (!router.nativeTouchWindow) return;
+	let palms = handPalms.get(router);
+	if (!palms) handPalms.set(router, (palms = new Set<number>()));
+	palms.add(e.pointerId);
+	// With pen input off there is no writing hand: a touch already down keeps its pan and pinch.
+	if (router.penOff()) return;
+	const at = { x: e.clientX, y: e.clientY };
+	const spots = spotsOf(router);
+	const down = new Set<number>([...router.touchPos.keys(), ...router.guardTouches]);
+	if (router.assistPointerId !== null) down.add(router.assistPointerId);
+	if (router.paroleId !== null) down.add(router.paroleId);
+	down.delete(e.pointerId);
+	// Finger ink is its own gesture: left as it is.
+	if (router.activeIsFinger && router.activePenId !== null) down.delete(router.activePenId);
+	for (const id of down) {
+		if (palms.has(id)) continue;
+		const s = spots.get(id);
+		if (s && withinHandReach(s, at)) handTakes(router, id, e, Math.hypot(s.x - at.x, s.y - at.y));
+	}
+}
+
+/** A pin takes a fingertip whose larger side is under this many css px: under the palm size. */
+const PIN_MAX_CONTACT_PX = PALM_SIZED_RADIUS_PX * 2;
+
+/** The contact's larger side as the selection reads it, css px; 0 on Apple, where the size says nothing. */
+function selectionContactPx(e: PointerEvent): number {
+	return typeof navigator !== "undefined" && isAppleTouchPlatform(navigator) ? 0 : Math.max(e.width || 0, e.height || 0);
+}
+
+/** Does the selection's answer take a contact this wide? Up to the parole line anywhere on it; under the palm size on a pin. */
+function selectionPartTakes(part: boolean | "pin" | undefined, contactPx: number): boolean {
+	if (!part || contactPx >= PIN_MAX_CONTACT_PX) return false;
+	return contactPx <= PAROLE_MAX_CONTACT_PX || part === "pin";
+}
+
 /** Does the surface's selection take this lone finger? Only a finger the palm rule would not call a palm by its size. */
 function selectionTakesTouch(router: InlinePenRouter, e: PointerEvent): boolean {
 	if (!router.cb.claimTouch || router.touchPos.size !== 0 || router.activePenId !== null || router.fingerInkBlockedUntilAllLift) return false;
-	const contactPx = typeof navigator !== "undefined" && isAppleTouchPlatform(navigator) ? 0 : Math.max(e.width || 0, e.height || 0);
-	if (contactPx > PAROLE_MAX_CONTACT_PX) return false;
+	const contactPx = selectionContactPx(e);
+	if (contactPx >= PIN_MAX_CONTACT_PX) return false;
 	router.refreshRect();
-	return router.cb.claimTouch(router.sampleFrom(e));
+	return selectionPartTakes(router.cb.claimTouch(router.sampleFrom(e)), contactPx);
 }
 
 /** How long a tap the surface took keeps its trailing touch events and mouse fallout from the editor, ms. */
@@ -172,15 +388,26 @@ declare module "./InlinePenRouter" {
 		if (e.pointerType === "touch") {
 			this.lastTouchAt = performance.now();
 			scrollProbeTouch();
+			spotsOf(this).set(e.pointerId, { x: e.clientX, y: e.clientY });
+			// A contact landing is a new one: an earlier contact with its id rested through a pen, this one did not.
+			restedThroughPen.get(this)?.delete(e.pointerId);
 			// A PRIMARY TOUCH IS THE ONLY TOUCH ON THE GLASS (Pointer Events: the primary touch pointer is the
 			// first contact made while no other touch is active). A contact this router still holds when one
 			// lands lost its lift, and the touchend that heals that on the browser's word (InlinePenRouterBind.ts)
 			// can be lost with it: the stale contact made this finger the second one, a pinch, and one finger
 			// moved nothing (issue 51, Linux). Retired here before anything reads the touch maps.
-			if (e.isPrimary && !this.touchPos.has(e.pointerId) && (this.touchPos.size > 0 || this.guardTouches.size > 0 || this.assistPointerId !== null)) {
+			if (
+				e.isPrimary &&
+				!this.touchPos.has(e.pointerId) &&
+				(this.touchPos.size > 0 || this.guardTouches.size > 0 || this.assistPointerId !== null || this.swallowedTouches.size > 0)
+			) {
 				tr("pointerdown", e, "primary touch with a contact still held: lost lift retired");
 				this.retireAllContactsOnNativeEnd();
+				// A swallowed palm whose lift was lost is retired too: it made the next touch within reach the hand.
+				this.swallowedTouches.clear();
 			}
+			// A second contact ends a lone watch and stops a palm-size lone pan; it runs before the tap start.
+			secondTouchLands(this, e);
 			noteTapStart(this, e, caughtGlide);
 			// A HAND IS LANDING. Asked BEFORE this contact is recorded, so a
 			// true answer means one was already there - a palm settling beside
@@ -217,6 +444,30 @@ declare module "./InlinePenRouter" {
 			if (!this.handOnGlass()) for (const r of liveRouters) r.cb.onHandOnGlass?.();
 			// A second contact ends a finger still waiting on the selection: it is a pinch or a palm now.
 			if (selectionTouches.get(this)?.pointerId !== e.pointerId) selectionTouches.delete(this);
+			// A palm-sized contact starts no pan, no finger ink and joins no pinch, pen near or away, to its lift.
+			if (palmSizedTouch(e)) {
+				const alone = aloneOnGlass(this, e.pointerId) && !this.anyPenDown();
+				this.swallowedTouches.add(e.pointerId);
+				telemetry.bump("inline.palmSized");
+				tr("pointerdown", e, `touch PALM-SIZED: no pan, no pinch, radius ${oneDecimal(contactRadius(e))} px`);
+				// Alone, it is watched: a swipe-like start earns its pan.
+				if (alone) watchLonePalm(this, e);
+				palmAnchorsHand(this, e);
+				e.preventDefault();
+				e.stopPropagation();
+				return;
+			}
+			// A touch landing within reach of a palm-sized contact that is down is the hand: no pan, no pinch, no tap, to its lift.
+			// With pen input off it is an ordinary touch, as on the touch side: a tap there places the caret.
+			const reach = this.penOff() ? null : palmWithinReach(this, { x: e.clientX, y: e.clientY }, e.pointerId);
+			if (reach !== null) {
+				this.swallowedTouches.add(e.pointerId);
+				telemetry.bump("inline.hand");
+				tr("pointerdown", e, `touch HAND: ${Math.round(reach)} px from a palm, no pan, no pinch, no tap`);
+				e.preventDefault();
+				e.stopPropagation();
+				return;
+			}
 			// Asked before the finger-ink claim: a finger on the selection makes no ink, on iPhone too.
 			const onSelection = selectionTakesTouch(this, e);
 
@@ -281,17 +532,22 @@ declare module "./InlinePenRouter" {
 				// never a scroll finger. No parole, ever (eraser-scrub fix).
 				// The pen in ANY pane: one hand writes across a split.
 				this.paroleOverlapped = this.anyPenDown();
+				// A wide touch landing alone where sizes are honest earns parole only by a fast start.
+				if (!this.paroleOverlapped && this.paroleContactPx > PAROLE_MAX_CONTACT_PX && sizesHonest() && aloneOnGlass(this, e.pointerId))
+					loneWatches.set(this, { id: e.pointerId, watch: "lone", palm: false });
 				tr(
 					"pointerdown",
 					e,
-					this.paroleOverlapped
+					(this.paroleOverlapped
 						? "touch PALM-BLOCKED (landed mid-stroke: palm for life)"
-						: "touch PALM-BLOCKED (parole watched)"
+						: "touch PALM-BLOCKED (parole watched)") + `, contact ${oneDecimal(e.width || 0)}x${oneDecimal(e.height || 0)} px`
 				);
 				e.preventDefault();
 				e.stopPropagation();
 				return;
 			}
+			// A finger landing alone, no gate blocking, keeps its pan if it grows to palm size, till a second touch lands.
+			if (aloneOnGlass(this, e.pointerId)) lonePans.set(this, { id: e.pointerId, palm: false });
 			// Non-palm-gated finger. While the guard is armed the gesture runs
 			// UNDER the standing touch-action: none, carried by the assist pan
 			// (v0.12.12: the window no longer opens at touchStart; a cold
@@ -336,7 +592,7 @@ declare module "./InlinePenRouter" {
 			}
 			// On the selection: no pan to begin. Held here until it passes the tap limit or lifts.
 			if (onSelection) {
-				selectionTouches.set(this, { pointerId: e.pointerId, x: e.clientX, y: e.clientY, down: this.sampleFrom(e) });
+				selectionTouches.set(this, { pointerId: e.pointerId, x: e.clientX, y: e.clientY, down: this.sampleFrom(e), contactPx: selectionContactPx(e) });
 				tr("pointerdown", e, "touch on the selection (waits for the tap limit)");
 				return;
 			}
@@ -544,6 +800,12 @@ declare module "./InlinePenRouter" {
 				r.assistSamples = [];
 				r.releaseOverscrollPull();
 			}
+			// Touches down outside a live pinch when the pen lands are resting: no pinch for them till their own lift.
+			if (!r.pinchLive && r.touchPos.size > 0) {
+				let rested = restedThroughPen.get(r);
+				if (!rested) restedThroughPen.set(r, (rested = new Set<number>()));
+				for (const id of r.touchPos.keys()) rested.add(id);
+			}
 			if (r.pinchLive) {
 				r.pinchLive = false;
 				r.cb.onPinch("end", 1, r.pinchCentroid());
@@ -617,6 +879,8 @@ declare module "./InlinePenRouter" {
 			);
 		}
 		this.cb.onPenDown(s, e);
+		// The pen claim's on edge: after onPenDown, so its own hit tests run with the layer still off.
+		this.passPenClaim();
 	}
 
 	/** Claim one eligible touch without impersonating pen hardware or its palm gate. */
@@ -646,11 +910,13 @@ declare module "./InlinePenRouter" {
 		this.cb.onBeforePenDown?.();
 		// Read after the hook, as the pen claim does: ending a zoom there can move the band's place.
 		this.refreshRect();
+		selectionTaken.delete(this);
 		// A selection finger: where it rests now, through the mapping after the hook (selectionClaimAnchors). The surface's
 		// pen-down, called next, takes it.
 		if (down && landed) {
 			const at = this.sampleFrom({ clientX: landed.x, clientY: landed.y, pointerType: e.pointerType, pressure: e.pressure, timeStamp: down.timestamp, tiltX: down.tiltX, tiltY: down.tiltY } as PointerEvent);
 			selectionClaimAnchors.set(this, { at: { ...down, x: at.x, y: at.y }, settled: landed.settled === true });
+			selectionTaken.set(this, e.pointerId);
 		}
 		this.cb.onPenDown(down ?? this.sampleFrom(e), e);
 	}
@@ -659,6 +925,7 @@ declare module "./InlinePenRouter" {
 	function cancelFingerInkForPinch(this: InlinePenRouter): void {
 		if (this.activePenId === null || !this.activeIsFinger) return;
 		const pointerId = this.activePenId;
+		traceTakenEnd(this, pointerId, null, "ended by a pinch");
 		this.activePenId = null;
 		this.activeIsFinger = false;
 		this.fingerInkBlockedUntilAllLift = true;
@@ -677,6 +944,7 @@ declare module "./InlinePenRouter" {
 	function commitFingerInkForPenPreemption(this: InlinePenRouter): void {
 		if (this.activePenId === null || !this.activeIsFinger) return;
 		const pointerId = this.activePenId;
+		traceTakenEnd(this, pointerId, null, "ended by a pen landing");
 		// Null before release: lostpointercapture must not finish this twice.
 		this.activePenId = null;
 		this.activeIsFinger = false;
@@ -750,11 +1018,26 @@ declare module "./InlinePenRouter" {
 		if (e.pointerType === "touch" && !ownedFinger) {
 			this.lastTouchAt = performance.now();
 			scrollProbeTouch();
+			spotsOf(this).set(e.pointerId, { x: e.clientX, y: e.clientY });
 			// A finger waiting on the selection: inside the tap limit nothing moves; past it the selection claims the
 			// contact from where it landed, and this move is its first.
 			const waiting = selectionTouches.get(this);
 			if (waiting?.pointerId === e.pointerId) {
 				this.touchPos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+				// Grown to palm size in the wait, as the selection reads size: neither pin nor box takes it, and it starts no pan.
+				const nowPx = selectionContactPx(e);
+				if (nowPx >= PIN_MAX_CONTACT_PX) {
+					selectionTouches.delete(this);
+					this.palmStopsPan(e.pointerId);
+					tapStarts.get(this)?.delete(e.pointerId);
+					this.swallowedTouches.add(e.pointerId);
+					telemetry.bump("inline.palmSized");
+					tr("pointermove", e, `touch on the selection PALM-SIZED in the wait: no claim, no pan, ${oneDecimal(nowPx)} px across`);
+					if (palmSizedTouch(e)) palmAnchorsHand(this, e);
+					e.preventDefault();
+					e.stopPropagation();
+					return;
+				}
 				if (Math.hypot(e.clientX - waiting.x, e.clientY - waiting.y) <= TAP_MAX_MOVE_PX) return;
 				selectionTouches.delete(this);
 				// Asked again at the claim: a pen that landed during the wait owns the contact, a pen that came near since the
@@ -765,7 +1048,7 @@ declare module "./InlinePenRouter" {
 					this.activePenId !== null ||
 					this.fingerInkBlockedUntilAllLift ||
 					this.anyGateBlocksNewTouch(performance.now()) ||
-					!(this.cb.claimTouch?.(waiting.down) ?? false)
+					!selectionPartTakes(this.cb.claimTouch?.(waiting.down), waiting.contactPx)
 				) {
 					this.swallowedTouches.add(e.pointerId);
 					tr("pointermove", e, "touch on the selection passed the tap limit: the pen, the palm gate or the selection said no, swallowed");
@@ -779,18 +1062,38 @@ declare module "./InlinePenRouter" {
 				return;
 			}
 			if (this.swallowedTouches.has(e.pointerId)) {
+				const lone = loneWatchOf(this);
+				// A watched finger that is palm-sized now earns no parole and is a palm from then on: no pan. A lone palm's watch goes on.
+				if (e.pointerId === this.paroleId && !lone?.palm && palmSizedTouch(e)) {
+					this.paroleId = null;
+					this.paroleOverlapped = false;
+					telemetry.bump("inline.palmSized");
+					tr("pointermove", e, `touch PALM-SIZED before parole: no parole, no pan, radius ${oneDecimal(contactRadius(e))} px`);
+					palmAnchorsHand(this, e);
+					e.preventDefault();
+					e.stopPropagation();
+					return;
+				}
+				const sinceDownMs = performance.now() - this.paroleDownAt;
 				if (
 					e.pointerId === this.paroleId &&
 					paroleEarned({
 						travelPx:
 							Math.abs(e.clientX - this.paroleDownX) +
 							Math.abs(e.clientY - this.paroleDownY),
-						sinceDownMs: performance.now() - this.paroleDownAt,
+						sinceDownMs,
 						penStrokeActive: this.anyPenStrokeActive(),
 						contactPx: this.paroleContactPx,
 						penContactOverlapped: this.paroleOverlapped,
+						watch: lone?.watch,
 					})
 				) {
+					// A lone touch's pan: one row with its size and its time to the parole travel; a palm's pan goes on at palm size.
+					if (lone) {
+						loneWatches.delete(this);
+						if (lone.palm) lonePans.set(this, { id: e.pointerId, palm: true });
+						tr("guard", e, `touch earned its pan alone: ${Math.round(this.paroleContactPx)} px across, ${Math.round(sinceDownMs)} ms to ${PAROLE_DIST_PX} px`);
+					}
 					// Swipe-like: this was a deliberate scroll finger the palm
 					// gate swallowed (pen hovering nearby). Convert it into the
 					// assist pan. Its native default died at pointerdown, so the
@@ -829,9 +1132,23 @@ declare module "./InlinePenRouter" {
 				e.stopPropagation();
 				return;
 			}
+			// A contact that grows to a palm outside a live pinch is one from now on: its pan stops where it is, a paroled pan's too.
+			// A lone pan goes on.
+			if ((this.touchPos.has(e.pointerId) || this.assistPointerId === e.pointerId) && !this.pinchLive && palmSizedTouch(e) && !lonePanGoesOn(this, e)) {
+				this.palmStopsPan(e.pointerId);
+				tapStarts.get(this)?.delete(e.pointerId);
+				this.swallowedTouches.add(e.pointerId);
+				telemetry.bump("inline.palmSized");
+				tr("pointermove", e, `touch PALM-SIZED while down: pan stopped, no pinch, radius ${oneDecimal(contactRadius(e))} px`);
+				palmAnchorsHand(this, e);
+				e.preventDefault();
+				e.stopPropagation();
+				return;
+			}
 			if (this.touchPos.has(e.pointerId)) {
 				this.touchPos.set(e.pointerId, { x: e.clientX, y: e.clientY });
-				if (this.updatePinch(e)) {
+				// A pair with a touch that rested through a pen pinches no more till that touch lifts; its pan rules are as before.
+				if (!restedInPair(this) && this.updatePinch(e)) {
 					e.preventDefault();
 					e.stopPropagation();
 					return;
@@ -1135,14 +1452,20 @@ declare module "./InlinePenRouter" {
 
 	function pointerUpOrCancel(this: InlinePenRouter, e: PointerEvent): void {
 		if (e.pointerType === "touch") {
+			touchSpots.get(this)?.delete(e.pointerId);
+			handPalms.get(this)?.delete(e.pointerId);
+			restedThroughPen.get(this)?.delete(e.pointerId);
 			if (selectionTouches.get(this)?.pointerId === e.pointerId) selectionTouches.delete(this);
 			const blockedFingerGesture = this.fingerInkBlockedUntilAllLift;
 			const ownedFinger = this.activeIsFinger && e.pointerId === this.activePenId;
 			if (ownedFinger) this.endPenStroke(e, false);
 			if (this.swallowedTouches.delete(e.pointerId)) {
 				if (this.paroleId === e.pointerId) {
+					tr(e.type, e, heldEndNote(this, e));
 					this.paroleId = null;
 					this.paroleOverlapped = false;
+				} else {
+					tr(e.type, e, "touch PALM-BLOCKED end: not watched for parole");
 				}
 				e.preventDefault();
 				e.stopPropagation();
@@ -1210,7 +1533,9 @@ declare module "./InlinePenRouter" {
 				Math.hypot(e.clientX - start.x, e.clientY - start.y) <= TAP_MAX_MOVE_PX &&
 				e.timeStamp - start.at <= TAP_MAX_MS &&
 				// A lift while the pen is near, in any pane, is the writing hand's.
-				!this.anyGateBlocksNewTouch(performance.now())
+				!this.anyGateBlocksNewTouch(performance.now()) &&
+				// So is a touch a pen hovered near, in any pane, between its landing and its lift.
+				!anyPaneHoveredSince(start.landedNow)
 			) {
 				if (this.cb.onTapLift?.(this.sampleFrom(e), e) === true) {
 					e.preventDefault();
@@ -1275,6 +1600,10 @@ declare module "./InlinePenRouter" {
 			this.fallbackEnds++;
 			telemetry.bump("inline.penUp.backstop");
 			tr(e.type, e, "END VIA WINDOW BACKSTOP");
+		}
+		if (wasFinger) {
+			const how = viaFallback ? "ended by the window backstop" : e.type === "pointerup" ? "lifted" : e.type === "pointercancel" ? "cancelled" : `ended by ${e.type}`;
+			traceTakenEnd(this, e.pointerId, e, how);
 		}
 		this.disarmEndBackstop();
 		this.inkFeed.strokeEnd();

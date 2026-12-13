@@ -6,7 +6,7 @@ import { setIcon } from "obsidian";
 import { markMousePutDown, markToolPicked } from "./MouseInk";
 import { penInkEnabled, setPenInk } from "./PenInk";
 import { penHardwareEverSeen } from "./PenToolsMode";
-import { BUTTONS, mouseDrawsHere, PEN_INK_TOGGLE } from "./MobileToolsButtons";
+import { BUTTONS, carriesPenOnly, mouseDrawsHere, PEN_INK_TOGGLE, PEN_ONLY_TOGGLE } from "./MobileToolsButtons";
 import { installMethods } from "./InstallMethods";
 import { eraserEdge, type MobileToolsHost, type MobileToolsOptions, type MobileTools } from "./MobileTools";
 import { tl } from "../i18n/tl";
@@ -20,7 +20,19 @@ declare module "./MobileTools" {
 
 	/** The strip's tool buttons, one per spec in order, appended to the row. Called once, from the constructor. */
 	function buildButtons(this: MobileTools, host: MobileToolsHost, opts: MobileToolsOptions, noFocus: (el: HTMLElement) => void): void {
-		for (const spec of [...BUTTONS, ...(opts.additionalButtons ?? [])]) {
+		// The fold list's bottom row is on no toolbar that can carry pen only. Pen only is built in the bottom
+		// row's place when they differ, so the movable places stay 1.5.4's (three after Lasso, two after Delete,
+		// one after Undo) whichever row is off; the saved order fills them, as it always has.
+		this.carriesPenOnly = carriesPenOnly(opts.supportedCommands);
+		const off = this.offNow();
+		this.offId = off;
+		const penOnly = BUTTONS.find((b) => b.commandId === PEN_ONLY_TOGGLE);
+		for (const listed of [...BUTTONS, ...(opts.additionalButtons ?? [])]) {
+			// While a row is off, pen only is never built in its own place: it is the off row, or it takes the
+			// off row's place.
+			if (off !== null && listed.commandId === PEN_ONLY_TOGGLE) continue;
+			const spec = listed.commandId === off ? penOnly : listed;
+			if (!spec) continue;
 			if (opts.supportedCommands && !opts.supportedCommands.has(spec.commandId)) continue;
 			// AHEAD of the divider, so a skipped button that opens a group
 			// cannot leave an orphan divider standing where it was. Neither

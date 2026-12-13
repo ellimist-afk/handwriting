@@ -1,11 +1,8 @@
 /**
- * The bridge's numbers, and below them the whole loop: a fake pane whose
- * viewer zooms with its own direction-split gain over a page that floats in
- * centering margins, driven finger-down to commit. The commit's contract -
- * one wheel on a learned gain per direction, a page-anchored correction, a
- * probe hidden inside the first gesture - burned through eight on-glass
- * iterations before it settled; this harness is what should have existed
- * on iteration two.
+ * The bridge's numbers, and below them the one-wheel road: a fake pane whose
+ * viewer moves on no small wheel and zooms big ones with its own
+ * direction-split gain over a page that floats in centering margins, driven
+ * finger-down to commit. The small-wheel landing is in PinchLanding.test.ts.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -109,7 +106,8 @@ class FakePane {
 				if (e.ctrlKey && typeof e.deltaY === "number") {
 					self.wheels.push({ deltaY: e.deltaY, clientX: e.clientX ?? 0, clientY: e.clientY ?? 0 });
 					const gain = e.deltaY < 0 ? self.trueKIn : self.trueKOut;
-					if (self.responds) self.scale *= Math.exp(-e.deltaY * gain);
+					// Small wheels move nothing here, so every landing goes the one-wheel road.
+					if (self.responds && Math.abs(e.deltaY) > 5) self.scale *= Math.exp(-e.deltaY * gain);
 				}
 				return true;
 			},
@@ -117,19 +115,23 @@ class FakePane {
 				defaultView: {
 					setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) as unknown as number,
 					clearTimeout: (id: number) => clearTimeout(id),
-					requestAnimationFrame: (fn: () => void) => setTimeout(fn, 16) as unknown as number,
+					requestAnimationFrame: (fn: (t: number) => void) => setTimeout(() => fn(Date.now()), 16) as unknown as number,
+					cancelAnimationFrame: (id: number) => clearTimeout(id),
+					addEventListener: () => {},
+					removeEventListener: () => {},
 				},
 			},
 		}) as unknown as HTMLElement;
 	}
 
-	fire(type: "touchstart" | "touchmove" | "touchend", pts: [number, number, number][], lifted: number[] = []): void {
+	fire(type: "touchstart" | "touchmove" | "touchend", pts: [number, number, number][], lifted: number[] = [], init: Record<string, unknown> = {}): void {
 		const touch = ([id, x, y]: [number, number, number]) => ({ identifier: id, clientX: x, clientY: y });
 		this.handlers.get(type)?.({
 			touches: pts.map(touch),
 			changedTouches: lifted.map((id) => ({ identifier: id })),
 			preventDefault: () => {},
 			stopImmediatePropagation: () => {},
+			...init,
 		});
 	}
 
@@ -182,22 +184,19 @@ describe("the pinch loop against a simulated viewer", () => {
 		return bridge;
 	};
 
-	it("the first gesture is a probe and a commit, both at the start centroid", () => {
+	it("a pinch sends no wheel till the lift; there two small wheels move nothing and one learned wheel follows, all at the start centroid", () => {
 		bind();
 		pane.fingersDown();
 		pane.fingersApart(2);
-		// Mid-gesture: the CSS preview, plus the one mid-pinch probe.
 		expect(pane.styles["transform"]).toBe("scale(2)");
-		expect(pane.wheels).toHaveLength(1);
+		expect(pane.wheels).toHaveLength(0);
 		pane.fingersOff();
-		expect(pane.wheels).toHaveLength(2);
-		expect(pane.wheels[0]!.clientX).toBe(400);
-		expect(pane.wheels[1]!.clientX).toBe(400);
+		expect(pane.wheels.map((w) => Math.abs(w.deltaY) > 5)).toEqual([false, false, true]);
+		expect(pane.wheels.every((w) => w.clientX === 400)).toBe(true);
 		// The commit clears the preview so only the real zoom remains.
 		expect(pane.styles["transform"]).toBe("");
-		// The probe is spent: later gestures are one wheel each.
 		pinch(2);
-		expect(pane.wheels).toHaveLength(3);
+		expect(pane.wheels).toHaveLength(6);
 	});
 
 	it("a brief accidental pinch fires nothing at all", () => {
@@ -207,40 +206,25 @@ describe("the pinch loop against a simulated viewer", () => {
 		expect(pane.scale).toBe(1);
 	});
 
-	it("the mid-gesture probe teaches the gain and the FIRST landing is exact", () => {
+	it("a one-wheel landing teaches the gain, so the next pinch that way lands exact", () => {
 		bind();
-		pane.fingersDown();
-		pane.fingersApart(3);
-		vi.advanceTimersByTime(150); // the probe's measurement window
-		const held = pane.scale; // post-probe, what the fingers now hold
-		pane.fingersOff();
-		// The commit aims from the scale it reads at release, on the gain
-		// the probe measured - exact on the very first pinch, with no
-		// idle-time blip anywhere (the blip flickered on glass, twice).
-		expect(pane.scale).toBeCloseTo(held * 3, 6);
-	});
-
-	it("a first pinch OUT probes the out gain and lands exactly", () => {
-		bind();
-		pane.scale = 2;
-		pane.fingersDown();
-		pane.fingersApart(0.5);
-		vi.advanceTimersByTime(150);
-		const held = pane.scale;
-		pane.fingersOff();
-		expect(pane.scale).toBeCloseTo(held * 0.5, 6);
-	});
-
-	it("a fast pinch releasing inside the probe window still learns from its landing", () => {
-		bind();
-		pinch(2); // probe and commit in the same instant
+		pinch(2);
 		vi.advanceTimersByTime(200);
-		// The probe's measurement was spoiled by the commit's wheel and
-		// rejected; the landing taught instead. The next pinch is exact.
 		const afterFirst = pane.scale;
 		pinch(2);
 		vi.advanceTimersByTime(200);
 		expect(pane.scale).toBeCloseTo(afterFirst * 2, 6);
+	});
+
+	it("a pinch out teaches the out gain the same way", () => {
+		bind();
+		pane.scale = 4;
+		pinch(0.5);
+		vi.advanceTimersByTime(200);
+		const afterFirst = pane.scale;
+		pinch(0.5);
+		vi.advanceTimersByTime(200);
+		expect(pane.scale).toBeCloseTo(afterFirst * 0.5, 6);
 	});
 
 	it("a big zoom in from far out puts the pinched point back under the fingers", () => {
@@ -254,9 +238,8 @@ describe("the pinch loop against a simulated viewer", () => {
 		bind();
 		pane.fingersDown();
 		pane.fingersApart(4);
-		const held = pane.scale; // the probe's 3% is part of the gesture now
-		// Under the pinch centre (400,300) sat page point (500,800) at the
-		// gesture's start; the anchor is measured at commit, post-probe.
+		const held = pane.scale;
+		// Under the pinch centre (400,300) sat page point (500,800) at touchdown.
 		const r0 = pane.pageRect();
 		const px = (400 - r0.left) / pane.scale;
 		const py = (300 - r0.top) / pane.scale;
@@ -285,52 +268,32 @@ describe("the pinch loop against a simulated viewer", () => {
 		pane.responds = false;
 		pane.fingersDown();
 		pane.fingersApart(2);
-		vi.advanceTimersByTime(150); // the probe measured nothing; no learn
 		pane.fingersOff();
 		vi.advanceTimersByTime(200);
-		expect(pane.wheels).toHaveLength(2); // probe and commit, both refused
+		expect(pane.wheels).toHaveLength(3); // two small, one learned, all refused
 		expect(pane.scale).toBe(1);
 	});
 
-	it("a rebind mid-probe teaches nothing across the boundary", () => {
+	it("a rebind inside the learning window teaches nothing across the boundary", () => {
 		const bridge = bind();
-		pane.fingersDown();
-		pane.fingersApart(2);
-		const second = new FakePane();
-		bridge.attach(second.el); // viewer rebuilt mid-gesture
-		pane = second; // the scale oracle follows the pane, as the controller's does
-		vi.advanceTimersByTime(400);
-		// The old pane's probe response was never read against the new
-		// pane, and the new pane still gets its own probe on ITS first
-		// pinch - the bridge stayed uncalibrated.
-		pane.fingersDown();
-		pane.fingersApart(2);
-		expect(pane.wheels).toHaveLength(1); // that pinch's own probe
-		pane.fingersOff();
-	});
-
-	it("a real zoom landing inside the probe window is rejected, not learned", () => {
-		bind();
-		pane.fingersDown();
-		pane.fingersApart(2);
-		pane.scale *= 4; // the user ctrl+wheels hard mid-measurement
-		vi.advanceTimersByTime(150);
-		pane.fingersOff();
-		vi.advanceTimersByTime(200);
-		// The probe rejected the spoiled window; the landing taught. The
-		// next pinch flies exact on what the LANDING measured.
-		const before = pane.scale;
 		pinch(2);
-		expect(pane.scale).toBeCloseTo(before * 2, 6);
+		const second = new FakePane();
+		bridge.attach(second.el); // viewer rebuilt before the landing was read
+		pane = second; // the scale oracle follows the pane, as the controller's does
+		pane.scale = 3;
+		vi.advanceTimersByTime(400);
+		pane.scale = 1;
+		pinch(2);
+		// Still the seed gain: 2 ^ (true 0.004 / seed 0.0035).
+		expect(pane.scale).toBeCloseTo(2 ** (0.004 / 0.0035), 6);
 	});
 
-	it("dispose mid-probe leaves no timer teaching a dead pane", () => {
+	it("dispose right after a lift leaves no timer teaching a dead pane", () => {
 		const bridge = bind();
-		pane.fingersDown();
-		pane.fingersApart(2);
+		pinch(2);
 		bridge.dispose();
 		vi.advanceTimersByTime(60_000);
-		expect(pane.wheels).toHaveLength(1); // the probe, and nothing after
+		expect(pane.wheels).toHaveLength(3);
 	});
 
 	it("a third finger abandons the gesture without a commit", () => {
@@ -344,4 +307,16 @@ describe("the pinch loop against a simulated viewer", () => {
 		pane.fingersOff();
 		expect(pane.wheels).toHaveLength(0);
 	});
+
+	for (const cancelable of [false, true]) {
+		it(`a pinch's touches are stopped at start, move and lift, and cancelled only when they can be (cancelable ${cancelable})`, () => {
+			bind();
+			const calls = { prevented: 0, stopped: 0 };
+			const init = { cancelable, preventDefault: () => { calls.prevented++; }, stopImmediatePropagation: () => { calls.stopped++; } };
+			pane.fire("touchstart", [[1, 350, 300], [2, 450, 300]], [], init);
+			pane.fire("touchmove", [[1, 300, 300], [2, 500, 300]], [], init);
+			pane.fire("touchend", [], [1, 2], init);
+			expect(calls).toEqual({ prevented: cancelable ? 3 : 0, stopped: 3 });
+		});
+	}
 });

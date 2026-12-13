@@ -45,7 +45,7 @@ describe("the obsolete live-adaptation control is gone without migration", () =>
 	});
 
 	it("leaves both export controls present", () => {
-		expect(tab).toContain('name: tl("Ink color when exporting")');
-		expect(tab).toContain('name: tl("Ink color on PDFs")');
+		expect(tab).toContain('name: tl("Ink color in exports")');
+		expect(tab).toContain('name: tl("Ink color in flattened PDFs")');
 	});
 });

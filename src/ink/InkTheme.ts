@@ -561,9 +561,39 @@ function canvasInk(
 		);
 	}
 	// Switch off, a saved-ink scope or a live stroke held as saved: the string as stored.
-	if (!screenReadable || rawDepth > 0 || (live && liveAsSaved)) return color;
+	if (!screenReadable || rawDepth > 0) return color;
+	// A live pen stroke on a PDF page: readable against the page its pen came down on.
+	if (live && livePageDark !== null) return screenInkColor(color, livePageDark);
+	if (live && liveAsSaved) return color;
 	if (typeof source !== "string" && source.tool === "highlighter") return color;
-	return screenInkColor(color, screenInkDark());
+	return screenInkColor(color, pageDark ?? screenInkDark());
+}
+
+/** The PDF page a withInkPage scope paints on: true dark, false light; null is the theme's page. */
+let pageDark: boolean | null = null;
+/** The PDF page the live pen stroke came down on, set at its start: true dark, false light; null is none. */
+let livePageDark: boolean | null = null;
+
+/** Set by the wet layer at each stroke's start: the PDF page's answer for a live pen stroke there, else null. */
+export function setLiveInkPage(dark: boolean | null): void {
+	livePageDark = dark;
+}
+
+/** Paint on-screen ink readable against a PDF page, dark or light, whatever the theme. Synchronous, as withRawInk. */
+export function withInkPage<T>(dark: boolean, painter: () => T): T {
+	const prev = pageDark;
+	pageDark = dark;
+	try {
+		return painter();
+	} finally {
+		pageDark = prev;
+	}
+}
+
+/** Whether a colour is white, grey or black: the pen ink the on-screen switch can change. */
+export function isNeutralInkColor(css: string): boolean {
+	const p = parseColor(css);
+	return p !== null && isNeutral(p);
 }
 
 /** The on-screen readability switch; off by default. */
@@ -719,6 +749,8 @@ export function resetInkTheme(): void {
 	screenReadable = false;
 	rawDepth = 0;
 	liveAsSaved = false;
+	pageDark = null;
+	livePageDark = null;
 	screenDarkCache.clear();
 	screenLightCache.clear();
 }

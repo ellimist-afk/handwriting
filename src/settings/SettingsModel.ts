@@ -101,13 +101,15 @@ export interface HandwritingSettings {
 	inkPdfColorMode: PdfPageAssumption;
 	/**
 	 * The page under the ink in the two exports that paint their own page:
-	 * "Export ink as PDF (drawing only)" and a note's snip. Default white.
+	 * "Export ink as a PDF (handwriting only)" and a note's snip. Written only by the user's pick in its row.
 	 *
 	 * Read at each export through `normalizeExportPage`, so a missing key or a
-	 * value this build does not know is white, and is kept as stored rather
+	 * value this build does not know is Automatic, and is kept as stored rather
 	 * than rewritten. Render time only: nothing rewrites a stored colour.
 	 */
 	exportPage?: ExportPage;
+	/** "Auto-save ink as SVG": each note's ink kept as an svg next to it (AutoSvgCopy). OFF by default, so its load reads `=== true`. */
+	autoSvgCopy: boolean;
 	/** Vault folder holding the ink sidecars. Default `.handwriting`. */
 	inkFolder: string;
 	/** Which corner the floating pen toolbar parks in. Default top-right. */
@@ -169,8 +171,8 @@ export interface HandwritingSettings {
 	/** Ruled paper background (v0.13.16): none, lines, grid or dots. Per device. */
 	paperStyle: PaperStyle;
 	/**
-	 * The faint page-end lines on Infinite Canvas notes. ON by default (ruled 2026-11-09, with a setting),
-	 * so its load coercion reads `!== false`: a vault that never stored the key keeps its guides.
+	 * The faint page-end lines on Infinite Canvas notes. OFF by default, so its load coercion reads `=== true`:
+	 * a vault that never stored the key has none, and a stored true or false is kept.
 	 * Off sets `handwriting-page-guides-off` on every window's body (applyPaperTo); styles.css hides the box under it.
 	 */
 	pageGuides: boolean;
@@ -207,6 +209,8 @@ export interface HandwritingSettings {
 	shapeSnap: boolean;
 	/** A dense back-and-forth pen stroke over ink erases the ink under it (1.5.0). Default off. */
 	scribbleErase: boolean;
+	/** Ink written next to text attaches to that text on its own (1.5.5). Default off. */
+	autoAttach: boolean;
 	/** Shows the developer diagnostics commands in the palette. */
 	devDiagnostics: boolean;
 	/**
@@ -280,7 +284,7 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	 * for the reason spelled out beside `inkReadableInExports`.
 	 */
 	inkPdfColorMode: "darken",
-	exportPage: "white",
+	autoSvgCopy: false,
 	inkColors: { pen: PEN_COLORS[0]!.hex, highlighter: HIGHLIGHTER_COLORS[0]!.hex },
 	penPalette: paletteSlots(PEN_COLORS.map((c) => c.hex)),
 	highlighterPalette: paletteSlots(HIGHLIGHTER_COLORS.map((c) => c.hex)),
@@ -296,7 +300,7 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	einkHintOffered: false,
 	scribbleHintOffered: false,
 	paperStyle: "none",
-	pageGuides: true,
+	pageGuides: false,
 	extendCanvasWhileScrolling: false,
 	/*
 	 * OFF, by ruling: status bar visible by default, with the toggle
@@ -313,6 +317,7 @@ export const DEFAULT_SETTINGS: HandwritingSettings = {
 	penReticle: true,
 	shapeSnap: true,
 	scribbleErase: false,
+	autoAttach: false,
 	devDiagnostics: false,
 	slidesInk: true,
 	colorSizeCommands: false,

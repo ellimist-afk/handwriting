@@ -799,7 +799,7 @@ async function momentum(zoom:number,axis:"x"|"y",mode:string) {
  let undone:ReturnType<typeof capture>|null=null,redone:ReturnType<typeof capture>|null=null;
  let undoResult:boolean|null=null,persisted:any=null;
  if(after.history>before.history||options.verifySaved){undoResult=undo(r.view);await settle();undone=capture();if(undoResult){redo(r.view);await settle();redone=capture();}}
- if(options.verifySaved){inlineInk.save(path);await settle();persisted=parsePage(pages.get(pageId)!,pageId)!.data.strokes;}
+ if(options.verifySaved){inlineInk.save(path);await settle();persisted=JSON.parse(JSON.stringify(parsePage(pages.get(pageId)!,pageId)!.data.strokes,(k,v)=>k==="lineAnchor"?undefined:v));}
  return {releasePixels,zoom,font,scroll,wrapped,scale,origin,contact,hover,hoverFeedback,sweep,moves,down,live,ended,before,after,undone,redone,undoResult,persisted,otherBefore,otherAfter,
   pictures:options.pictures?{down:downPictures,...pictureEnd}:null};
 };

@@ -113,6 +113,11 @@ export class WheelZoomRun {
 		return this.live;
 	}
 
+	/** The kind this run was opened as, for the record's zoom row. */
+	get runKind(): "wheel" | "touchpad" {
+		return this.kind;
+	}
+
 	/** The ratio the run is at now, against its start, at the run's own gain. 1 when no run is live. */
 	get ratio(): number {
 		return this.live ? wheelRatio(this.travelPx, this.gain) : 1;

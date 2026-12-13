@@ -101,7 +101,7 @@ declare module "./main" {
 	async function setInkSize(this: HandwritingPlugin, mult: number, name: string): Promise<void> {
 		const tool = getInlineTool();
 		setInkSizeMult(tool, mult);
-		this.settings.inkSizes[tool] = clampInkSize(mult);
+		this.settings.inkSizes[tool] = clampInkSize(mult, tool);
 		await this.persistSettings();
 		if (routineNoticesVisible()) new Notice(`Handwriting: ${tool} size ${name}`);
 	}

@@ -20,6 +20,7 @@ import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { Platform } from "obsidian";
 import { inlineInk, inkOverlayExtension, overlayForPath, setInlineTool, setInkSizeMult, setScrollExpansionEnabled } from "../../src/inline/InkOverlay";
 import { setInkColorHex } from "../../src/ink/InkColor";
+import { inkShapingEnabled } from "../../src/ink/InkShape";
 import { setPenInk } from "../../src/inline/PenInk";
 import { ABOVE_SEED, lineKey } from "../../src/inline/LineAnchor";
 import { parsePage, serializePage } from "../../src/model/PageData";
@@ -193,6 +194,16 @@ w.fmRead = async (bodyLines: number[]) => {
 	const id = ids.get(PATH);
 	return { mode: EV!.state.field(modeField), frontmatterEnd: frontmatterEnd(EV!.state.doc), rows: rows(bodyLines), sidecarWrites,
 		sidecar: id ? sidecars.get(id) ?? null : null, text: EV!.state.doc.toString() };
+};
+
+/**
+ * How far the fit at the lift may move a new pen stroke, in editor px, from the fit's own inputs: it fits within
+ * 1 / (devicePixelRatio * scale) page units (InkOverlayPenPath), one device pixel, and a page unit shows as pxPerWorld
+ * editor px. 0 with Ink smoothing off: no fit runs.
+ */
+w.fmFitTolPx = async () => {
+	const { ov, layout } = geometry(), dpr = window.devicePixelRatio || 1;
+	return inkShapingEnabled() && dpr * ov.scale > 0 ? layout.pxPerWorld / (dpr * ov.scale) : 0;
 };
 
 w.fmMode = async (mode: Mode) => {

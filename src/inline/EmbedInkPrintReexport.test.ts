@@ -55,7 +55,7 @@ const MOVED = [
 	"printBlocks",
 	"printSpans",
 	"holdPrintSpans",
-	"holdWholeBlocks",
+	"holdBlockBoxes",
 	"PrintStrips",
 	"printStrips",
 	"STRIP_CLS",

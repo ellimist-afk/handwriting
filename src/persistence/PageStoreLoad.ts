@@ -703,17 +703,45 @@ async function lookPastExists(
 		final: string,
 		liveMtime: number,
 		liveStamp: string | null
-	): Promise<ParseResult | null> {
+	): Promise<LoadResult | null> {
 		const adapter = this.app.vault.adapter;
 		const carrier = this.carrierFor(final);
-		if (!(await adapter.exists(carrier))) return null;
+		// The load ends locked, as a read that threw (:300-308); the carrier stays.
+		const locked = (err: unknown): LoadResult => {
+			this.unreadable.set(pageId, null);
+			return {
+				data: emptyPage(pageId),
+				recovered: true,
+				damaged: true,
+				problem: String(err),
+				transient: true as const,
+				damagedPath: final,
+			};
+		};
+		// `exists` answers false on any error, so a false is looked at once more (lookPastExists), as the live file's is.
+		if (!(await adapter.exists(carrier))) {
+			const look = await lookPastExists(adapter, carrier);
+			if (look.kind === "absent") return null;
+			// Returned, not thrown: the :275 caller's own catch would serve the page writable.
+			if (look.kind === "unseen") return locked(look.err);
+		}
+		// The .tmp this run marked as this session's, if it did.
+		let markedTmp: string | null = null;
+		// `stuck`: the carrier's page is placed but its remove failed; the load ends locked, the carrier kept.
 		type Outcome =
-			| { kind: "promoted"; keptAs: string | null; text: string }
+			| { kind: "promoted"; keptAs: string | null; text: string; stuck?: { err: unknown } }
 			| { kind: "aside"; keptAs: string }
-			| { kind: "none" }
+			| { kind: "none"; stuck?: { err: unknown } }
 			| { kind: "unseen"; err: unknown };
+		// A remove of the carrier answers null once it is gone, or its error.
+		const failed = (err: unknown): { err: unknown } => ({ err });
 		const run = async (): Promise<Outcome> => {
-			if (!(await adapter.exists(carrier))) return { kind: "none" };
+			if (!(await adapter.exists(carrier))) {
+				const look = await lookPastExists(adapter, carrier);
+				if (look.kind === "absent") return { kind: "none" };
+				// Thrown: the catch below ends the load locked, the carrier kept.
+				if (look.kind === "unseen") throw look.err;
+			}
 			const carrierText = await adapter.read(carrier);
 			const parsed = this.parseCarrier(carrierText, pageId);
 			if (parsed === null) return { kind: "none" };
@@ -732,17 +760,37 @@ async function lookPastExists(
 			const liveNow = liveText === null ? null : contentStamp(liveText);
 			if (liveNow !== liveStamp) return { kind: "none" };
 			const pageText = serializePage(parsed.page);
+			// The live file already holds the carrier's page (an earlier run promoted it and the remove failed): no copy.
+			if (liveText === pageText) {
+				// On the device before the carrier, its only other copy, goes (flushToDisk): another writer may have put it there.
+				const flushedLive = this.flushToDisk(final);
+				if (flushedLive) await flushedLive;
+				const stuck = await adapter.remove(carrier).then(() => null, failed);
+				return stuck ? { kind: "none", stuck } : { kind: "none" };
+			}
 			// Not the live bytes' successor (carrierSucceeds, which `liveText`
 			// feeds: the bytes `liveStamp` names, checked just above): it stays
 			// aside, and is named to the user.
 			if (!carrierSucceeds(parsed, liveText, pageId)) {
 				const mtime = (await adapter.stat(carrier).catch(() => null))?.mtime ?? 0;
-				const aside = await this.freeKeptPath(final, "flush-conflict", mtime);
-				await adapter.write(aside, pageText);
+				// freeKeptPath's names, except one already holding this page (an earlier run whose remove failed) is reused.
+				const base = `${stripJson(final)}.flush-conflict-${mtime}`;
+				let aside = `${base}.json`;
+				let keptBefore = false;
+				for (let n = 2; await adapter.exists(aside); n++) {
+					if ((await adapter.read(aside).catch(() => null)) === pageText) {
+						keptBefore = true;
+						break;
+					}
+					aside = `${base}-${n}.json`;
+				}
+				if (!keptBefore) await adapter.write(aside, pageText);
 				// On the device before the carrier, its only other copy, goes (flushToDisk).
 				const flushedAside = this.flushToDisk(aside);
 				if (flushedAside) await flushedAside;
-				await adapter.remove(carrier);
+				// Named by the load whose remove lands, once.
+				const stuck = await adapter.remove(carrier).then(() => null, failed);
+				if (stuck) return { kind: "none", stuck };
 				console.warn("[handwriting] background flush was built on other bytes; kept it as", aside);
 				return { kind: "aside", keptAs: aside };
 			}
@@ -750,13 +798,15 @@ async function lookPastExists(
 			const tmp = this.tmpFor(final);
 			if (liveStamp === null) await ensureFolder(adapter, folderOf(final));
 			// A .tmp already there, this session's or not, is kept as a conflict copy before the name is reused.
-			if (await adapter.exists(tmp)) {
+			// One holding this run's page (an earlier run that failed past the write) is written over, not kept again.
+			if ((await adapter.exists(tmp)) && (await adapter.read(tmp).catch(() => null)) !== pageText) {
 				const tst = await adapter.stat(tmp).catch(() => null);
 				const stranded = await this.freeConflictPath(final, tst?.mtime ?? 0);
 				await adapter.rename(tmp, stranded);
 				this.parkConflict(pageId, stranded);
 			}
 			this.ownTmp.add(tmp);
+			markedTmp = tmp;
 			await adapter.write(tmp, pageText);
 			// On the device before the carrier, its only other copy, goes (flushToDisk).
 			const flushed = this.flushToDisk(tmp);
@@ -776,12 +826,16 @@ async function lookPastExists(
 				const mtime = (await adapter.stat(carrier).catch(() => null))?.mtime ?? 0;
 				const aside = await this.freeKeptPath(final, "flush-conflict", mtime);
 				await adapter.rename(tmp, aside);
-				await adapter.remove(carrier);
+				// Named by the load whose remove lands: the next one finds this copy above and adds none.
+				const stuck = await adapter.remove(carrier).then(() => null, failed);
+				if (stuck) return { kind: "none", stuck };
 				console.warn("[handwriting] a file landed at the page's name during flush recovery; kept the flush as", aside);
 				return { kind: "aside", keptAs: aside };
 			}
 			this.ownTmp.delete(tmp);
-			await adapter.remove(carrier);
+			// Named now even if the remove fails: no later load knows `keptAs`, and the page is live from here.
+			const stuck = await adapter.remove(carrier).then(() => null, failed);
+			if (stuck) return { kind: "promoted", keptAs, text: pageText, stuck };
 			const after = await adapter.stat(final).catch(() => null);
 			if (after) this.knownMtime.set(pageId, after.mtime);
 			this.knownHash.set(pageId, contentStamp(pageText));
@@ -792,14 +846,20 @@ async function lookPastExists(
 			outcome = await this.putAtLiveName(pageId, () => this.chainBehindAll(pageId, run));
 		} catch (err) {
 			console.error("[handwriting] background flush recovery failed", pageId, err);
-			return null;
+			// The carrier stays and the load ends locked, as a read that threw; a .tmp this run wrote is kept by the next save.
+			if (markedTmp !== null) this.ownTmp.delete(markedTmp);
+			return locked(err);
 		}
 		// Only a load with no live bytes in hand (`liveStamp` null) gets this, inside its own try: it ends as a read
 		// that threw, and the carrier stays.
 		if (outcome.kind === "unseen") throw outcome.err;
 		if (outcome.kind === "aside") this.onFlushKeptAside?.(pageId, outcome.keptAs);
+		if (outcome.kind === "promoted" && outcome.keptAs !== null) this.onFlushPromoted?.(pageId, outcome.keptAs);
+		if (outcome.kind !== "aside" && outcome.stuck) {
+			console.error("[handwriting] background flush recovery failed", pageId, outcome.stuck.err);
+			return locked(outcome.stuck.err);
+		}
 		if (outcome.kind !== "promoted") return null;
-		if (outcome.keptAs !== null) this.onFlushPromoted?.(pageId, outcome.keptAs);
 		return {
 			...parsePage(outcome.text, pageId),
 			recovered: true,

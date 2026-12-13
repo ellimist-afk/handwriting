@@ -119,14 +119,19 @@ export function foldOrderFromPriority(priority: readonly string[]): string[] {
  * previous sentence was rejected for naming the mechanism - a new user does
  * not know what folding is - so what this says is where the buttons ARE, in
  * terms of the button on the screen.
+ *
+ * Three cases: a width fold (with or without the off row under it, the fold's
+ * words); only the off row under the line; nothing under it.
  */
-export function moreCaption(behind: number): string {
-	if (behind === 0) return tl("Drag to order. Everything fits on the screen.");
-	return tl("Drag to order. Buttons below this line will collapse when window narrows.");
+export function moreCaption(behind: number, offRow = false): string {
+	if (behind > 0) return tl("Drag to order. Buttons below this line will collapse when window narrows.");
+	if (offRow) return tl("Drag to order. Buttons below this line are not on the toolbar.");
+	return tl("Drag to order. Everything fits on the screen.");
 }
 
 /** What one row's position means, for the screen reader that cannot see it. */
-export function rowFate(isBehind: boolean): string {
+export function rowFate(isBehind: boolean, isOff = false): string {
+	if (isOff) return tl("not on the toolbar");
 	return isBehind ? tl("behind More on this screen") : tl("stays on the first row");
 }
 
@@ -221,10 +226,10 @@ export function previewStripHost(reads: PreviewStripReads): MobileToolsHost {
 	return {
 		exec: () => {},
 		// A DROP IN THE PREVIEW MOVES NOTHING. The preview strip is a picture
-		// of the real one at the detected width; its grip can be dragged like
-		// any other, and a placement written from inside a settings row would
-		// move every real toolbar in the window - the same class of reach the
-		// preview's Collapse button already had taken away from it.
+		// of the real one at the detected width; it arms no drag on its grip or
+		// pill, and should one ever reach here, a placement written from inside
+		// a settings row would move every real toolbar in the window - the same
+		// class of reach the preview's Collapse button already had taken away.
 		setPlacement: () => {},
 		activeTool: () => "pen",
 		eraserOn: () => false,
@@ -451,12 +456,25 @@ export class FoldOrderControl {
 	 * row being moved by keyboard.
 	 */
 	private buildRows(): void {
+		// Pen only is a row like the rest: offered on a device that has held a pen, so listed there. The bottom
+		// row is listed too, though no toolbar builds it.
 		for (const id of priorityFromFoldOrder(normalizeFoldOrder(this.opts.order()))) {
 			if (!stripBuildsButton(id, this.opts.previewHost)) continue;
 			const face = stripButtonFace(id);
 			if (!face) continue;
 			this.rows.set(id, this.makeRow(face));
 		}
+	}
+
+	/**
+	 * A new order can move the bottom row, which the preview does not build; rebuild it then, the way every
+	 * surface rebuilds its own strip. The rebuilt strip goes into `liveStrips` and folds to the order now.
+	 */
+	private rebuildPreviewIfStale(): void {
+		if (!this.strip?.stale()) return;
+		this.strip.destroy();
+		this.buildPreview();
+		this.strip?.applyFoldOrder();
 	}
 
 	private makeRow(face: StripButtonFace): HTMLElement {
@@ -482,7 +500,8 @@ export class FoldOrderControl {
 			text: face.label,
 			attr: { title: face.label },
 		});
-		row.addEventListener("pointerdown", (ev: PointerEvent) => this.startDrag(ev, row, grip));
+		// The grip alone starts a drag: a finger anywhere else on the row scrolls the page.
+		grip.addEventListener("pointerdown", (ev: PointerEvent) => this.startDrag(ev, row, grip));
 		grip.addEventListener("keydown", (ev: KeyboardEvent) => this.gripKey(ev, face.commandId));
 		return row;
 	}
@@ -545,6 +564,7 @@ export class FoldOrderControl {
 	 * for exactly the inputs the normaliser exists to correct.
 	 */
 	private syncFromSetting(): void {
+		this.rebuildPreviewIfStale();
 		const saved = normalizeFoldOrder(this.opts.order());
 		this.priority = priorityFromFoldOrder(saved).filter((id) => this.rows.has(id));
 		for (const id of this.priority) {
@@ -634,7 +654,7 @@ export class FoldOrderControl {
 		if (from < 0) return;
 		// Without this a touch drag scrolls the settings pane instead, and a
 		// mouse drag selects the row's text. `touch-action: none` in the
-		// stylesheet covers the row; space outside the rows still scrolls.
+		// stylesheet covers the grip; the rest of each row still scrolls.
 		ev.preventDefault();
 		// `preventDefault` above is what stops the grip taking focus, so the
 		// two reorder paths did not compose: drag a row with the mouse, press
@@ -779,10 +799,13 @@ export class FoldOrderControl {
 		// is what guarantees; this way round the number is still the number of
 		// rows that stay even if some id the strip moved is not a row here.
 		const folded = this.priority.filter((id) => behind.has(id));
-		const kept = this.priority.length - folded.length;
+		// The bottom row, on no toolbar, is under the line too: last, below any the width folds. Read off the
+		// preview, which was built without it, so the list and the strip cannot disagree about which it is.
+		const off = this.offRow();
+		const kept = this.priority.length - folded.length - (off === null ? 0 : 1);
 		this.list.style.setProperty("--handwriting-fold-keep", String(kept));
-		this.list.toggleClass("is-nofold", folded.length === 0);
-		this.foldCap.setText(moreCaption(folded.length));
+		this.list.toggleClass("is-nofold", kept === this.priority.length);
+		this.foldCap.setText(moreCaption(folded.length, off !== null));
 		this.syncMoreOpen(folded.length > 0);
 		this.sealPreview();
 		this.fit();
@@ -799,18 +822,24 @@ export class FoldOrderControl {
 			const grip = row.querySelector(".handwriting-fold-grip");
 			grip?.setAttribute(
 				"aria-label",
-				tl("Reorder {label}, position {i} of {length}, {rowFate}. Drag, or press the up and down arrow keys.", { label: stripButtonFace(id)?.label ?? id, i: i + 1, length: this.priority.length, rowFate: rowFate(i >= kept) })
+				tl("Reorder {label}, position {i} of {length}, {rowFate}. Drag, or press the up and down arrow keys.", { label: stripButtonFace(id)?.label ?? id, i: i + 1, length: this.priority.length, rowFate: rowFate(i >= kept, id === off) })
 			);
 		});
 	}
 
+	/** The listed row no toolbar builds, or null: the preview strip's own answer. */
+	private offRow(): string | null {
+		const off = this.strip?.offId ?? null;
+		return off !== null && this.rows.has(off) ? off : null;
+	}
+
 	private announce(id: string, at: number): void {
 		const label = stripButtonFace(id)?.label ?? id;
+		const off = this.offRow();
 		const folded = this.strip?.foldedIds.length ?? 0;
-		const kept = this.priority.length - folded;
-		this.say(
-			tl("{label} moved to position {at} of {length}. {value}", { label, at: at + 1, length: this.priority.length, value: at >= kept ? tl("Behind More on this screen.") : tl("Stays on the first row.") })
-		);
+		const kept = this.priority.length - folded - (off === null ? 0 : 1);
+		const value = id === off ? tl("Not on the toolbar.") : at >= kept ? tl("Behind More on this screen.") : tl("Stays on the first row.");
+		this.say(tl("{label} moved to position {at} of {length}. {value}", { label, at: at + 1, length: this.priority.length, value }));
 	}
 
 	private say(message: string): void {

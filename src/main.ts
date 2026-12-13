@@ -60,6 +60,7 @@ import {
 // and `PEN_INK_TOGGLE`, the keyboard button's id, which outlived the palette
 // command of the same name because saved fold orders are written in it.
 import { PenCommandHost } from "./inline/PenCommand";
+import { refreshPenOnlyReading } from "./inline/PenOnlyTouch";
 import { PdfInkController } from "./pdf/PdfInkController";
 import { PdfInkStore } from "./pdf/PdfInkStore";
 import { PageIdIndex } from "./model/PageIdIndex";
@@ -252,6 +253,7 @@ const penInkCommandHost: PenCommandHost = {
 		if (on || shouldRaiseStripOnPenOff(penHardwareSeen())) markPenSeen();
 		refreshPenToolsAll();
 		refreshAllStrips();
+		refreshPenOnlyReading();
 		if (!on) hidePenCursorsEverywhere();
 	},
 };

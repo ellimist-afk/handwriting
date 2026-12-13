@@ -1,8 +1,9 @@
 import { computeBBox, type InkStroke } from "../ink/Stroke";
-import { DWELL_MS, snapKindOf, snapStroke, type SnappedKind } from "../ink/ShapeSnap";
+import { DWELL_MS, snapKindOf, type SnappedKind } from "../ink/ShapeSnap";
+import { snapTry } from "../diag/SnapTryRow";
 import { drawStroke } from "../ink/StrokeRenderer";
 import { worldToScreen, type CameraState } from "../camera/coordinates";
-import { scaledTime, wallSlide } from "./LassoTransform";
+import { farWallSlide, scaledTime, wallSlide } from "./LassoTransform";
 import { visualToNote } from "./ZoomScale";
 
 interface PreviewHost {
@@ -22,6 +23,8 @@ interface PreviewHost {
 	 * start read their slack through it, so it stays the same on screen at every zoom. Absent, 1.
 	 */
 	scale?(): number;
+	/** Right and bottom walls in world units, a page's edges. Absent, only top and left bound a drag. */
+	walls?: { right: number; bottom: number };
 }
 
 /** A drag starts past this many screen px from where the pen held, the same slack the dwell allows. */
@@ -37,6 +40,9 @@ const SQUARE_SNAP = 4 * Math.PI / 180;
  * collection). On a free thread a timer runs a millisecond or two late.
  */
 const LATE_MS = 4;
+
+/** A pen hold's fit on a note, its try written to the record while recording. */
+const fitNotePen = (stroke: InkStroke, dwellConfirmed: boolean): InkStroke | null => snapTry(stroke, dwellConfirmed, "note pen");
 
 /** The turn a drag gives a figure of this kind: circles never turn; straight-sided figures settle on right angles. */
 function turnFor(kind: SnappedKind | undefined, angle: number): number {
@@ -98,7 +104,7 @@ export class SnapPreview {
 	private frameId: number | null = null;
 	/** The frame a late dwell put its show off to. */
 	private settleId: number | null = null;
-	constructor(private host: PreviewHost, private fit = snapStroke) {}
+	constructor(private host: PreviewHost, private fit = fitNotePen) {}
 	start(x: number, y: number): void {
 		this.clear();
 		this.live = true;
@@ -170,8 +176,12 @@ export class SnapPreview {
 		const resized = transformed(base, p.cx, p.cy, scale, angle);
 		// Top and left are bounded: a figure grown or turned past a wall slides back so its own box lands on the wall, the
 		// wall being 0 or where the figure's box already was, as the lasso slides a selection.
-		const slide = wallSlide(base.bbox, resized.bbox);
-		const next = slide.x === 0 && slide.y === 0 ? resized : moved(resized, slide.x, slide.y);
+		// A host's right and bottom walls slide it first, so top and left win on a figure larger than the page.
+		const walls = this.host.walls;
+		const far = walls ? farWallSlide(base.bbox, resized.bbox, walls.right, walls.bottom) : { x: 0, y: 0 };
+		const inside = far.x === 0 && far.y === 0 ? resized : moved(resized, far.x, far.y);
+		const slide = wallSlide(base.bbox, inside.bbox);
+		const next = slide.x === 0 && slide.y === 0 ? inside : moved(inside, slide.x, slide.y);
 		this.shown = this.host.show(next) ? next : null;
 	}
 	/**
@@ -276,6 +286,9 @@ export class SnapPreview {
 /** A canvas that has to grow takes this much room past the figure, so a drag that keeps pulling outward does not resize every frame. */
 const GROW_ROOM = 1.25;
 
+/** The class every preview canvas wears. */
+export const SNAP_PREVIEW_CLASS = "handwriting-snap-preview";
+
 /**
  * A clipped stroke-sized layer inside the existing bounded ink band. A drag redraws the one canvas, moved, never a new one per move.
  * `floor` is the committed width floor the lift will draw the shape with (committedFloorFor), so a thin shape shows at the weight it lands.
@@ -288,6 +301,12 @@ export class SnapPreviewCanvas {
 	private canvas: HTMLCanvasElement | null = null;
 	/** The backing the canvas was sized at. */
 	private backing = 0;
+	/** `cls`: the canvas's classes; a surface whose own readers skip its canvases by a class of theirs adds it here. */
+	constructor(private readonly cls = SNAP_PREVIEW_CLASS) {}
+	/** The canvas the shape is drawn on, while there is one. */
+	get element(): HTMLCanvasElement | null {
+		return this.canvas;
+	}
 	show(parent: HTMLElement, cam: CameraState, stroke: InkStroke, width: number, height: number, backing: number,
 		floor?: { backing: number; dpr: number }): boolean {
 		const box = stroke.bbox;
@@ -302,7 +321,7 @@ export class SnapPreviewCanvas {
 		const fresh = !this.canvas;
 		const canvas = this.canvas ?? parent.createEl("canvas");
 		if (fresh) {
-			canvas.className = "handwriting-snap-preview";
+			canvas.className = this.cls;
 			canvas.setAttribute("aria-hidden", "true");
 		}
 		Object.assign(canvas.style, { position: "absolute", pointerEvents: "none", opacity: "0.45", zIndex: "4" });

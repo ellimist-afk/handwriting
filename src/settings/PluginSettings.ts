@@ -7,6 +7,7 @@
 import { installMethods } from "../inline/InstallMethods";
 import { Notice, Platform } from "obsidian";
 import { inlineInk, refreshPenToolsAll, refreshAllStrips, repaintAllInkOverlays, setEraserRadiusPx, setEraserWholeStrokes, setInkSizeMult, setPenReticle, setPersistEraserMode, setPersistEraserRadius, setPersistInkSize, setPersistToolbarCorner, setScribbleErase, setShapeSnap, setToolbarCorner, setScrollExpansionEnabled } from "../inline/InkOverlay";
+import { setAutoAttach } from "../inline/AutoAttach";
 import { clampInkSize } from "../ink/InkSize";
 import { DEFAULT_ERASER_RADIUS_PX, clampEraserRadius } from "../ink/EraserSize";
 import { setLegacyInkPressure, setPressureSensitivity } from "../ink/PenStyle";
@@ -32,7 +33,7 @@ import { isSafePageId } from "../model/PageData";
 import type { PartDoneFollow } from "./SettingsModel";
 import { adoptInkFolder, changeFolder, DEFAULT_INK_FOLDER, inkFolderSyncs, migrateInkFolder, normalizeInkFolder, SYNCED_INK_FOLDER } from "../persistence/InkFolder";
 import { normalizeToolbarCorner } from "../inline/ToolbarCorner";
-import { SCRIBBLE_ERASE_SHIPS, SYNC_ALL_TYPES_HINT } from "./HandwritingSettingTab";
+import { AUTO_ATTACH_SHIPS, AUTO_SVG_COPY_SHIPS, SCRIBBLE_ERASE_SHIPS, SYNC_ALL_TYPES_HINT } from "./HandwritingSettingTab";
 import { isPlainObject, paletteSlots, pressureChoiceFrom, type HandwritingSettings } from "./SettingsModel";
 import { lockOnSwitch, NO_FILE, takeLegacyPressureLock } from "./LegacyPressureLock";
 import { blockNotice } from "../view/Notices";
@@ -349,7 +350,7 @@ declare module "../main" {
 			runDetached(this.persistSettings(), "save the ink color");
 		});
 		setPersistInkSize((tool, mult) => {
-			this.settings.inkSizes[tool] = clampInkSize(mult);
+			this.settings.inkSizes[tool] = clampInkSize(mult, tool);
 			runDetached(this.persistSettings(), "save the ink size");
 		});
 		// The pen latch's writer. NOT data.json any more: it writes this
@@ -381,6 +382,8 @@ declare module "../main" {
 			prepareExternalAdoption: (id, outgoing) =>
 				this.store.prepareExternalAdoption(id, outgoing, "pdf"),
 			acceptExternalAdoption: (prepared) => this.store.acceptExternalAdoption(prepared),
+			penDown: () => (this.store.watchPens(), (this.store.pensDown?.size ?? 0) > 0),
+			inkFileThere: (id) => this.store.app.vault.adapter.exists(this.store.pinnedPath(id)),
 		});
 		this.app.workspace.onLayoutReady(() => {
 			if (this.unloaded) return;
@@ -415,8 +418,8 @@ declare module "../main" {
 			savedViews: Array.isArray(raw?.savedViews) ? raw.savedViews : [],
 			cameras: raw?.cameras && typeof raw.cameras === "object" ? raw.cameras : {},
 			inkSizes: {
-				pen: clampInkSize(raw?.inkSizes?.pen ?? 1),
-				highlighter: clampInkSize(raw?.inkSizes?.highlighter ?? 1),
+				pen: clampInkSize(raw?.inkSizes?.pen ?? 1, "pen"),
+				highlighter: clampInkSize(raw?.inkSizes?.highlighter ?? 1, "highlighter"),
 			},
 			inkColors: {
 				pen: normalizeInkColor("pen", raw?.inkColors?.pen),
@@ -452,6 +455,8 @@ declare module "../main" {
 			// is the same decision with the opposite sign, and the pair is why
 			// both spellings appear in this object rather than one house style.
 			inkReadableInExports: raw?.inkReadableInExports !== false,
+			// `=== true`: ships OFF, so only a stored true turns the svg copy on.
+			autoSvgCopy: raw?.autoSvgCopy === true,
 			// An ENUM, so the boolean trap above becomes a different one: the
 			// check is "anything I do not recognise is the default", which
 			// covers the absent key AND a value from a newer version or a
@@ -470,9 +475,8 @@ declare module "../main" {
 			einkHintOffered: raw?.einkHintOffered === true,
 			scribbleHintOffered: raw?.scribbleHintOffered === true,
 			paperStyle: normalizePaperStyle(raw?.paperStyle),
-			// `!== false`: ships ON, so a missing key, or anything that is not
-			// the boolean false, keeps the guides.
-			pageGuides: raw?.pageGuides !== false,
+			// `=== true`: ships OFF, so only a stored true shows the guides.
+			pageGuides: raw?.pageGuides === true,
 			extendCanvasWhileScrolling: raw?.extendCanvasWhileScrolling === true,
 			// `=== true`, NOT `!== false`: this ships OFF, so a vault that has
 			// never stored the key - every vault that ever ran 1.4.19, where the
@@ -493,6 +497,7 @@ declare module "../main" {
 			// stored value must come back OFF to match the default. `!== false`
 			// reads absence as ON and would leave the default line decorative.
 			scribbleErase: raw?.scribbleErase === true,
+			autoAttach: raw?.autoAttach === true,
 			devDiagnostics: raw?.devDiagnostics === true,
 			// `!== false`, so a vault that has never heard of slides ink - and
 			// every vault written by a build without it - gets the feature.
@@ -607,8 +612,9 @@ declare module "../main" {
 		setEraserRadiusPx(this.settings.eraserRadiusPx);
 		setEraserWholeStrokes(this.settings.eraserMode === "stroke");
 		setShapeSnap(this.settings.shapeSnap);
-		// Held off while it does not ship; the stored choice is kept, not read here.
+		// Held off while they do not ship; the stored choices are kept, not read here.
 		setScribbleErase(SCRIBBLE_ERASE_SHIPS && this.settings.scribbleErase);
+		setAutoAttach(AUTO_ATTACH_SHIPS && this.settings.autoAttach);
 	}
 
 	/**
@@ -676,7 +682,9 @@ declare module "../main" {
 		const folderBefore = this.settings.inkFolder;
 		const mouseBefore = this.settings.mouseInk;
 		const slidesBefore = this.settings.slidesInk;
+		const svgCopyBefore = this.settings.autoSvgCopy;
 		const shapedBefore = this.inkShapingKey();
+		const autoAttachBefore = this.settings.autoAttach;
 		const before = JSON.stringify(this.settingsSnapshot(this.settings));
 		Object.assign(this.settings, merged);
 		if (this.settings.inkFolder !== folderBefore) this.store.useInkFolder(this.settings.inkFolder);
@@ -697,8 +705,13 @@ declare module "../main" {
 				if (this.inkShapingKey() !== shapedBefore) {
 					repaintAllInkOverlays();
 					embedInkRepaintAll();
+				} else if (this.settings.autoAttach !== autoAttachBefore) {
+					// Link icons show or hide by this setting: repaint the overlays, as the settings row does.
+					repaintAllInkOverlays();
 				}
 				if (this.settings.slidesInk !== slidesBefore) this.applySlidesInk(this.settings.slidesInk);
+				// The svg copy turned on or off on another device: nothing owed carries over, as at the row's toggle.
+				if (this.settings.autoSvgCopy !== svgCopyBefore) this.svgCopy?.turnedOff();
 			} catch (err) {
 				console.error("[handwriting] refreshing the screens after a synced setting failed", err);
 			}
@@ -933,8 +946,14 @@ function copiedFrom(raw: unknown): Record<string, string> | undefined {
 	return Object.fromEntries(entries) as Record<string, string>;
 }
 
+/** Whether "Auto-save ink as SVG" is on: the automatic svg copy reads it at each step. Off while it does not ship. */
+function svgCopyOn(this: HandwritingPlugin): boolean {
+	return AUTO_SVG_COPY_SHIPS && this.settings?.autoSvgCopy === true;
+}
+
 export function installPluginSettings(proto: HandwritingPlugin): void {
 	installMethods(proto, {
+		svgCopyOn,
 		inkFolderMoving,
 		changeInkFolder,
 		loadSettings,

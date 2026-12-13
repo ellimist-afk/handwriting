@@ -72,6 +72,8 @@ export interface InlinePenCallbacks {
 	 * the last sample the router actually fed.
 	 */
 	onPenUp(ev?: PointerEvent): void;
+	/** Whether a claimed pen stroke is live: on after the pen's onPenDown, off at every end. Note-only. */
+	onPenClaim?(live: boolean): void;
 	/**
 	 * Is the pen OFF on this surface? (PenInk.ts, design §5.)
 	 *
@@ -171,12 +173,15 @@ export interface InlinePenCallbacks {
 	 * fingers stay the browser's and the host pinches the way it does with no plugin loaded.
 	 */
 	pinchZoom?(): boolean;
+	/** Note-only: a pen leaving range ends the hover hold on touch; undefined means no (PDF and every other caller). */
+	penLeaveEndsHoverHold?(): boolean;
 	/**
 	 * Does a lone finger landing here belong to the selection (its padded box, a handle, the Attach button, a pin)? Then
 	 * the router claims it only once it passes the tap limit, and hands it to onPenDown with the sample where it landed;
-	 * a lift inside the limit stays a tap. Undefined means no, which keeps PDF and every existing caller unchanged.
+	 * a lift inside the limit stays a tap. "pin": on a pin, which also takes a fingertip too wide for the rest. Undefined
+	 * means no, which keeps PDF and every existing caller unchanged.
 	 */
-	claimTouch?(sample: PenSample): boolean;
+	claimTouch?(sample: PenSample): boolean | "pin";
 	/** Drop the provisional finger stroke before handing two contacts to pinch. */
 	onFingerInkCancelled?(): void;
 	/**

@@ -47,6 +47,8 @@ export interface InkStroke {
 	 * as found.
 	 */
 	pressureSensitivity?: "on" | "off";
+	/** Ink generation: 1 or more on ink drawn from this build on; any other value reads as absent, written back as found. */
+	gen?: number;
 	/**
 	 * Present only for mouse-drawn strokes (v0.13.16). A mouse has no
 	 * pressure and its speed says nothing about intent, so the shaped width
@@ -97,16 +99,31 @@ export interface LineAnchor {
 	 * the anchor is not honoured until a surface takes it again.
 	 */
 	above?: number;
+	/** Anchors this stroke had at other widths or font sizes, newest first, honoured again back under theirs. Absent when none. */
+	kept?: readonly KeptAnchor[];
+}
+
+/** An anchor kept from another width or font size: the anchor's own parts, its lines-above hash required. */
+export type KeptAnchor = Readonly<Omit<LineAnchor, "kept" | "above"> & { above: number }>;
+
+/** The most anchors a stroke keeps from other layouts. */
+export const KEPT_ANCHORS_MAX = 2;
+
+/** An anchor's own parts, without the anchors kept from other layouts. */
+export function ownAnchor(a: LineAnchor): LineAnchor {
+	const out: LineAnchor = { line: a.line, top: a.top, y: a.y, key: a.key, width: a.width, fontPx: a.fontPx };
+	if (a.above !== undefined) out.above = a.above;
+	return out;
 }
 
 /** The same anchor on a stroke moved down by `dy` in page coordinates: the line and its top stay, the stroke's own y moves. */
 export function translatedAnchor(a: LineAnchor, dy: number): LineAnchor {
-	return { ...a, y: a.y + dy };
+	return { ...ownAnchor(a), y: a.y + dy };
 }
 
 /** The same anchor on a stroke scaled about the note origin by `k`: world lengths scale with it. */
 export function scaledAnchor(a: LineAnchor, k: number): LineAnchor {
-	return { ...a, top: a.top * k, y: a.y * k };
+	return { ...ownAnchor(a), top: a.top * k, y: a.y * k };
 }
 
 /**
@@ -135,7 +152,7 @@ export function settleLineAnchors(): void {
  */
 export function pieceAnchor(parent: InkStroke, piece: InkStroke): LineAnchor | undefined {
 	const a = parent.lineAnchor;
-	return a ? { ...a, y: a.y + (piece.bbox.y - parent.bbox.y) } : undefined;
+	return a ? { ...ownAnchor(a), y: a.y + (piece.bbox.y - parent.bbox.y) } : undefined;
 }
 
 export function computeBBox(points: InkPoint[], padWorld: number): BBox {
@@ -166,4 +183,17 @@ export function newStrokeId(): string {
 	} catch {
 		return `stroke-${Date.now()}-${counter++}`;
 	}
+}
+
+/** The ink generation every new stroke is saved with. */
+export const STROKE_GEN = 1;
+
+/** True when a saved `gen` value is one this build reads: an integer of 1 or more. */
+export function isStrokeGen(gen: unknown): gen is number {
+	return typeof gen === "number" && Number.isInteger(gen) && gen >= 1;
+}
+
+/** True when the stroke carries a generation this build reads (new ink). */
+export function isNewInk(stroke: Readonly<Pick<InkStroke, "gen">>): boolean {
+	return isStrokeGen(stroke.gen);
 }

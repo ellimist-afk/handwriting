@@ -6,7 +6,7 @@
  * pointercancel each leave the box where it started.
  *
  * The real InlinePenRouter on a fake scroller, wired to the bare overlay of attachTapRig.test.util.ts: claimTouch is the
- * overlay's selectionContactAt, as InkOverlayLifecycle wires it; onPenDown the overlay's real penDown; onPenRaw the lasso
+ * overlay's selectionTouchClaim, as InkOverlayLifecycle wires it; onPenDown the overlay's real penDown; onPenRaw the lasso
  * move (penRaw's lasso branch); onPenUp the lasso lift, or the real penUp for a pointercancel or no event (a pen
  * landing while the finger holds the contact: the router's commitFingerInkForPenPreemption).
  */
@@ -26,6 +26,8 @@ import { StrokeIndex } from "../ink/StrokeIndex";
 import { fingerInkEligible } from "./FingerInk";
 import { invertInkOp, type InkOp } from "./InkHistory";
 import type { TransactionSpec } from "@codemirror/state";
+import { captureInlinePenTrace, clearInlinePenTrace } from "./InlinePenRouterTrace";
+import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
 
 type Bounds = { x: number; y: number; width: number; height: number };
 
@@ -87,6 +89,7 @@ function dragRig(path: string, opts: RigOpts = {}) {
 		lassoUp(): void;
 		lassoDown(s: object, input: string): void;
 		selectionContactAt(w: { x: number; y: number }, input: string): string | null;
+		selectionTouchClaim(s: { x: number; y: number }): boolean | "pin";
 		lassoActive: boolean;
 		dragTotal: unknown;
 		dragFrom: unknown;
@@ -129,7 +132,7 @@ function routerOn(r: ReturnType<typeof dragRig>, opts: { fingerInk?: boolean | (
 		...rec.cb,
 		fingerInk: () => (typeof opts.fingerInk === "function" ? opts.fingerInk() : opts.fingerInk ?? false),
 		penOff: () => false,
-		claimTouch: (s: { x: number; y: number }) => r.o.selectionContactAt(r.camera.screenToWorld(s.x, s.y), "touch") !== null,
+		claimTouch: (s: { x: number; y: number }) => r.o.selectionTouchClaim(s),
 		onPenDown: (s: { x: number; y: number }, ev: object) => {
 			downs.push({ x: s.x, y: s.y });
 			r.proto.penDown.call(r.overlay, s, ev);
@@ -507,6 +510,46 @@ describe("a pen landing while a finger holds the selection is a cancel", () => {
 			h.touch("pointerup", pin.at.x + 80, pin.at.y + 120);
 			await settle();
 			expect(record(r), "a lifted drop re-hooks").not.toBe(saved);
+		} finally {
+			h.router.dispose();
+		}
+	});
+
+	it("a 64 px finger drags a pin and lifts: claimed once, the saved record re-hooks, read after a settle", async () => {
+		const r = dragRig("pin-lift-wide.md");
+		r.select(G1);
+		const pin = attachPinsOf(r.overlay as never, inlineInk.attachments(r.path), inlineInk.strokes(r.path), inlineInk.generation(r.path))[0]!;
+		const saved = record(r);
+		const h = routerOn(r);
+		const wide = { width: 64 };
+		try {
+			h.touch("pointerdown", pin.at.x, pin.at.y - 13, wide);
+			h.touch("pointermove", pin.at.x + 40, pin.at.y + 30, wide);
+			h.touch("pointermove", pin.at.x + 80, pin.at.y + 120, wide);
+			h.touch("pointerup", pin.at.x + 80, pin.at.y + 120, wide);
+			expect(h.downs.length, "the pin claimed the finger once").toBe(1);
+			await settle();
+			expect(record(r), "a lifted drop re-hooks").not.toBe(saved);
+		} finally {
+			h.router.dispose();
+		}
+	});
+
+	it("a 64 px finger on a pin grows to 84 px in the wait, then drags and lifts: no pen-down, the hook and the saved record stay", async () => {
+		const r = dragRig("pin-grow-wait.md");
+		r.select(G1);
+		const pin = attachPinsOf(r.overlay as never, inlineInk.attachments(r.path), inlineInk.strokes(r.path), inlineInk.generation(r.path))[0]!;
+		const saved = record(r);
+		const h = routerOn(r);
+		try {
+			h.touch("pointerdown", pin.at.x, pin.at.y - 13, { width: 64 });
+			h.touch("pointermove", pin.at.x, pin.at.y - 11, { width: 84 });
+			h.touch("pointermove", pin.at.x + 40, pin.at.y + 30, { width: 84 });
+			h.touch("pointermove", pin.at.x + 80, pin.at.y + 120, { width: 84 });
+			h.touch("pointerup", pin.at.x + 80, pin.at.y + 120, { width: 84 });
+			expect(h.downs, "no pen-down reached the overlay").toEqual([]);
+			await settle();
+			expect(record(r), "the hook and the saved record stay").toBe(saved);
 		} finally {
 			h.router.dispose();
 		}
@@ -1037,5 +1080,197 @@ describe("ERASER-FINGER: with the eraser lit a finger on the selection moves it 
 	it("CONTROL: the same wiring with the nib lit answers finger ink on", () =>
 		withTip("nib", () => {
 			expect(fingerInkEligible({ isIosApp: true, isPhone: true, toolPicked: true, penInkEnabled: true, tipMode: tipMode(), tool: "pen" })).toBe(true);
+		}));
+});
+
+/**
+ * PIN-DRAG-TRACE-01: the bug report's record names how a pin drag ended, and nothing else changes. A finger the selection
+ * took writes one selection-touch-end row at its end; a pin press that drops nothing writes a pin-drop row saying why; a
+ * drop that could not be written for want of a line signature says so. Record off: no row, the same outcome.
+ */
+describe("the bug report's record names how a finger on the selection ended", () => {
+	const settle = async () => {
+		for (let i = 0; i < 20; i++) await Promise.resolve();
+	};
+	const notes = (type: string): string[] => captureInlinePenTrace({}).events.filter((e) => e.type === type).map((e) => e.note);
+	const ends = () => notes("selection-touch-end");
+	const pins = () => notes("pin-drop");
+	const rows = () => ({ ends: ends(), pins: pins() });
+	const record = (r: ReturnType<typeof dragRig>) => JSON.stringify(inlineInk.attachments(r.path));
+	const pinOf = (r: ReturnType<typeof dragRig>) =>
+		attachPinsOf(r.overlay as never, inlineInk.attachments(r.path), inlineInk.strokes(r.path), inlineInk.generation(r.path))[0]!;
+	const recording = async (on: boolean, body: () => Promise<void>) => {
+		setDiagnosticsEnabled(on);
+		clearInlinePenTrace();
+		try {
+			await body();
+		} finally {
+			setDiagnosticsEnabled(false);
+			clearInlinePenTrace();
+		}
+	};
+	/** A finger on g1's pin, dragged past the pad, not lifted; the rig, its router, the pin and the record before. */
+	const pinDrag = (name: string) => {
+		const r = dragRig(name);
+		r.select(G1);
+		const pin = pinOf(r);
+		const saved = record(r);
+		const h = routerOn(r);
+		h.touch("pointerdown", pin.at.x, pin.at.y - 13);
+		h.touch("pointermove", pin.at.x + 40, pin.at.y + 30);
+		h.touch("pointermove", pin.at.x + 80, pin.at.y + 120);
+		expect((r.o.pinPress as { moved?: boolean } | null)?.moved, "the finger works the pin, past the pad").toBe(true);
+		return { r, h, pin, saved, end: { x: pin.at.x + 80, y: pin.at.y + 120 } };
+	};
+	const press = (x: number, y: number) => ({ x, y, pressure: 0.5, timestamp: 0, tiltX: 0, tiltY: 0 });
+
+	it("a finger lifts a pin drag: one end row, lifted, then the drop's own row, hooked", () =>
+		recording(true, async () => {
+			const d = pinDrag("trace-pin-lift.md");
+			try {
+				d.h.touch("pointerup", d.end.x, d.end.y);
+				await settle();
+				expect(record(d.r), "control: the drop re-hooks").not.toBe(d.saved);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: lifted"], pins: [expect.stringMatching(/^at rest, hooked, /)] });
+			} finally {
+				d.h.router.dispose();
+			}
+		}));
+
+	it("a finger's pin drag cancelled: end row cancelled, pin-drop row cancelled, the hook stays", () =>
+		recording(true, async () => {
+			const d = pinDrag("trace-pin-cancel.md");
+			try {
+				d.h.touch("pointercancel", d.end.x, d.end.y);
+				await settle();
+				expect(record(d.r), "the hook and the saved record stay").toBe(d.saved);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: cancelled"], pins: ["at rest, cancelled"] });
+			} finally {
+				d.h.router.dispose();
+			}
+		}));
+
+	it("a pin press that never moved past the pad drops nothing: pin-drop row not moved", () =>
+		recording(true, async () => {
+			const r = dragRig("trace-pin-still.md");
+			r.select(G1);
+			const pin = pinOf(r);
+			const saved = record(r);
+			r.o.lassoDown(press(pin.at.x, pin.at.y), "touch");
+			expect(r.o.pinPress, "control: the press is on the pin").not.toBeNull();
+			r.o.lassoUp();
+			await settle();
+			expect(record(r), "nothing is written").toBe(saved);
+			expect(rows(), "the rows").toEqual({ ends: [], pins: ["at rest, not moved"] });
+		}));
+
+	it("a pin press a lost contact never lifted, let go at the next press: pin-drop row never lifted", () =>
+		recording(true, async () => {
+			const r = dragRig("trace-pin-unlifted.md");
+			r.select(G1);
+			const pin = pinOf(r);
+			r.o.lassoDown(press(pin.at.x, pin.at.y), "touch");
+			expect(r.o.pinPress, "control: the press is on the pin").not.toBeNull();
+			r.o.lassoDown(press(FREE.x, FREE.y + 200), "touch");
+			expect(rows(), "the rows").toEqual({ ends: [], pins: ["at rest, never lifted"] });
+		}));
+
+	it("a second finger ends a finger's pin drag as a pinch: end row ended by a pinch, pin-drop row reset, the hook stays", () =>
+		recording(true, async () => {
+			const d = pinDrag("trace-pin-pinch.md");
+			try {
+				d.h.touch("pointerdown", 400, 400, { id: 32 });
+				await settle();
+				expect(d.r.o.pinPress, "no pin press left").toBeNull();
+				expect(record(d.r), "the hook and the saved record stay").toBe(d.saved);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: ended by a pinch"], pins: ["at rest, reset"] });
+			} finally {
+				d.h.router.dispose();
+			}
+		}));
+
+	it("a pen landing ends a finger's pin drag: end row ended by a pen landing, pin-drop row cancelled, the hook stays", () =>
+		recording(true, async () => {
+			const d = pinDrag("trace-pin-pen.md");
+			try {
+				d.h.pen("pointerdown", 400, 500);
+				await settle();
+				expect(record(d.r), "the hook and the saved record stay").toBe(d.saved);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: ended by a pen landing"], pins: ["at rest, cancelled"] });
+			} finally {
+				d.h.router.dispose();
+			}
+		}));
+
+	it("the scroller losing the capture ends a finger's pin drag: end row ended by lostpointercapture, and the drop hooks", () =>
+		recording(true, async () => {
+			const d = pinDrag("trace-pin-capture.md");
+			try {
+				d.h.touch("lostpointercapture", d.end.x, d.end.y, { target: d.h.el });
+				await settle();
+				expect(record(d.r), "a capture loss ends it as a lift: the drop re-hooks").not.toBe(d.saved);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: ended by lostpointercapture"], pins: [expect.stringMatching(/^at rest, hooked, /)] });
+			} finally {
+				d.h.router.dispose();
+			}
+		}));
+
+	it("a finger's box drag cancelled, off the pin: end row cancelled, no pin-drop row", () =>
+		recording(true, async () => {
+			const r = dragRig("trace-box-cancel.md");
+			r.select(["free"]);
+			const before = r.at("free");
+			const h = routerOn(r);
+			try {
+				h.touch("pointerdown", FREE.x, FREE.y);
+				h.touch("pointermove", FREE.x + 30, FREE.y + 10);
+				h.touch("pointercancel", FREE.x + 30, FREE.y + 10);
+				expect(r.at("free"), "control: the box goes back").toEqual(before);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: cancelled"], pins: [] });
+			} finally {
+				h.router.dispose();
+			}
+		}));
+
+	it("a pin drop with no line signature says so: pin-drop row no signature, the hook stays", () =>
+		recording(true, async () => {
+			const d = pinDrag("trace-pin-nosig.md");
+			try {
+				(d.r.anchors as unknown as { sig: unknown }).sig = null;
+				d.h.touch("pointerup", d.end.x, d.end.y);
+				await settle();
+				expect(record(d.r), "nothing is written").toBe(d.saved);
+				expect(rows(), "the rows").toEqual({ ends: ["touch the selection took: lifted"], pins: [expect.stringMatching(/^at rest, no signature, /)] });
+			} finally {
+				d.h.router.dispose();
+			}
+		}));
+
+	it("record off: the same ends write no row, and each ends as it does with record on", () =>
+		recording(false, async () => {
+			/** One finger pin drag ended by `end`, read after a settle: whether the saved record changed. */
+			const endPin = async (name: string, end: "pointerup" | "pointercancel", unsigned = false) => {
+				const d = pinDrag(name);
+				try {
+					if (unsigned) (d.r.anchors as unknown as { sig: unknown }).sig = null;
+					d.h.touch(end, d.end.x, d.end.y);
+					await settle();
+					return record(d.r) !== d.saved;
+				} finally {
+					d.h.router.dispose();
+				}
+			};
+			expect(await endPin("trace-off-lift.md", "pointerup"), "lifted: re-hooks").toBe(true);
+			expect(await endPin("trace-off-cancel.md", "pointercancel"), "cancelled: stays").toBe(false);
+			expect(await endPin("trace-off-nosig.md", "pointerup", true), "no signature: stays").toBe(false);
+			const still = dragRig("trace-off-still.md");
+			still.select(G1);
+			const stillSaved = record(still);
+			const pin = pinOf(still);
+			still.o.lassoDown(press(pin.at.x, pin.at.y), "touch");
+			still.o.lassoUp();
+			await settle();
+			expect(record(still), "not moved: stays").toBe(stillSaved);
+			expect(captureInlinePenTrace({}).events, "no row of any kind").toEqual([]);
 		}));
 });

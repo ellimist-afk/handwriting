@@ -3,12 +3,14 @@
  * the external reload and its bindings. They are methods of InkOverlayPlugin, installed on its prototype when
  * InkOverlay.ts loads.
  */
+import { redoDepth, undoDepth } from "@codemirror/commands";
 import { Annotation, EditorSelection, Transaction, type ChangeSet, type SelectionRange, type Text } from "@codemirror/state";
 import { EditorView, ViewUpdate } from "@codemirror/view";
 import { editorInfoField } from "obsidian";
 import type { Editor, TFile } from "obsidian";
 import { stripPenUp } from "./StripPenChrome";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
+import { historyKind, traceHistoryStep } from "../diag/InkActionRows";
 import { traceInkReload, traceNoteOpen } from "../diag/NoteTraceRows";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
 import { inkApplied, inkEffect } from "./InkHistory";
@@ -20,7 +22,9 @@ import { onPageIdClaim } from "./InlineInkStorePersist";
 import { bodyFromOf } from "./LineAnchor";
 import { anchorTop } from "./DocumentTop";
 import { isOpaqueAttachment } from "./InkAttachments";
+import { carryLeftAs } from "./InkOverlayOps";
 import { enabled, inlineInk, instances, scrollExpansionEnabled, type InkOverlayPlugin, type InlineReloadBinding } from "./InkOverlay";
+import { refreshPenOnlyGate } from "./PenOnlyTouch";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -84,7 +88,9 @@ declare module "./InkOverlay" {
 			&& (root === dom || root.querySelector(".cm-editor") === dom)
 			&& !dom.parentElement?.closest(".cm-editor")
 			&& !dom.closest(".table-cell-wrapper, .cm-table-widget")
-			&& !dom.closest(".markdown-embed, .hover-popover");
+			&& !dom.closest(".markdown-embed, .hover-popover")
+			// An embed moved into its own frame (a Canvas file card): the walk above stops at the frame's body.
+			&& !dom.closest(".mod-inside-iframe");
 	}
 
 	/** The character at an editor's top edge just before our page id write, waiting for that write to reach the editor. */
@@ -367,6 +373,7 @@ declare module "./InkOverlay" {
 		const ids = inlineInk.strokes(path).filter((s) => !members.has(s.id) && !handed.has(s.id)).map((s) => s.id);
 		if (ids.length === 0) return;
 		inlineInk.moveStrokes(path, ids, 0, dy);
+		carryLeftAs(path, ids, 0, dy);
 		for (const p of instances) {
 			if (p.filePath() !== path) continue;
 			p.indexDirty = true;
@@ -453,6 +460,11 @@ declare module "./InkOverlay" {
 		return tr.docChanged && (tr.isUserEvent("input.type") || tr.isUserEvent("input.paste") || tr.isUserEvent("delete"));
 	}
 
+	/** Whether an update changes if undo is available, or if redo is. */
+	function historyAnswerChanged(u: ViewUpdate): boolean {
+		return (undoDepth(u.startState) > 0) !== (undoDepth(u.state) > 0) || (redoDepth(u.startState) > 0) !== (redoDepth(u.state) > 0);
+	}
+
 	function update(this: InkOverlayPlugin, u: ViewUpdate): void {
 		// EVERY ROUTE OUT OF HERE IS INSIDE CODEMIRROR'S UPDATE. The routes
 		// that can release the measure hold are handled by name (the file
@@ -482,9 +494,13 @@ declare module "./InkOverlay" {
 			// op's own apply would end it.
 			if (ops.length > 1) {
 				this.endLiveGestureForHistory();
-				if (!ops.every((op) => this.inkOpStands(op, tr.docChanged))) continue;
+				if (!ops.every((op) => this.inkOpStands(op, tr.docChanged))) {
+					if (diagnosticsEnabled()) traceHistoryStep(this, inlineInk, historyKind(tr), ops, true);
+					continue;
+				}
 			}
 			for (const op of ops) this.applyInkOp(op, tr.docChanged);
+			if (ops.length > 0 && diagnosticsEnabled()) traceHistoryStep(this, inlineInk, historyKind(tr), ops);
 		}
 		// A typed text edit (a letter, a paste, a delete; their sub-events too, such as input.type.compose or delete.backward)
 		// lets go of the ink selection. A finger tap that selected attached ink leaves the cursor where it was, so the next
@@ -505,6 +521,8 @@ declare module "./InkOverlay" {
 			if (enabled) this.mount();
 			return;
 		}
+		// Undo or redo became available or ran out: the strip repaints its two buttons by the next frame.
+		if (u.transactions.length > 0 && historyAnswerChanged(u)) this.mobileTools?.refresh();
 		// Obsidian reuses the same editor across file switches. When a
 		// different note takes over, NOTHING of the previous note's ink may
 		// survive on screen: drop any in-flight stroke, wipe the transient
@@ -560,6 +578,7 @@ declare module "./InkOverlay" {
 			if (diagnosticsEnabled()) traceNoteOpen("switch", this.noteCameraRestore !== null, this.view.hasFocus);
 			// The opened note's own canvas answer, as a mount takes it: the pane may have shown a note with the other answer.
 			this.canvasMode = canvasForNote(path, scrollExpansionEnabled);
+			refreshPenOnlyGate(this);
 			this.router?.setCanvasMomentumDisabled(this.canvasMode);
 			this.updateHandwritingPageClass();
 			// A fresh note starts reading, so the strip starts as the pill.
@@ -652,7 +671,7 @@ declare module "./InkOverlay" {
 		traceInkReload(strokesChanged);
 		// The adopted file may name another font reference than the one latched
 		// here; its ink is in that frame, and so is what is drawn from now on.
-		this.adoptStoredFontRef(path);
+		this.adoptStoredFontRef(path, "reread");
 		// Its attached groups came with it, found again in this note's text.
 		this.resolveAttachedText(path);
 		// A selection holds stroke ids only; with the same strokes every one is still there.

@@ -23,6 +23,7 @@ declare module "./InlinePenRouter" {
 		setCanvasMomentumDisabled(on: boolean): void;
 		beginAssist(e: PointerEvent): void;
 		yieldAssistToHost(pointerId: number): void;
+		palmStopsPan(pointerId: number): void;
 		cameraTransformChanged(): void;
 		assistMove(e: PointerEvent): boolean;
 		endAssist(e: PointerEvent): boolean;
@@ -251,6 +252,31 @@ const ASSIST_SLOP_PX = 8;
 			}
 		}
 		tr("guard", null, "assist pan ended: second finger, gesture to host");
+	}
+
+	/** A contact grew to a palm while down: its pan stops where it is, no glide, and it leaves the pinch pair. */
+	function palmStopsPan(this: InlinePenRouter, pointerId: number): void {
+		if (this.assistPointerId === pointerId) {
+			this.releaseOverscrollPull();
+			this.assistPointerId = null;
+			this.assistEngaged = false;
+			this.assistSamples = [];
+			try {
+				this.scrollEl.releasePointerCapture(pointerId);
+			} catch {
+				/* best-effort */
+			}
+		}
+		this.cancelFling();
+		this.touchPos.delete(pointerId);
+		this.rebasePinch();
+		if (this.guardTouches.delete(pointerId)) {
+			this.applyGuard(this.manip.touchEnd(false), "palm-sized contact: pan stopped");
+			if (this.guardTouches.size === 0) {
+				this.gesturePanned = false;
+				this.fingerInkBlockedUntilAllLift = false;
+			}
+		}
 	}
 
 	/** A new camera frame ends old screen-space momentum and touch run-up. */
@@ -502,6 +528,7 @@ export function installInlinePenRouterNav(proto: InlinePenRouter): void {
 		setCanvasMomentumDisabled,
 		beginAssist,
 		yieldAssistToHost,
+		palmStopsPan,
 		cameraTransformChanged,
 		assistMove,
 		endAssist,

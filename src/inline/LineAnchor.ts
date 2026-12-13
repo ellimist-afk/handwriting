@@ -49,7 +49,7 @@
  * font size) is not the current one, or whose correction is larger than MAX_LINE_CORRECTION, shows the stroke at its page
  * position.
  */
-import { holdLineAnchors, pieceAnchor, releaseLineAnchors, type InkPoint, type InkStroke, type LineAnchor } from "../ink/Stroke";
+import { holdLineAnchors, KEPT_ANCHORS_MAX, ownAnchor, pieceAnchor, releaseLineAnchors, type InkPoint, type InkStroke, type KeptAnchor, type LineAnchor } from "../ink/Stroke";
 import { bumpCopyRev, inkListRevision, inkRevision, strokeRev, markCopy } from "../ink/StrokeRev";
 import { AttachFollow, type FollowSnapshot } from "./AttachFollow";
 import type { AttachmentData } from "./InkAttachments";
@@ -1605,6 +1605,8 @@ export class LineAnchors {
 		for (const s of src) {
 			const old = s.lineAnchor;
 			const held = old ? this.honoured(s, old, layout) : null;
+			// Another editor pane on the note holds this anchor's signature and this pane's does not: it stays as that pane took it.
+			if (old && held === null && !underRatio(old, this.sig) && this.peers && this.peers.length > 1 && this.peers.some((h) => underRatio(old, h.sig))) continue;
 			// A carried member is taken again here from a measure, the carried anchor replaced in the same step.
 			if (old && held !== null && carriedOf.get(s) !== old) {
 				// An older build's anchor, honoured as that build read it, takes the hash of the text above its line as it is now,
@@ -1619,6 +1621,14 @@ export class LineAnchors {
 			// its group's read. Free ink anchors at its stored place.
 			const g = this.follow.offsetOf(s.id);
 			if (g === null) continue;
+			// Free ink back under a layout it kept an anchor for: that anchor again, not a take.
+			if (old && held === null && g === undefined && this.restore(s, layout)) {
+				const dy = this.read(s, s.lineAnchor!, layout);
+				this.setDy(s, this.epoch, dy);
+				if (dy !== 0) moved = true;
+				most = Math.max(most, Math.abs(dy));
+				continue;
+			}
 			const gdy = g?.dy ?? 0, shownY = anchorHeight(s) + gdy;
 			// Old ink waits for the first body line's measure: no frontmatter line is an anchor.
 			if (!(shownY < below) || through < from) continue;
@@ -1626,6 +1636,8 @@ export class LineAnchors {
 			const a: LineAnchor = { line, top: this.trueTop(line) - gdy, y: s.bbox.y, key: this.key(line, layout), width: sig.width, fontPx: sig.fontPx };
 			// Hashed now, off the pen's path: an anchor that waited on the page write would change the ink a save captures.
 			a.above = this.above(line, layout);
+			const kept = old && g === undefined ? this.keptAfter(s, old, layout) : undefined;
+			if (kept) a.kept = kept;
 			s.lineAnchor = a;
 			this.vouch(s);
 			this.stamp(s);
@@ -1700,7 +1712,7 @@ export class LineAnchors {
 				// No measure reads its line: the anchor is carried, never dropped, as a read-only view and the next save draw and
 				// write the member by it. The log moved its line and lines-above hash with the text; the height it added to the
 				// top comes back off, as the group moved by that height too. No line's top is read.
-				const a: LineAnchor = { ...old, top: old.top - (liftOf.get(old) ?? 0) };
+				const a: LineAnchor = { ...ownAnchor(old), top: old.top - (liftOf.get(old) ?? 0) };
 				const box = this.boxLater.get(old);
 				if (box !== undefined) this.boxLater.set(a, box);
 				// The map's gap at the take, against the carried top.
@@ -1821,7 +1833,58 @@ export class LineAnchors {
 
 	/** The correction an anchor gives now, with the checks of anchorHolds; 0 when any fails or it is past the bound. */
 	private read(s: InkStroke, a: LineAnchor, layout: LineLayout): number {
+		if (a === s.lineAnchor && a.kept && this.restore(s, layout)) a = s.lineAnchor!;
 		return this.honoured(s, a, layout) ?? 0;
+	}
+
+	/** The anchors a take at another width or font keeps for free ink: the one it replaces first, none under this layout, capped. */
+	private keptAfter(s: InkStroke, old: LineAnchor, layout: LineLayout): readonly KeptAnchor[] | undefined {
+		const sig = this.sig;
+		if (!sig || underRatio(old, sig) || this.follow.offsetOf(s.id) !== undefined || this.boxLater.has(old)) return undefined;
+		if (!Number.isInteger(old.line) || old.line < 1 || old.line > layout.lines) return undefined;
+		// An anchor waiting on its hash takes it from the text now, as settleLater does.
+		const above = old.above ?? (this.laterSet.has(s) ? this.above(old.line, layout) : undefined);
+		if (above === undefined) return undefined;
+		const list = [{ ...ownAnchor(old), above }, ...(old.kept ?? [])].filter((e) => !underRatio(e, sig));
+		return list.length > KEPT_ANCHORS_MAX ? [...list.slice(0, KEPT_ANCHORS_MAX - 1), list[list.length - 1]!] : list;
+	}
+
+	/** Free ink back under a layout it kept an anchor for: that entry becomes its anchor when it holds now. True when it changed. */
+	private restore(s: InkStroke, layout: LineLayout): boolean {
+		const sig = this.sig;
+		if (!sig || this.window || this.follow.offsetOf(s.id) !== undefined) return false;
+		// Changes logged since the last read first: a re-take on the ink's own line drops what it kept.
+		this.current(s);
+		const live = s.lineAnchor;
+		if (!live?.kept || underRatio(live, sig)) return false;
+		const at = live.kept.find((e) => underRatio(e, sig));
+		if (!at) return false;
+		const peers = this.peers;
+		if (peers && peers.length > 1 && peers.some((h) => h !== this && underRatio(live, h.sig))) return false;
+		const rest = live.kept.filter((e) => !underRatio(e, sig));
+		if (!this.keptHolds(s, at, layout)) {
+			if (rest.length > 0) live.kept = rest;
+			else delete live.kept;
+			return false;
+		}
+		const back = this.keptAfter(s, live, layout);
+		const a: LineAnchor = ownAnchor(at);
+		const list = back ?? rest;
+		if (list.length > 0) a.kept = list;
+		s.lineAnchor = a;
+		this.vouch(s);
+		this.stamp(s);
+		if (this.anchored) this.anchored.stale = true;
+		if (peers && peers.length > 1) for (const h of peers) if (h !== this && h.anchored) h.anchored.stale = true;
+		return true;
+	}
+
+	/** Whether a kept anchor holds here now: honoured()'s guards, its lines-above hash against the text now. */
+	private keptHolds(s: InkStroke, e: KeptAnchor, layout: LineLayout): boolean {
+		if (!Number.isInteger(e.line) || e.line < (layout.bodyFrom ?? 1) || e.line > layout.lines || Math.abs(e.y - s.bbox.y) > Y_SLACK) return false;
+		if (this.key(e.line, layout) !== e.key || this.above(e.line, layout) !== e.above) return false;
+		const dy = this.top(e.line, layout) / layout.pxPerWorld - e.top;
+		return Number.isFinite(dy) && Math.abs(dy) <= MAX_LINE_CORRECTION;
 	}
 
 	/**
@@ -2342,6 +2405,10 @@ export class LineAnchors {
 		for (const [s, rev] of joinCopies) v.copies.set(s, rev);
 		for (const s of leftMembers) v.memberRevs.delete(s);
 		for (const js of joinMembers.values()) for (const s of js) v.memberRevs.set(s, strokeRev(s));
+		// A member moved in place: the same lists in a new map, as the kept path gives, so a box kept per map is taken again.
+		let movedMember = false;
+		for (const [s, rev] of v.memberRevs) if (strokeRev(s) !== rev) { movedMember = true; v.memberRevs.set(s, strokeRev(s)); }
+		if (movedMember && members === v.out.members) members = new Map(members);
 		const free = v.src === src && v.map === map ? (v.out.free as InkStroke[]) : v.out.free.slice();
 		free.splice(fs, fe - fs, ...joinFree);
 		fsrc.splice(fs, fe - fs, ...joinSrc);
@@ -3316,6 +3383,7 @@ export class LineAnchors {
 		let above = e.above;
 		for (let k = e.first; k < n; k++) above = aboveMix(above, this.shiftKey(e, k, false));
 		a.above = above;
+		delete a.kept;
 	}
 
 	/** Line `n`'s text key in a logged change's document before it, or after it, hashed once per change. */

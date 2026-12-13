@@ -10,7 +10,8 @@ import { drawStroke } from "../ink/StrokeRenderer";
 import { livePages, PageBox } from "./PageMap";
 import { bandBacking, bandFor, bandNeedsMove, PageBandBox, pageBandFor, scrollerSizeOf, viewportAt, wholePage } from "./PageBand";
 import { installMethods } from "../inline/InstallMethods";
-import { isDarkTheme, withRawInk } from "../ink/InkTheme";
+import { inkReadableOnScreenEnabled, isDarkTheme, isNeutralInkColor, withInkPage, withRawInk } from "../ink/InkTheme";
+import { getInkColorHex } from "../ink/InkColor";
 import { getInlineTool } from "../inline/InkOverlay";
 import { pageDrawFinished, readCanvasDark, wholePageCanvasOf } from "./PdfViewerProbe";
 import type { Attached, PenFrame, WetPair, PdfInkController } from "./PdfInkController";
@@ -38,11 +39,11 @@ declare module "./PdfInkController" {
 		detachPairFrom(pageNumber: number): void;
 		dropPair(): void;
 		restoreSelectionOutline(pageEl: HTMLElement, box: PageBox): void;
-		refitPair(pageEl: HTMLElement, box: PageBox, size: { band: PageBandBox; w: number; h: number }): void;
+		refitPair(pageEl: HTMLElement, box: PageBox, size: { pageW: number; pageH: number; band: PageBandBox; w: number; h: number }): void;
 		boxTurn(box: PageBox): ViewTurn;
 		selectionFrame(pair: WetPair, box: PageBox): { cam: CameraState; matrix: TurnMatrix | null } | null;
 		paint(pageEl: HTMLElement, box: PageBox, scale: number, zoomed: boolean): void;
-		drawCommitted(ctx: CanvasRenderingContext2D, cam: CameraState, strokes: readonly InkStroke[]): void;
+		drawCommitted(ctx: CanvasRenderingContext2D, cam: CameraState, strokes: readonly InkStroke[], pageDark?: boolean): void;
 		highlightLayered(pageNumber: number): boolean;
 		highlightMultiplies(pageNumber: number): boolean;
 		ensureHighlightLayer(pageEl: HTMLElement, attached: Attached): HighlightLayer;
@@ -161,10 +162,15 @@ const pageCanvases = new WeakMap<PdfInkController, Map<number, HTMLCanvasElement
 const heldShades = new WeakMap<PdfInkController, { frame: PenFrame; page: number; dark: boolean }>();
 
 /**
- * The tool the pages were last asked under, at a sync with no pen or finger
- * down. A pick of the other tool syncs at once (`syncForTool`).
+ * What the pages were last asked under, at a sync with no pen or finger
+ * down (`askedUnder`). A pick that changes it syncs at once (`syncForTool`).
  */
-const askedTools = new WeakMap<PdfInkController, InkTool>();
+const askedTools = new WeakMap<PdfInkController, string>();
+
+/** The tool, or a pen holding white, grey or black while the readable-ink switch reads the pages. */
+function askedUnder(tool: InkTool, readable: boolean): string {
+	return readable && tool === "pen" && isNeutralInkColor(getInkColorHex("pen")) ? "neutral-pen" : tool;
+}
 
 /**
  * Is this page's canvas, as the last sync found it, read dark? One still
@@ -207,6 +213,14 @@ function fileDarkPage(controller: PdfInkController, page: number): boolean {
 	return keptDark(controller, page);
 }
 
+/** Is this page shown dark, for the readable-ink switch: the app's dark pages or the file's own; never the flatten row. */
+function pageShownDark(controller: PdfInkController, page: number): boolean {
+	return appDarkPages(controller) || fileDarkPage(controller, page);
+}
+
+/** White, grey or black pen ink, which the readable-ink switch shows readable on its page. */
+const switchShifts = (s: InkStroke): boolean => s.tool !== "highlighter" && isNeutralInkColor(s.color);
+
 /**
  * Read the pages that need an answer, once per canvas element, at sync and
  * before anything is written, so the layout reads here cost nothing new.
@@ -214,7 +228,9 @@ function fileDarkPage(controller: PdfInkController, page: number): boolean {
  * Only while the app has not made the pages dark: then those classes decide,
  * and every canvas first seen under them is marked never to be read. Only the
  * pages that hold a highlight, plus every live page while the highlighter is
- * the tool, and the strokes are asked first. Only a finished page; a page
+ * the tool, and the strokes are asked first. With the readable-ink switch on,
+ * also the pages that hold white, grey or black pen ink, plus every live page
+ * while the pen holds one of those. Only a finished page; a page
  * still drawing is read at the sync after its draw. None while a pen or
  * finger is down; those are read at the lift's own sync. None in the root
  * observer's at-once sync on a page whose div has been read
@@ -226,6 +242,8 @@ function shadePages(controller: PdfInkController, pages: ReadonlyArray<readonly 
 	gestureShade(controller);
 	const appDark = appDarkPages(controller);
 	const reading = !appDark && controller.pageAssumption() !== "lighten";
+	// The switch's own reads, whatever the flatten row says.
+	const readable = !appDark && inkReadableOnScreenEnabled();
 	const atOnce = atOnceSyncs.has(controller);
 	// No pixel is read while a pen or finger is down: one read of a big page
 	// can take a whole frame, and the stroke needs every frame. The canvas
@@ -234,12 +252,16 @@ function shadePages(controller: PdfInkController, pages: ReadonlyArray<readonly 
 	const contact = controller.frame !== null;
 	const tool = getInlineTool();
 	const highlighter = tool === "highlighter";
+	const asking = askedUnder(tool, readable);
+	const neutralPen = asking === "neutral-pen";
 	const found = new Map<number, HTMLCanvasElement>();
 	for (const [box, pageEl] of pages) {
 		if (!pageEl) continue;
 		// Under the app's dark pages every live canvas is looked at, to be
 		// marked; otherwise only a page whose answer can be asked for.
-		const asked = reading && (highlighter || controller.strokes(box.pageNumber).some((s) => s.tool === "highlighter"));
+		const asked =
+			(reading && (highlighter || controller.strokes(box.pageNumber).some((s) => s.tool === "highlighter"))) ||
+			(readable && (neutralPen || controller.strokes(box.pageNumber).some(switchShifts)));
 		if (!appDark && !asked) continue;
 		const canvas = wholePageCanvasOf(pageEl);
 		if (!canvas) continue;
@@ -262,7 +284,7 @@ function shadePages(controller: PdfInkController, pages: ReadonlyArray<readonly 
 		if (read !== null || kept === undefined) divShades.set(pageEl, dark);
 	}
 	pageCanvases.set(controller, found);
-	if (!contact) askedTools.set(controller, tool);
+	if (!contact) askedTools.set(controller, asking);
 }
 
 /** Is this node part of a page's highlight layer? Read by the root observer's own-write filter. */
@@ -301,12 +323,18 @@ export function normalTurn(deg: number | null): ViewTurn | null {
  */
 const paintedTurns = new WeakMap<object, ViewTurn>();
 
+/** The page answer a pen canvas was painted readable against while the switch was on; absent is as saved. */
+const paintedShades = new WeakMap<object, "dark" | "light">();
+
 /**
  * The turn the wet pair's selection box was last drawn at, so a turn that
  * leaves the page its size (a half turn, or one quarter turn to the other)
  * still draws the box again. Absent means upright.
  */
 const boxTurns = new WeakMap<WetPair, ViewTurn>();
+
+/** The page size, css px, the wet pair was last placed in. */
+const pairPages = new WeakMap<WetPair, { w: number; h: number }>();
 
 export type TurnMatrix = [number, number, number, number, number, number];
 
@@ -364,7 +392,7 @@ function turnToPaint(turn: ViewTurn | null, known: { wPt: number; hPt: number } 
  * because it is now guarding the same thing that budget guards and there is
  * no reason for the two surfaces to disagree about how big a canvas may be.
  */
-const MAX_OVERLAY_PX = 10_000_000;
+export const MAX_OVERLAY_PX = 10_000_000;
 
 
 /** Is a canvas already covering exactly this box? Part of the repaint skip. */
@@ -499,10 +527,12 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 	 * runs the strip fan-out twice, and the second finds the tool asked. None
 	 * while a pen or finger is down: no page is read then, and every lift asks
 	 * again - a stroke's by its own sync, every other by this, from `penUp`.
+	 * Colour picks end here too.
 	 */
 	function syncForTool(this: PdfInkController): void {
 		if (!this.mounted || this.frame !== null) return;
-		if (askedTools.get(this) === getInlineTool()) return;
+		const readable = inkReadableOnScreenEnabled() && !appDarkPages(this);
+		if (askedTools.get(this) === askedUnder(getInlineTool(), readable)) return;
 		this.sync();
 	}
 
@@ -875,6 +905,8 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 			const wet = new WetInkRenderer(wetCanvas, false);
 			// A PDF page is not the theme's page: live ink here paints as saved.
 			wet.asSaved = true;
+			// With the readable-ink switch on, a live pen stroke takes its page's answer at pen-down.
+			wet.pageDark = () => (inkReadableOnScreenEnabled() ? pageShownDark(this, this.strokePageNumber) : null);
 			const tail = new TailRenderer(headCanvas);
 			// ON, with a known cost this surface has not yet paid off.
 			//
@@ -960,6 +992,7 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 		}
 		this.wetHostPage = pageNumber;
 		this.pairBand = size.band;
+		pairPages.set(pair, { w: size.pageW, h: size.pageH });
 		return pair;
 	}
 
@@ -1093,16 +1126,25 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 	 * keeps the box to one redraw per change and a grabbed selection from
 	 * blinking.
 	 *
+	 * A new page size with the same backing and band is a change too.
+	 *
 	 * A turn is a change too. The box is drawn turned with the page's ink
 	 * (`selectionFrame`), and a half turn, or one quarter turn to the other,
 	 * leaves the page its size and band: so a held box drawn at another turn
 	 * than the page's now is drawn again, once, the same as a new size.
 	 */
-	function refitPair(this: PdfInkController, pageEl: HTMLElement, box: PageBox, size: { band: PageBandBox; w: number; h: number }): void {
+	function refitPair(this: PdfInkController, pageEl: HTMLElement, box: PageBox, size: { pageW: number; pageH: number; band: PageBandBox; w: number; h: number }): void {
 		const pair = this.pair;
 		if (!pair || this.wetHostPage !== box.pageNumber || this.wetGestureLive()) return;
 		const held = this.selected.length > 0 && this.selectionPage === box.pageNumber;
-		const fits = pair.wetCanvas.width === size.w && pair.wetCanvas.height === size.h && sameBand(this.pairBand, size.band);
+		const placed = pairPages.get(pair);
+		// Fits only at the same backing, band and page size: the pair is placed in percent of the page.
+		const fits =
+			pair.wetCanvas.width === size.w &&
+			pair.wetCanvas.height === size.h &&
+			sameBand(this.pairBand, size.band) &&
+			placed?.w === size.pageW &&
+			placed?.h === size.pageH;
 		if (fits && !(held && (boxTurns.get(pair) ?? 0) !== this.boxTurn(box))) return;
 		if (held) {
 			this.attachPair(pageEl, box);
@@ -1278,12 +1320,16 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 		this.refitPair(pageEl, box, size);
 		const reported = this.viewTurn() ?? 0;
 		const turn = turnToPaint(reported, this.pageSize.get(box.pageNumber), size.pageW, size.pageH);
+		// The page answer the switch paints this page's ink against; undefined when nothing here would change.
+		const shade =
+			inkReadableOnScreenEnabled() && strokes.some(switchShifts) ? (pageShownDark(this, box.pageNumber) ? "dark" : "light") : undefined;
 		if (
 			!zoomed &&
 			attached.paintedScale === scale &&
 			attached.paintedCount === strokes.length &&
 			sameBand(attached.paintedBand, size.band) &&
 			(paintedTurns.get(attached) ?? 0) === reported &&
+			paintedShades.get(attached) === shade &&
 			!dropped &&
 			(layer === null || layer.painted)
 		) {
@@ -1347,12 +1393,14 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 			// No context for the highlight canvas (a browser at its canvas
 			// memory cap answers null): the pen canvas keeps the highlights
 			// at the plain wash, as before the layer, rather than drop them.
-			this.drawCommitted(ctx, cam, hctx ? strokes.filter((s) => s.tool !== "highlighter") : strokes);
+			this.drawCommitted(ctx, cam, hctx ? strokes.filter((s) => s.tool !== "highlighter") : strokes, shade === undefined ? undefined : shade === "dark");
 		} else {
-			this.drawCommitted(ctx, cam, strokes);
+			this.drawCommitted(ctx, cam, strokes, shade === undefined ? undefined : shade === "dark");
 		}
 		if (reported !== 0) paintedTurns.set(attached, reported);
 		else paintedTurns.delete(attached);
+		if (shade !== undefined) paintedShades.set(attached, shade);
+		else paintedShades.delete(attached);
 		attached.paintedScale = scale;
 		attached.paintedCount = strokes.length;
 		attached.paintedBand = band;
@@ -1365,14 +1413,17 @@ function sameBand(a: PageBandBox | null, b: PageBandBox): boolean {
 	 * Shared by the overlay and the snip so the picture a reader takes
 	 * away is the picture they were looking at.
 	 */
-	function drawCommitted(this: PdfInkController, ctx: CanvasRenderingContext2D, cam: CameraState, strokes: readonly InkStroke[]): void {
-		// As saved on screen: a PDF page is not the theme's page. A snip's destination still comes first.
-		withRawInk(() => {
+	function drawCommitted(this: PdfInkController, ctx: CanvasRenderingContext2D, cam: CameraState, strokes: readonly InkStroke[], pageDark?: boolean): void {
+		const draw = () => {
 			ctx.globalAlpha = 0.35;
 			for (const s of strokes) if (s.tool === "highlighter") drawStroke(ctx, cam, s, undefined, true);
 			ctx.globalAlpha = 1;
 			for (const s of strokes) if (s.tool !== "highlighter") drawStroke(ctx, cam, s, undefined, true);
-		});
+		};
+		// As saved on screen: a PDF page is not the theme's page. A snip's destination still comes first.
+		if (pageDark === undefined) withRawInk(draw);
+		// The switch on: readable against the page's answer, whatever the theme.
+		else withInkPage(pageDark, draw);
 	}
 
 	/**

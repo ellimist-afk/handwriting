@@ -27,6 +27,7 @@ import { EmptyPageNoticeGate } from "../inline/EmptyPageNotice";
 import { markerIsCurrent, markerToken } from "../inline/InkClipboard";
 import { Point2 } from "../ink/Smoothing";
 import { StrokeBuilder } from "../ink/StrokeBuilder";
+import type { SnapPreview, SnapPreviewCanvas } from "../inline/SnapPreview";
 import { WetInkRenderer } from "../ink/WetInkRenderer";
 import { TailRenderer } from "../ink/TailRenderer";
 import { PalmShield } from "../input/PalmShield";
@@ -59,6 +60,7 @@ import { installPdfBand, OVERLAY_CLASS } from "./PdfInkBand";
 import { installPdfInkBind } from "./PdfInkBind";
 import { installPdfInkPenPath } from "./PdfInkPenPath";
 import { installPdfInkCommit } from "./PdfInkCommit";
+import { installPdfTextHighlight } from "./PdfTextHighlight";
 import { tl } from "../i18n/tl";
 
 /**
@@ -363,6 +365,8 @@ export class PdfInkController {
 	readonly onScroll = (): void => {
 		const scroller = this.boundScroller;
 		if (!scroller) return;
+		// A scroll takes the held shape off, as on a note.
+		this.clearSnapPreview();
 		// The finger-scroll instrument (PdfPanTrace.ts), and the ONE boolean
 		// read it adds to this listener. The pan branch could reuse `penRaw`'s
 		// single `diagnosticsEnabled()`; this handler had none to reuse, so it
@@ -503,11 +507,11 @@ export class PdfInkController {
 	 */
 	mouseStroke = false;
 
-	/** Shape snap: the live stroke is a pen's, and where (sample px) and when (event clock) it last moved over SNAP_HOLD_PX. */
-	snapPen = false;
-	snapMoveT = 0;
-	snapMoveX = 0;
-	snapMoveY = 0;
+	/** Shape snap: the held shape of the live pen stroke, shown over its page as on a note (beginSnapPreview). */
+	snapPreview: SnapPreview | null = null;
+	snapCanvas: SnapPreviewCanvas | null = null;
+	/** The shape was taken off with the pen still down: the stroke stays as it was when the shape showed, the rest is not ink. */
+	snapSealed = false;
 
 	/**
 	 * The last pen-down, as every number that went into placing it - kept so
@@ -898,6 +902,8 @@ export class PdfInkController {
 		if (isTypingTarget(ev.target)) return;
 		// Escape puts a selection away; Delete takes it. Both ahead of the
 		// modifier check, because neither uses one.
+		// The text bar closes first, one layer; the next press reaches the floor.
+		if (this.peelTextBarEscape(ev)) return;
 		if (this.peelEscapeSelection(ev)) return;
 		// Notes and PDFs share the same tip-then-mouse floor, preserving the last nib.
 		if (peelInkEscapeFloor(ev)) return;
@@ -1083,3 +1089,4 @@ installPdfBand(PdfInkController.prototype);
 installPdfInkBind(PdfInkController.prototype);
 installPdfInkPenPath(PdfInkController.prototype);
 installPdfInkCommit(PdfInkController.prototype);
+installPdfTextHighlight(PdfInkController.prototype);

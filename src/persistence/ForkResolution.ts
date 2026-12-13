@@ -2,7 +2,7 @@ import { PageData, parsePage, serializePage } from "../model/PageData";
 import { ADOPTED_BY_KEY, outgoingDiverges, recoverExactPage } from "./PageStore";
 import { isLiveSidecarName } from "./InkFolder";
 import type { PreserveTag } from "./PageStoreAdopt";
-import { isSyncToolCopyName, syncToolCopyOf } from "./SyncToolCopies";
+import { isOneDriveCopyNameOf, isSyncToolCopyName, oneDriveCopyOf, syncToolCopyOf } from "./SyncToolCopies";
 import { isPdfInkId } from "../pdf/PdfIdentity";
 import { tl } from "../i18n/tl";
 
@@ -196,6 +196,8 @@ export interface ForkHost {
 	 * how the list names it.
 	 */
 	nameFor?(pageId: string): Promise<string | null>;
+	/** The note a page id belongs to, or null; never read from a page file's own PDF paths. */
+	noteFor?(pageId: string): string | null;
 	/**
 	 * This install's id. A scanned pair written by a different install has its
 	 * legs the other way round for this device (see `scanForForks`).
@@ -263,6 +265,7 @@ export function forkHostFor(src: ForkHostSources): ForkHost {
 						pathForNote?.(pageId) ?? (await pathForPdf?.(pageId).catch(() => null)) ?? null,
 				}
 			: {}),
+		...(pathForNote ? { noteFor: (pageId: string) => pathForNote(pageId) } : {}),
 		...(src.deviceId ? { deviceId: src.deviceId } : {}),
 		...(rename ? { rename: (from: string, to: string) => rename(from, to) } : {}),
 		read: (p) => src.adapter.read(p),
@@ -412,11 +415,14 @@ export async function scanForForks(host: ForkHost, folder: string): Promise<Fork
 		pairs.set(key, entry);
 	}
 	const out: ForkRecord[] = [];
+	// A OneDrive copy (`oneDriveCopyOf`) is listed only where the host can ask whether a note owns its name.
+	const noteFor = host.noteFor?.bind(host);
+	const oneDrive = noteFor && { names: new Set(names.map((n) => n.slice(n.lastIndexOf("/") + 1))), read: (n: string) => host.read(`${folder}/${n}`).catch(() => null), noteOwns: (id: string) => noteFor(id) !== null };
 	for (const name of names) {
 		const base = name.slice(name.lastIndexOf("/") + 1);
 		const flush = FLUSH_COPY.exec(base);
 		const m = KEPT_COPY.exec(base) ?? MOVE_COPY.exec(base) ?? flush;
-		const pageId = m ? m[1]! : livePageOfSyncToolCopy(base);
+		const pageId = m ? m[1]! : livePageOfSyncToolCopy(base) ?? (oneDrive ? await oneDriveCopyOf(base, oneDrive) : null);
 		if (!pageId) continue;
 		const incoming = `${folder}/${base}`;
 		if (flush && !(await parsesAsJson(host, incoming))) continue;
@@ -913,7 +919,7 @@ async function resolvedKeptCopyName(host: ForkHost, rec: ForkRecord, leg: string
 		.replace(/\.conflict-migration-(?=\d+(?:-\d+)?\.json$)/, ".conflict-resolved-migration-")
 		.replace(/\.flush-conflict-(?=\d+(?:-\d+)?\.json$)/, ".conflict-resolved-flush-");
 	const slash = leg.lastIndexOf("/");
-	if (own !== leg || !isSyncToolCopyName(leg.slice(slash + 1))) return own;
+	if (own !== leg || !(isSyncToolCopyName(leg.slice(slash + 1)) || isOneDriveCopyNameOf(leg.slice(slash + 1), rec.pageId))) return own;
 	const stem = `${leg.slice(0, slash + 1)}${rec.pageId}.conflict-resolved-sync-${Math.round(rec.at)}`;
 	for (let n = 1; n <= 99; n++) {
 		const to = n === 1 ? `${stem}.json` : `${stem}-${n}.json`;

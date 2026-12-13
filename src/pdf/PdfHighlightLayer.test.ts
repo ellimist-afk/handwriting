@@ -897,39 +897,48 @@ describe("H4: a sync while a highlighter is down keeps the live pair in the grou
 
 describe("the readable-ink switch on a PDF page", () => {
 	const theme = InkTheme as unknown as { setInkReadableOnScreen?: (on: boolean) => void };
-	const WHITE = "#f4f4f2";
 	const GREY = "#9e9e9e";
-	/** Every colour the saved and live ink of a white pen and a grey highlighter paint, with the switch as given. */
-	function paintedWith(on: boolean): string[] {
+	/** Every colour a grey highlighter's saved and live ink paint, with the switch as given, and its predicted tail's own. */
+	function paintedWith(on: boolean): { all: string[]; tail: string[] } {
 		InkTheme.resetInkTheme();
 		expect(typeof theme.setInkReadableOnScreen, "the switch has a setter").toBe("function");
 		theme.setInkReadableOnScreen!(on);
-		const r = rig([stroke("p", "pen", 300, 200, WHITE), stroke("h", "highlighter", 300, 400, GREY)]);
+		const r = rig([stroke("h", "highlighter", 300, 400, GREY)]);
 		r.sync();
 		r.frames();
-		const live: El[] = [];
-		for (const [tool, y] of [["pen", 600], ["highlighter", 700]] as const) {
-			strokeDown(r, tool, y);
-			live.push(r.priv.pair!.wetCanvas, r.priv.pair!.headCanvas);
-			r.priv.penUp();
-		}
+		strokeDown(r, "highlighter", 700);
+		const pair = r.priv.pair!;
+		const tail: string[] = [];
+		const tailOf = (pair as unknown as { tail: { draw: (...a: unknown[]) => void } }).tail;
+		const draw = tailOf.draw.bind(tailOf);
+		tailOf.draw = (...a: unknown[]) => {
+			const from = pair.headCanvas.ctx?.paints.length ?? 0;
+			draw(...a);
+			for (const p of pair.headCanvas.ctx?.paints.slice(from) ?? []) if (p.style !== undefined && !tail.includes(p.style)) tail.push(p.style);
+		};
+		// Slow and straight, with prediction on, so the predicted tail paints inside its 10 px cap.
+		const slow = [64, 80, 96, 112, 128].map((t, i) => sample(304 + i * 4, 700, t));
+		const ev = { pointerType: "pen", buttons: 1, button: 0, timeStamp: 128 } as PointerEvent;
+		(r.priv as unknown as { penRaw(s: PenSample[], ev: PointerEvent): void }).penRaw(slow, ev);
+		r.priv.penUp();
 		r.sync();
 		r.frames();
-		const canvases = new Set([...r.page.all().filter((c) => c.tag === "canvas"), ...live]);
-		return [...canvases].flatMap((c) => (c.ctx?.paints ?? []).filter((p) => p.style !== undefined).map((p) => p.style!));
+		const canvases = new Set([...r.page.all().filter((c) => c.tag === "canvas"), pair.wetCanvas, pair.headCanvas]);
+		const all = [...canvases].flatMap((c) => (c.ctx?.paints ?? []).filter((p) => p.style !== undefined).map((p) => p.style!));
+		return { all, tail };
 	}
-	it("a white pen and a grey highlighter paint the same with the switch on as off: wet, head, tail and saved ink", () => {
-		const pen = getInkColorHex("pen");
+	it("a grey highlighter paints as saved, the same with the switch on as off: wet, head, tail and saved ink", async () => {
+		const { setPrediction } = await import("../inline/StrokePrediction");
 		const hl = getInkColorHex("highlighter");
-		setInkColorHex("pen", WHITE);
 		setInkColorHex("highlighter", GREY);
+		setPrediction(true);
 		try {
 			const off = paintedWith(false);
-			expect(off, "the saved and live white pen painted").toContain(WHITE);
-			expect(off, "the saved and live grey highlighter painted").toContain(GREY);
+			expect(off.all, "the saved and live grey highlighter painted").toContain(GREY);
+			expect(off.tail, "the grey highlighter's predicted tail painted as saved").toEqual([GREY]);
 			expect(paintedWith(true)).toEqual(off);
 		} finally {
-			setInkColorHex("pen", pen);
+			setPrediction(false);
 			setInkColorHex("highlighter", hl);
 			InkTheme.resetInkTheme();
 		}

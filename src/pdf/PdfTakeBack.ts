@@ -8,6 +8,7 @@ export interface TakeBackDisk {
 	read(path: string): Promise<string>;
 	stat(path: string): Promise<unknown>;
 	rename(from: string, to: string): Promise<void>;
+	write(path: string, data: string): Promise<void>;
 }
 
 // Every ink folder, configured one first, with its trash and an id's live name in it.
@@ -31,9 +32,12 @@ export interface TakeBackSession {
 	newNameFor?(id: string, paths: readonly string[]): boolean;
 	// Reads the vault for another PDF of the opened file's bytes; the call it gives says, with no await, whether one stands now.
 	copies?(): Promise<() => boolean>;
+	// The claims among `paths` a live ink other than `id` holds; never the opened path.
+	heldElsewhere?(id: string, paths: readonly string[]): string[];
 }
 
-export type TakeBack = { taken: string; to: string; from?: readonly string[] } | { blocked: string; live?: string } | { none: true };
+// `left`: the trash copy a trimmed take-back could not set aside; it still claims what it did.
+export type TakeBack = { taken: string; to: string; from?: readonly string[]; left?: string } | { blocked: string; live?: string } | { none: true };
 
 // One way a trash name reads: the id, the sort key (stamp, counter) and the tag.
 export interface TrashReading {
@@ -79,7 +83,7 @@ async function absent(disk: TakeBackDisk, path: string): Promise<boolean> {
 
 // The id and claims a trash file holds, read up to twice; null when both reads fail or parse damaged, undefined when
 // the open moved on before a read.
-async function readTwice(disk: TakeBackDisk, file: string, session: TakeBackSession): Promise<{ id: string; paths: string[] } | null | undefined> {
+async function readTwice(disk: TakeBackDisk, file: string, session: TakeBackSession): Promise<{ id: string; paths: string[]; text: string } | null | undefined> {
 	for (let attempt = 0; attempt < 2; attempt++) {
 		if (!session.ready()) return undefined;
 		let text: string;
@@ -89,12 +93,12 @@ async function readTwice(disk: TakeBackDisk, file: string, session: TakeBackSess
 			continue;
 		}
 		const parsed = parsePage(text, "unnamed");
-		if (!parsed.damaged) return { id: parsed.data.pageId, paths: parsed.data.pdfPaths ?? [] };
+		if (!parsed.damaged) return { id: parsed.data.pageId, paths: parsed.data.pdfPaths ?? [], text };
 	}
 	return null;
 }
 
-// Find the copy to take back for `path`, check what blocks it, and rename it to its live name, bytes untouched.
+// Find the copy to take back for `path`, check what blocks it, and rename it to its live name; its bytes are never written.
 export async function takeBack(disk: TakeBackDisk, places: TakeBackPlaces, session: TakeBackSession, family: string, path: string): Promise<TakeBack> {
 	const found: { file: string; home: string; order: number; newest: number; readings: TrashReading[] }[] = [];
 	for (const [order, home] of places.folders.entries()) {
@@ -129,7 +133,7 @@ export async function takeBack(disk: TakeBackDisk, places: TakeBackPlaces, sessi
 		const page = await readTwice(disk, f.file, session);
 		if (page === undefined) return { blocked: "the open moved on" };
 		if (page === null) return { blocked: `${f.file} could not be read` };
-		pages.set(f.file, page);
+		pages.set(f.file, { id: page.id, paths: page.paths });
 		const own = f.readings.find((r) => r.id === page.id);
 		if (!own || familyOf(page.id) !== family || !page.paths.includes(path)) continue;
 		if (BLOCKING.has(own.tag)) wipes.push({ file: f.file, id: own.id, key: own.key });
@@ -155,18 +159,56 @@ export async function takeBack(disk: TakeBackDisk, places: TakeBackPlaces, sessi
 		for (const folder of places.folders) {
 			if (!(await absent(disk, places.pathIn(folder, chosen.id)))) return { blocked: `${chosen.id} has a live file`, live: chosen.id };
 		}
+		// Claims a live ink holds stay with it: the copy comes back without them from a new trash file; its own bytes are never written.
+		const kept = await dropHeld(disk, session, chosen, pages.get(chosen.file)?.paths ?? [], path, from !== undefined);
+		if ("blocked" in kept) return kept;
+		// What blocks the rename; asked with no await between it and the step it guards.
+		const block = (): { blocked: string } | undefined => {
+			if (session.held(chosen.id)) return { blocked: `${chosen.id} or ${path} is held` };
+			if (session.leftThisSession(chosen.id)) return { blocked: `${chosen.id} left this path in this session` };
+			if ((session.heldElsewhere?.(chosen.id, kept.paths).length ?? 0) > 0) return { blocked: `a claim of ${chosen.id} was taken while it came back` };
+			if (!session.ready()) return { blocked: "the open moved on" };
+			if (from && (!session.newNameFor?.(chosen.id, from) || copyStands?.() !== false)) return { blocked: `${chosen.id} would no longer follow the file here` };
+			return undefined;
+		};
+		let source = chosen.file;
+		if (kept.text !== undefined) {
+			// A block already true writes nothing in trash/.
+			const early = block();
+			if (early) return early;
+			const free = await freeName(disk, places.trashDirIn(chosen.home), chosen.id, "tmp", session);
+			if (!free) return { blocked: session.ready() ? `${chosen.file} could not be trimmed` : "the open moved on" };
+			try {
+				await disk.write(free, kept.text);
+			} catch {
+				return { blocked: `${chosen.file} could not be trimmed` };
+			}
+			source = free;
+		}
 		// The last look: no await from here to the rename's start.
-		if (session.held(chosen.id)) return { blocked: `${chosen.id} or ${path} is held` };
-		if (session.leftThisSession(chosen.id)) return { blocked: `${chosen.id} left this path in this session` };
-		if (!session.ready()) return { blocked: "the open moved on" };
-		if (from && (!session.newNameFor?.(chosen.id, from) || copyStands?.() !== false)) return { blocked: `${chosen.id} would no longer follow the file here` };
+		const late = block();
+		if (late) return late;
 		const to = places.pathIn(chosen.home, chosen.id);
 		try {
-			await disk.rename(chosen.file, to);
+			await disk.rename(source, to);
 		} catch {
-			return { blocked: `${chosen.file} could not be moved` };
+			return { blocked: `${source} could not be moved` };
 		}
-		return { taken: chosen.id, to, ...(from ? { from } : {}) };
+		// Trimmed: the trash copy still claims what a live ink holds, so it is set aside under a name a take-back never reads.
+		let left: string | undefined;
+		if (source !== chosen.file) {
+			const aside = await freeName(disk, places.trashDirIn(chosen.home), chosen.id, "superseded");
+			left = chosen.file;
+			try {
+				if (aside) {
+					await disk.rename(chosen.file, aside);
+					left = undefined;
+				}
+			} catch {
+				// Recorded in `left`, not a block: the ink is live and whole.
+			}
+		}
+		return { taken: chosen.id, to, ...(from ? { from: from.filter((p) => kept.paths.includes(p)) } : {}), ...(left ? { left } : {}) };
 	} finally {
 		release();
 	}
@@ -174,6 +216,42 @@ export async function takeBack(disk: TakeBackDisk, places: TakeBackPlaces, sessi
 
 type Pick = { file: string; home: string; id: string; key: number };
 type Wipe = { file: string; id: string; key: number };
+
+// `text` with its claims set to `paths`, in the writer's own shape; one leading byte-order mark dropped, as parsePage drops it.
+function withPaths(text: string, paths: readonly string[]): string {
+	const bare = text.startsWith("\uFEFF") ? text.slice(1) : text;
+	const obj = JSON.parse(bare) as Record<string, unknown>;
+	const shapes = [(o: unknown) => JSON.stringify(o), (o: unknown) => JSON.stringify(o, null, 2), (o: unknown) => JSON.stringify(o, null, "\t")];
+	return (shapes.find((f) => f(obj) === bare) ?? shapes[0]!)({ ...obj, pdfPaths: [...paths] });
+}
+
+// The pick's claims with those a live ink holds dropped, and the text to write when any were; or why it cannot come back.
+// Under a new name a held claim comes back as the opened path, once.
+async function dropHeld(disk: TakeBackDisk, session: TakeBackSession, pick: Pick, paths: readonly string[], path: string, newName: boolean): Promise<{ paths: readonly string[]; text?: string } | { blocked: string }> {
+	if (!session.heldElsewhere || session.heldElsewhere(pick.id, paths).length === 0) return { paths };
+	const page = await readTwice(disk, pick.file, session);
+	if (page === undefined) return { blocked: "the open moved on" };
+	if (page === null || page.id !== pick.id || (!newName && !page.paths.includes(path))) return { blocked: `${pick.file} could not be read` };
+	const held = session.heldElsewhere(pick.id, page.paths);
+	if (held.length === 0) return { paths: page.paths };
+	const left = [...new Set(page.paths.map((p) => (held.includes(p) && newName ? path : p)).filter((p) => !held.includes(p)))];
+	try {
+		return { paths: left, text: withPaths(page.text, left) };
+	} catch {
+		return { blocked: `${pick.file} could not be read` };
+	}
+}
+
+// A name in `dir` for `id` with `tag` that no file holds, as the store names its trash; null when none is free or the open moved on.
+async function freeName(disk: TakeBackDisk, dir: string, id: string, tag: string, session?: TakeBackSession): Promise<string | null> {
+	const base = `${dir}/${id}-${Date.now()}`;
+	for (let n = 1; n <= 100; n++) {
+		if (session && !session.ready()) return null;
+		const name = `${base}${n > 1 ? `-${n}` : ""}-${tag}.json`;
+		if (await absent(disk, name)) return name;
+	}
+	return null;
+}
 
 // The copy the wait would have let follow the file to the opened path: each id's newest generation only, the pick of one id only.
 function afterWait(

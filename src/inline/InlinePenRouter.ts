@@ -159,6 +159,45 @@ export function setPenGestureGuardEnabled(on: boolean): void {
 /** One-shot re-arm delay after the last finger lifts. */
 const GUARD_REARM_MS = 1000;
 
+// The pen's hold on a native scroll. In the window above, a contact that lands is the browser's: it fixes the gesture
+// at contact, so a finger or the writing hand that drags there pans the note natively, and the pen arming the guard
+// later cannot stop a pan already under way (touch-action is read at contact only). Hiding the scroller's overflow
+// can: the browser stops scrolling a box the user may not scroll. So a pen that comes near or down in this pane while
+// the window is open and a touch is down holds the scroller (overflow hidden, its scrollbar's room kept, so nothing
+// reflows) until the pen is up and no touch is down for PEN_HOLD_QUIET_FRAMES frames in a row. The quiet frames let
+// the glide the lift would start meet the hold first. The assist pan and the editor's own scroll writes go on under
+// the hold; only the browser's own pan stops.
+const PEN_HOLD_QUIET_FRAMES = 6;
+// The hold's own end, whatever the touch list says: a touch whose end never reached the router (its target left the
+// page while it was down) stays in liveTouchIds, and the quiet frames above would never come. So once the pen is
+// neither down nor near (PalmGate.isPenNear: no hover sample for its tail) for PEN_HOLD_AWAY_MS, the hold ends. The
+// pen's hover tail plus this stays under a second from the pen's last sample. A pen near or down keeps the hold.
+// A hold that ends this way while a touch is still down leaves that touch's native pan under way: the browser fixed it
+// at contact, and the guard the pen put up since does not reach it. So a pen that comes near or down again while a
+// touch that was down as a hold started is still down holds again, guard up or not (InlinePenRouter.touchLandings). A
+// touch that landed under the guard has no native pan, and never starts a hold while the guard is up.
+const PEN_HOLD_AWAY_MS = 500;
+
+/** The scroller's own inline styles before a pen hold, put back when it ends. */
+interface PenScrollHold {
+	overflowX: string;
+	overflowXPriority: string;
+	overflowY: string;
+	overflowYPriority: string;
+	/** null: the scroller had no scrollbar taking room, so the gutter was left alone. */
+	gutter: string | null;
+	gutterPriority: string;
+	raf: number;
+	quiet: number;
+	/** When the pen was first seen neither down nor near in a row of frames (see PEN_HOLD_AWAY_MS); null while it is. */
+	awaySince: number | null;
+}
+
+function putStyleBack(s: CSSStyleDeclaration, name: string, value: string, priority: string): void {
+	if (value) s.setProperty?.(name, value, priority);
+	else s.removeProperty?.(name);
+}
+
 // ---- native-event ownership -------------------------------------------------
 //
 // Once Handwriting has positively classified a pen contact (tip / side / eraser),
@@ -312,7 +351,24 @@ export class InlinePenRouter {
 	scaleProvider: () => number;
 	gate = new PalmGate();
 
-	activePenId: number | null = null;
+	private claimId: number | null = null;
+	private claimIsPen = false;
+	get activePenId(): number | null {
+		return this.claimId;
+	}
+	set activePenId(id: number | null) {
+		this.claimId = id;
+		// Every stroke end nulls the id, so each one passes the claim off here.
+		if (id === null) this.passPenClaim();
+	}
+	/** Tells the host whether a claimed pen stroke is live; the on edge is passed by the pen claim after onPenDown. */
+	passPenClaim(): void {
+		try {
+			this.cb?.onPenClaim?.(this.claimId !== null && this.claimIsPen);
+		} catch (err) {
+			console.error("[handwriting] pen claim callback failed", err);
+		}
+	}
 	/**
 	 * Was the CLAIMED contact a real pen? Read ONLY as
 	 * `activePenId !== null && this.activeIsPen`, never on its own.
@@ -327,7 +383,13 @@ export class InlinePenRouter {
 	 * `abandonActiveStroke`, `dispose` - nulls `activePenId`, so all four
 	 * silence this too without knowing it exists.
 	 */
-	activeIsPen = false;
+	get activeIsPen(): boolean {
+		return this.claimIsPen;
+	}
+	set activeIsPen(pen: boolean) {
+		this.claimIsPen = pen;
+		if (!pen) this.passPenClaim();
+	}
 	/** True only while the claimed pointer is the note-only iPhone finger. */
 	activeIsFinger = false;
 	/** After finger ink yields to pinch, no contact in that gesture may re-arm it. */
@@ -351,6 +413,8 @@ export class InlinePenRouter {
 	manip: ManipulationGuard;
 	guardApplied = false;
 	private rearmTimer: number | null = null;
+	/** The pen's hold on a native scroll while it stands (see PEN_HOLD_QUIET_FRAMES); null otherwise. */
+	penScrollHold: PenScrollHold | null = null;
 	/** A toolbar/command entry waiting for every current note touch to finish. */
 	fingerInkPreparationPending = false;
 	private savedTouchAction = "";
@@ -380,6 +444,12 @@ export class InlinePenRouter {
 	 * cannot be compared against `Touch.identifier`.
 	 */
 	liveTouchIds = new Set<number>();
+	/**
+	 * How each touch in `liveTouchIds` landed, by the same identifiers: "guarded" with the guard up (the browser gave it
+	 * no pan of its own), "open" with the window open, "held" once it was down as a pen hold on a native scroll started
+	 * (see PEN_HOLD_AWAY_MS). Written at the window's touchstart (`noteTouchLanded`) and as a hold starts.
+	 */
+	touchLandings = new Map<number, "guarded" | "open" | "held">();
 	// Native identifiers are independent of PointerEvent.pointerId. Once a
 	// new native contact is rejected, keep its whole stream off the editor.
 	blockedNativeTouchIds = new Set<number>();
@@ -530,7 +600,7 @@ export class InlinePenRouter {
 		 * it. A pdf viewer passes false: there only the assist is known to pan
 		 * with one finger, so every pan stays with it (ManipulationGuard).
 		 */
-		nativeTouchWindow = true
+		readonly nativeTouchWindow = true
 	) {
 		this.manip = new ManipulationGuard(nativeTouchWindow);
 		this.scrollEl = scrollEl;
@@ -742,6 +812,11 @@ export class InlinePenRouter {
 			this.restoreGuardStyle();
 			return;
 		}
+		// Read before the write below: guardApplied false here means the window was open when the pen came, so a touch
+		// that is down now may be panning natively. With the guard up, only a touch that was down as an earlier hold
+		// started may still be (see PEN_HOLD_AWAY_MS).
+		const penCame = why === "pen-down" || why === "pen-hover";
+		if (penCame && this.liveTouchIds.size > 0 && (!this.guardApplied || this.heldTouchDown())) this.holdNativeScroll(why);
 		if (d.cancelRearm && this.rearmTimer !== null) {
 			window.clearTimeout(this.rearmTimer);
 			this.rearmTimer = null;
@@ -777,7 +852,70 @@ export class InlinePenRouter {
 			disarmGuardStyle(this.scrollEl, this.savedTouchAction);
 			tr("guard", null, "touch-action restored (guard disabled/disposed)");
 		}
+		this.releaseNativeScroll("guard disabled/disposed");
 		this.syncRootTouchAction();
+	}
+
+	/** Start the pen's hold on a native scroll (see PEN_HOLD_QUIET_FRAMES). A scroller with nothing to scroll is left alone. */
+	holdNativeScroll(why: string): void {
+		if (this.penScrollHold) return;
+		const el = this.scrollEl;
+		if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) return;
+		const s = el.style;
+		// The vertical scrollbar's room: the box less its content and its two side borders (clientLeft is one).
+		const bar = el.offsetWidth - el.clientWidth - 2 * el.clientLeft;
+		const hold: PenScrollHold = {
+			overflowX: s.getPropertyValue?.("overflow-x") ?? "",
+			overflowXPriority: s.getPropertyPriority?.("overflow-x") ?? "",
+			overflowY: s.getPropertyValue?.("overflow-y") ?? "",
+			overflowYPriority: s.getPropertyPriority?.("overflow-y") ?? "",
+			gutter: bar > 0 ? (s.getPropertyValue?.("scrollbar-gutter") ?? "") : null,
+			gutterPriority: s.getPropertyPriority?.("scrollbar-gutter") ?? "",
+			raf: 0,
+			quiet: 0,
+			awaySince: null,
+		};
+		this.penScrollHold = hold;
+		for (const id of this.liveTouchIds) if (this.touchLandings.get(id) === "open") this.touchLandings.set(id, "held");
+		if (hold.gutter !== null) s.setProperty?.("scrollbar-gutter", "stable", "important");
+		s.setProperty?.("overflow-x", "hidden", "important");
+		s.setProperty?.("overflow-y", "hidden", "important");
+		tr("guard", null, `native scroll held (${why}): a touch is down in the open window`);
+		const tick = (): void => {
+			if (this.penScrollHold !== hold) return;
+			const now = performance.now();
+			hold.quiet = this.liveTouchIds.size === 0 && this.activePenId === null ? hold.quiet + 1 : 0;
+			hold.awaySince = this.activePenId !== null || this.gate.isPenNear(now) ? null : (hold.awaySince ?? now);
+			if (hold.quiet >= PEN_HOLD_QUIET_FRAMES) this.releaseNativeScroll("pen up and hand off");
+			else if (hold.awaySince !== null && now - hold.awaySince >= PEN_HOLD_AWAY_MS) this.releaseNativeScroll("pen-gone");
+			else hold.raf = window.requestAnimationFrame(tick);
+		};
+		hold.raf = window.requestAnimationFrame(tick);
+	}
+
+	/** End the pen's hold on a native scroll, if one stands: the scroller's own inline styles go back as they were. */
+	releaseNativeScroll(why: string): void {
+		const hold = this.penScrollHold;
+		if (!hold) return;
+		this.penScrollHold = null;
+		window.cancelAnimationFrame(hold.raf);
+		const s = this.scrollEl.style;
+		putStyleBack(s, "overflow-x", hold.overflowX, hold.overflowXPriority);
+		putStyleBack(s, "overflow-y", hold.overflowY, hold.overflowYPriority);
+		if (hold.gutter !== null) putStyleBack(s, "scrollbar-gutter", hold.gutter, hold.gutterPriority);
+		tr("guard", null, `native scroll hold released (${why})`);
+	}
+
+	/** The window's touchstart, for a touch that lands on the note: how the guard stood (see touchLandings). */
+	noteTouchLanded(id: number): void {
+		for (const k of this.touchLandings.keys()) if (!this.liveTouchIds.has(k)) this.touchLandings.delete(k);
+		this.touchLandings.set(id, this.guardApplied ? "guarded" : "open");
+	}
+
+	/** A touch that was down as a hold started is down still (see PEN_HOLD_AWAY_MS). */
+	heldTouchDown(): boolean {
+		for (const [id, how] of this.touchLandings) if (how === "held" && this.liveTouchIds.has(id)) return true;
+		return false;
 	}
 
 	captureRootTouchAction(): void {
@@ -829,7 +967,15 @@ export class InlinePenRouter {
 	 * live router. One iteration per open ink surface, on touch events only.
 	 */
 	anyGateBlocksNewTouch(now: number): boolean {
-		for (const r of liveRouters) if (r.gate.blocksNewTouch(now)) return true;
+		// A pane with no leave entry (the PDF's) reads every hover hold as if the pen never left range.
+		const leaveEndsHold = this.cb.penLeaveEndsHoverHold?.() ?? false;
+		for (const r of liveRouters) if (r.gate.blocksNewTouch(now, leaveEndsHold)) return true;
+		return false;
+	}
+
+	/** The live router whose scroller is in `root` answers the landing's own palm ask at `now`; none is: false. */
+	static rootGateBlocksNewTouch(root: Node, now: number): boolean {
+		for (const r of liveRouters) if (root.contains(r.scrollEl)) return r.anyGateBlocksNewTouch(now);
 		return false;
 	}
 
@@ -840,6 +986,12 @@ export class InlinePenRouter {
 
 	anyPenDown(): boolean {
 		for (const r of liveRouters) if (r.activePenId !== null) return true;
+		return false;
+	}
+
+	/** A claimed pen stroke is live in some pane; a finger's or a mouse's claim is not one. */
+	anyPenClaimed(): boolean {
+		for (const r of liveRouters) if (r.activePenId !== null && r.activeIsPen) return true;
 		return false;
 	}
 

@@ -4,7 +4,7 @@
  * path stays in PageData.ts. Bodies moved unchanged; PageData.ts imports the migration back for parsePage and
  * re-exports migratePageData and DecodeLoss, so importers keep their paths.
  */
-import { InkPoint, InkTool, computeBBox } from "../ink/Stroke";
+import { InkPoint, InkTool, computeBBox, isStrokeGen } from "../ink/Stroke";
 import { validColumnRef } from "../ink/ColumnRef";
 import { isOpaqueAttachment, KNOWN_ATTACHMENT, liveAttachments, readAttachment, type AttachmentData } from "../inline/InkAttachments";
 import {
@@ -419,6 +419,7 @@ export function migratePageData(
 				...(s.pressureSensitivity === "on" || s.pressureSensitivity === "off"
 					? { pressureSensitivity: s.pressureSensitivity }
 					: {}),
+				...(isStrokeGen(s.gen) ? { gen: s.gen } : {}),
 				// Page numbers are 1-based; anything else is not a page and is
 				// dropped rather than stored as a number that indexes nowhere.
 				...(Number.isInteger(s.page) && (s.page as number) >= 1
@@ -441,6 +442,7 @@ export function migratePageData(
 			if (s.pressureSensitivity !== undefined && s.pressureSensitivity !== "on" && s.pressureSensitivity !== "off") {
 				extra.pressureSensitivity = s.pressureSensitivity;
 			}
+			if (s.gen !== undefined && !isStrokeGen(s.gen)) extra.gen = s.gen;
 			if (s.lineAnchor !== undefined && !lineAnchor) extra.lineAnchor = s.lineAnchor;
 			if (Object.keys(extra).length > 0) page.unknownByObject[id] = extra;
 		}

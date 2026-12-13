@@ -335,6 +335,7 @@ async function rig(options: { lock: Lock; host: boolean }): Promise<Rig> {
 		rotated: new Set(),
 		warnedRotated: new Set(),
 		router: null,
+		pinchBridge: { penLifted() {}, forgetSettle() {} },
 		resetGestureState() {},
 		refresh() {},
 		refreshStrip() {},

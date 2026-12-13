@@ -2,7 +2,7 @@
  * The inline ink store's adoption, persistence and vault lifecycle methods: the external-change adoption and reload, the save path (persist, claim, snapshot, schedule, settle),
  * the vault rename, delete and duplicate-id handling, and the carry of a note's own ink. They are methods of InlineInkStore, installed on its prototype when InlineInkStore.ts loads.
  */
-import { UnreadableFrontmatterError } from "./InlineClaim";
+import { frontmatterBlockText, hasEmptyFrontmatterBlock, hasFrontmatterBlock, IdKeyNotWritableError, UnreadableFrontmatterError } from "./InlineClaim";
 import { emptyPage, newId, newPageId, PageData } from "../model/PageData";
 import { type ExternalAdoptionPrep } from "../persistence/PageStore";
 import { forkFromAdoption, recordFork } from "../persistence/ForkResolution";
@@ -31,7 +31,9 @@ declare module "./InlineInkStore" {
 		trackPersist(work: Promise<void>, label: string): void;
 		claim(path: string, rec: NoteRecord): Promise<void>;
 		claimNoteId(path: string): Promise<string | null>;
-		retryRefusedClaim(path: string): void;
+		retryRefusedClaim(path: string, readNote?: () => Promise<string>, idKeyCached?: boolean, noFrontmatter?: boolean): void;
+		claimAgainAtClose(): void;
+		claimOwed(): boolean;
 		snapshot(rec: NoteRecord): PageData | null;
 		schedule(rec: NoteRecord): void;
 		scheduleFirst(rec: NoteRecord): void;
@@ -353,33 +355,46 @@ export function firstReadMerge(rec: NoteRecord): void {
  * Where a record is now: the path it was asked under, or the one a rename moved it to while a read waited. Null when no
  * path holds it any more (the note was deleted, or another note took its path and it was not renamed).
  */
-function pathNow(store: InlineInkStore, path: string, rec: NoteRecord): string | null {
+export function pathNow(store: InlineInkStore, path: string, rec: NoteRecord): string | null {
 	if (store.byPath.get(path) === rec) return path;
 	for (const [p, r] of store.byPath) if (r === rec) return p;
 	return null;
 }
 
-/** What the note's panes show, taken before a read of its file: its strokes, its groups, and those with the font size. */
-interface ShownBeforeRead {
+/** What the note's panes show, taken before a read of its file: its strokes, its groups, those with the font size, the size. */
+export interface ShownBeforeRead {
 	strokes: string;
 	groups: readonly Group[];
 	shown: string;
+	ref: number | null;
 }
 
-function shownBeforeRead(store: InlineInkStore, path: string, rec: NoteRecord): ShownBeforeRead {
+export function shownBeforeRead(store: InlineInkStore, path: string, rec: NoteRecord): ShownBeforeRead {
 	const groups = store.attachments(path);
+	const ref = store.fontRefPx(path);
 	// By content: the read and the merge make a new list even when every group is the same.
-	return { strokes: inkFingerprint(rec.strokes), groups, shown: JSON.stringify([groups, store.fontRefPx(path)]) };
+	return { strokes: inkFingerprint(rec.strokes), groups, shown: JSON.stringify([groups, ref]), ref };
+}
+
+/** What a read changed, and what the note's panes were told of it. */
+export interface ReadTold {
+	strokesChanged: boolean;
+	ink: boolean;
+	reread: boolean;
 }
 
 /**
  * The panes on the note take what a read of its file changed as after an outside reload: the stored font size, the groups
- * found again in their text, a repaint. A read that changed nothing tells them nothing.
+ * found again in their text, a repaint. A read that changed nothing tells them nothing. `changed`: the reader saw a change
+ * these checks may not (a heal's groups found again by content), told as an ink change.
  */
-function tellWhatTheReadChanged(store: InlineInkStore, now: string, rec: NoteRecord, before: ShownBeforeRead): void {
+export function tellWhatTheReadChanged(store: InlineInkStore, now: string, rec: NoteRecord, before: ShownBeforeRead, changed = false): ReadTold {
 	const strokesChanged = inkFingerprint(rec.strokes) !== before.strokes;
-	if (strokesChanged || store.attachments(now) !== before.groups) notifyInkChanged(now);
-	if (strokesChanged || JSON.stringify([store.attachments(now), store.fontRefPx(now)]) !== before.shown) notifyInkReread(now);
+	const ink = changed || strokesChanged || store.attachments(now) !== before.groups;
+	const reread = strokesChanged || JSON.stringify([store.attachments(now), store.fontRefPx(now)]) !== before.shown;
+	if (ink) notifyInkChanged(now);
+	if (reread) notifyInkReread(now);
+	return { strokesChanged, ink, reread };
 }
 
 /**
@@ -915,8 +930,8 @@ async function clearWhenRead(store: InlineInkStore, path: string, rec: NoteRecor
 			);
 			return;
 		}
-		// Refused on unreadable frontmatter: hold the strokes in memory, and
-		// do not rewrite the note on every stroke; retryRefusedClaim resumes.
+		// Refused on unreadable frontmatter or an id key: hold the strokes in memory,
+		// and do not try the note again on every stroke; retryRefusedClaim resumes.
 		if (!rec.pageId && rec.claimRefused) return;
 		if (!rec.pageId && !rec.claimInFlight) {
 			rec.claimInFlight = this.claim(path, rec).finally(() => {
@@ -977,6 +992,74 @@ function sayIdNotWritten(store: InlineInkStore, rec: NoteRecord): void {
 	store.noteOnce(rec, tl("Handwriting: could not write the page id into this note, so its ink is not being saved."));
 }
 
+/** A page id write that failed for a reason other than a refusal: the timed tries spent, and the timer of the next. */
+interface FailedClaim { tries: number; timer: number | null }
+const failedClaims = new WeakMap<NoteRecord, FailedClaim>();
+/** How many timed tries follow a failed page id write. */
+const CLAIM_RETRIES = 3;
+/** How long after a failed page id write the next timed try comes. */
+const CLAIM_RETRY_MS = 30_000;
+/** The host a store was closing for: while that host is attached, no timed try is armed and the close try is spent. */
+const closingFor = new WeakMap<InlineInkStore, object>();
+
+/** True while the store is closing for the host attached now. */
+function closing(store: InlineInkStore): boolean {
+	return store.host !== null && closingFor.get(store) === store.host;
+}
+
+/** Ink held only because its note's page id write failed: something to save, no id, no refusal. */
+function heldByFailedClaim(rec: NoteRecord): boolean {
+	if (!failedClaims.has(rec) || rec.pageId || rec.claimRefused) return false;
+	return rec.strokes.length > 0 || rec.basePage !== null || hasChoice(rec);
+}
+
+/** The page id was written or found: no timed try is owed. */
+function dropFailedClaim(rec: NoteRecord): void {
+	const failed = failedClaims.get(rec);
+	if (failed && failed.timer !== null) window.clearTimeout(failed.timer);
+	failedClaims.delete(rec);
+}
+
+/** After a failed page id write: the next timed try, CLAIM_RETRY_MS on, while tries are left and the store is not closing. */
+function armClaimRetry(store: InlineInkStore, path: string, rec: NoteRecord): void {
+	const failed: FailedClaim = failedClaims.get(rec) ?? { tries: 0, timer: null };
+	failedClaims.set(rec, failed);
+	if (failed.timer !== null) window.clearTimeout(failed.timer);
+	failed.timer = null;
+	if (failed.tries >= CLAIM_RETRIES || closing(store)) return;
+	failed.timer = window.setTimeout(() => {
+		failed.timer = null;
+		const now = pathNow(store, path, rec);
+		if (now === null || rec.claimInFlight || closing(store) || !heldByFailedClaim(rec)) return;
+		// A pen down on the note: looked at again after the same wait, no try spent.
+		if (!(store.host?.panesQuiet?.(now) ?? true)) {
+			armClaimRetry(store, now, rec);
+			return;
+		}
+		failed.tries++;
+		store.persist(now, rec);
+	}, CLAIM_RETRY_MS);
+}
+
+/** The app is closing: no more timed tries, and each note whose page id write failed is tried once more unless a pen is down on it. */
+function claimAgainAtClose(this: InlineInkStore): void {
+	if (!this.host || closing(this)) return;
+	closingFor.set(this, this.host);
+	for (const [path, rec] of [...this.byPath]) {
+		const failed = failedClaims.get(rec);
+		if (!failed) continue;
+		if (failed.timer !== null) window.clearTimeout(failed.timer);
+		failed.timer = null;
+		if (!rec.claimInFlight && heldByFailedClaim(rec) && (this.host.panesQuiet?.(path) ?? true)) this.persist(path, rec);
+	}
+}
+
+/** Is any note's ink held because its page id could not be written? */
+function claimOwed(this: InlineInkStore): boolean {
+	for (const rec of this.byPath.values()) if (heldByFailedClaim(rec)) return true;
+	return false;
+}
+
 	async function claim(this: InlineInkStore, path: string, rec: NoteRecord): Promise<void> {
 		if (!this.host) return;
 		const proposed = newPageId();
@@ -984,6 +1067,7 @@ function sayIdNotWritten(store: InlineInkStore, rec: NoteRecord): void {
 		tellClaimWatcher((watch) => watch.before(path, proposed));
 		try {
 			const result = await this.host.claimId(path, proposed);
+			dropFailedClaim(rec);
 			if (result.futureVersion !== undefined) {
 				rec.futureLocked = true;
 				this.noteOnce(
@@ -1028,7 +1112,15 @@ function sayIdNotWritten(store: InlineInkStore, rec: NoteRecord): void {
 				return;
 			}
 			console.error("[handwriting] inline claim failed", err);
+			// An id key Obsidian reads but the claim cannot change: held until the frontmatter text differs.
+			if (err instanceof IdKeyNotWritableError) {
+				rec.claimRefused = true;
+				rec.claimRefusedOn = err.frontmatter;
+				rec.claimRefusedOnCache = err.onlyCached;
+			}
 			sayIdNotWritten(this, rec);
+			// Any other failure, such as a note another program holds locked: tried again on a timer.
+			if (!rec.pageId && !(err instanceof IdKeyNotWritableError)) armClaimRetry(this, path, rec);
 		} finally {
 			tellClaimWatcher((watch) => watch.after(path, proposed, written));
 		}
@@ -1091,13 +1183,56 @@ function sayIdNotWritten(store: InlineInkStore, rec: NoteRecord): void {
 		return rec.pageId;
 	}
 
-	/** Obsidian can read the note's frontmatter again: claim now and save what was held. */
-	function retryRefusedClaim(this: InlineInkStore, path: string): void {
+	/** Obsidian can read the note's frontmatter again, or a refused id key's block changed: claim now and save what was held. */
+	function retryRefusedClaim(this: InlineInkStore, path: string, readNote?: () => Promise<string>, idKeyCached?: boolean, noFrontmatter = false): void {
 		const rec = this.byPath.get(path);
 		if (!rec || !rec.claimRefused || rec.pageId) return;
-		rec.claimRefused = false;
-		rec.noticed = false;
-		this.persist(path, rec);
+		const refusedOn = rec.claimRefusedOn;
+		const resume = (): void => {
+			if (this.byPath.get(path) !== rec || !rec.claimRefused || rec.pageId || rec.claimRefusedOn !== refusedOn) return;
+			rec.claimRefused = false;
+			rec.claimRefusedOn = null;
+			rec.claimRefusedOnCache = false;
+			rec.noticed = false;
+			this.persist(path, rec);
+		};
+		// Obsidian reads no frontmatter: claim only once the block holds nothing but blank and comment lines and the claim would not refuse it.
+		if (noFrontmatter) {
+			if (!readNote) return;
+			this.trackPersist(
+				Promise.resolve()
+					.then(readNote)
+					.then(
+						(text) => {
+							// The block up to its first closing fence line; a fence line may end in spaces or tabs.
+							const rows = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split("\n");
+							const close = rows[0]?.trimEnd() === "---" ? rows.findIndex((row, i) => i > 0 && row.trimEnd() === "---") : -1;
+							const empty = close > 0 && rows.slice(1, close).every((row) => row.trim() === "" || row.trim().startsWith("#"));
+							if (empty && (!hasFrontmatterBlock(text) || hasEmptyFrontmatterBlock(text))) resume();
+						},
+						() => undefined
+					),
+				`look again at the page id key of ${path}`
+			);
+			return;
+		}
+		// Refused on a key only Obsidian's cache held, and the cache no longer holds it: claim now.
+		if (refusedOn === null || !readNote || (rec.claimRefusedOnCache && idKeyCached === false)) {
+			resume();
+			return;
+		}
+		// No try while the block is the one refused; a note that cannot be read is tried.
+		this.trackPersist(
+			Promise.resolve()
+				.then(readNote)
+				.then(
+					(text) => {
+						if (frontmatterBlockText(text) !== refusedOn) resume();
+					},
+					() => resume()
+				),
+			`look again at the page id key of ${path}`
+		);
 	}
 
 	/** The page to write for a record, or null when the record must not write. */
@@ -1485,6 +1620,8 @@ export function installInlineInkStorePersist(proto: InlineInkStore): void {
 		claim,
 		claimNoteId,
 		retryRefusedClaim,
+		claimAgainAtClose,
+		claimOwed,
 		snapshot,
 		schedule,
 		scheduleFirst,

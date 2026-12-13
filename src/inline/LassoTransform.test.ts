@@ -450,7 +450,7 @@ describe("the handles drawn", () => {
 		const cam = { x: 40, y: 150, zoom: 1 }, cssScale = 0.5;
 		const { ctx, rects, arcs } = recorder();
 		(drawTransformHandles as (...a: unknown[]) => void)(ctx, BOX, cam, "#7f9cf5", cssScale);
-		const h = handlePoints(BOX, cam.zoom);
+		const h = handlePoints(BOX, cam.zoom, cssScale);
 		const screen = (p: { x: number; y: number }) => [(p.x - cam.x) * cam.zoom, (p.y - cam.y) * cam.zoom];
 		const side = HANDLE_DRAW_PX / cssScale;
 		expect(rects, "corner squares, tail px").toEqual((["nw", "ne", "se", "sw"] as const).map((id) => {

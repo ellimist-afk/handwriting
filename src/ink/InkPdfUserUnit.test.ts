@@ -6,7 +6,7 @@
  * /UserUnit 2 page with a 306 x 396 box is inked in a 612 x 792 frame. The
  * copy has to put each mark back on the box at the same place, which is the
  * stored point over the UserUnit, or the ink lands at twice its place from
- * the top left and mostly off the page. "Export ink as PDF (drawing only)"
+ * the top left and mostly off the page. "Export ink as a PDF (handwriting only)"
  * writes such pages past the page-size limit, and large-format PDFs from
  * other apps carry them too.
  *

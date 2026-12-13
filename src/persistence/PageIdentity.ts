@@ -13,6 +13,7 @@ import { claimMarkdown, hasEmptyFrontmatterBlock, hasFrontmatterBlock, reassignM
 import { notifyInkChanged } from "../inline/InkEvents";
 import { DiagnosticTextModal } from "../diag/DiagnosticTextModal";
 import {
+	DUPLICATE_ID_NOT_REWRITTEN,
 	type DuplicateRepairEnd,
 	traceDuplicateRepairEnd,
 	traceDuplicateRepairStart,
@@ -21,6 +22,7 @@ import {
 	tracePageIdWrite,
 } from "../diag/NoteTraceRows";
 import { isSafePageId, newPageId, type PageData, parsePage } from "../model/PageData";
+import { FM_PAGE_ID } from "../model/MarkdownPage";
 import { RegisterVerdict } from "../model/PageIdIndex";
 import { isPdfInkId } from "../pdf/PdfIdentity";
 import { runDetached } from "../util/Detached";
@@ -273,12 +275,13 @@ const DECLAIM_GRACE_MS = 5_000;
 		if (!file) return;
 		// Obsidian can read the frontmatter again, or the block is gone: a
 		// claim refused on it goes ahead now and the strokes held since save.
-		// A block Obsidian cannot parse still yields a first section of type
-		// "yaml" and no frontmatter; while that holds, nothing is retried, so
-		// a still-broken note is not rewritten or re-announced on every edit.
+		// A "yaml" first section with no frontmatter is a block Obsidian cannot
+		// parse or an empty one: a refused claim goes ahead only on an empty one.
 		const cache = this.app.metadataCache.getCache(path);
-		if (cache && (cache.frontmatter !== undefined || cache.sections?.[0]?.type !== "yaml")) {
-			inlineInk.retryRefusedClaim(path);
+		if (cache) {
+			const fm: unknown = cache.frontmatter;
+			const noFrontmatter = fm === undefined && cache.sections?.[0]?.type === "yaml";
+			inlineInk.retryRefusedClaim(path, () => this.app.vault.cachedRead(file), typeof fm === "object" && fm !== null && Object.hasOwn(fm, FM_PAGE_ID), noFrontmatter);
 		}
 		const id = this.recentPageIdFor(file);
 		if (!id) {
@@ -1306,10 +1309,12 @@ const DECLAIM_GRACE_MS = 5_000;
 				// declares a newer format (never write): clean the unused clone.
 				if (cloned === "cloned") await this.store.remove(newId).catch(() => undefined);
 				if (slidesCloned) await this.store.remove(slidesSidecarId(newId)).catch(() => undefined);
-				if (outcome.futureVersion !== undefined) {
+				// A copy Obsidian still reads on the shared id is locked, never left on the original's ink.
+				const stillShared = outcome.futureVersion === undefined && this.recentPageIdFor(file) === id;
+				if (outcome.futureVersion !== undefined || stillShared) {
 					inlineInk.markDuplicateLocked(file.path, ownerPath);
 				}
-				ended = outcome.futureVersion !== undefined ? "locked: newer format" : "id line gone";
+				ended = outcome.futureVersion !== undefined ? "locked: newer format" : stillShared ? DUPLICATE_ID_NOT_REWRITTEN : "id line gone";
 				return;
 			}
 			// The original can be renamed while the clone or the rewrite is in
@@ -1533,7 +1538,8 @@ const DECLAIM_GRACE_MS = 5_000;
 			) {
 				throw new UnreadableFrontmatterError();
 			}
-			const r = claimMarkdown(data, proposedId);
+			const fm: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter;
+			const r = claimMarkdown(data, proposedId, typeof fm === "object" && fm !== null && Object.hasOwn(fm, FM_PAGE_ID));
 			claimChanged = r.changed;
 			out = { pageId: r.pageId, futureVersion: r.futureVersion, content: r.content, written: r.changed };
 			return r.content;

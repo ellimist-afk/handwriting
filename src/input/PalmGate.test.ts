@@ -12,7 +12,9 @@ import {
 	PAROLE_WINDOW_MS,
 	PalmGate,
 	paroleEarned,
+	paroleRefusals,
 } from "./PalmGate";
+import { PALM_PAROLE_WIDE_MS } from "../inline/StylusTouch";
 
 describe("paroleEarned - pure motion test", () => {
 	it("fast travel inside the window earns parole", () => {
@@ -47,6 +49,21 @@ describe("paroleEarned - pure motion test", () => {
 				contactPx: PAROLE_MAX_CONTACT_PX,
 			})
 		).toBe(true);
+	});
+
+	it("a wide lone touch with the pen near: travel at PALM_PAROLE_WIDE_MS still counts, past it does not, and the refusal says why", () => {
+		const wide = { travelPx: PAROLE_DIST_PX, penStrokeActive: false, contactPx: 64, watch: "lone" as const };
+		expect(paroleEarned({ ...wide, sinceDownMs: PALM_PAROLE_WIDE_MS })).toBe(true);
+		expect(paroleEarned({ ...wide, sinceDownMs: PALM_PAROLE_WIDE_MS + 1 })).toBe(false);
+		expect(paroleRefusals({ ...wide, sinceDownMs: PALM_PAROLE_WIDE_MS })).toEqual([]);
+		expect(paroleRefusals({ ...wide, sinceDownMs: 80 })).toEqual([`contact 64 px over ${PAROLE_MAX_CONTACT_PX}: travel ${PAROLE_DIST_PX} px came after ${PALM_PAROLE_WIDE_MS} ms`]);
+	});
+
+	it("a lone touch with the pen away: no size line, the plain window", () => {
+		const palm = { travelPx: PAROLE_DIST_PX, penStrokeActive: false, contactPx: 107, watch: "away" as const };
+		expect(paroleEarned({ ...palm, sinceDownMs: PAROLE_WINDOW_MS })).toBe(true);
+		expect(paroleEarned({ ...palm, sinceDownMs: PAROLE_WINDOW_MS + 1 })).toBe(false);
+		expect(paroleEarned({ ...palm, sinceDownMs: 10, penContactOverlapped: true }), "an overlapped touch never").toBe(false);
 	});
 
 	it("the window boundary: sinceDownMs at PAROLE_WINDOW_MS still counts, past it does not", () => {

@@ -36,6 +36,8 @@ declare module "./InkOverlay" {
 	function paintedColumnMargin(this: InkOverlayPlugin): number | null {
 		const layout = this.viewportLayout;
 		if (!layout || layout.columnLocal === null) return null;
+		// A held column's capped sizer, before the view's first owned write: the column's measured place, the sizer's own inset included.
+		if (layout.ownLines && this.columnHeldSizer && !this.view.dom.classList.contains("handwriting-note-viewport")) return Math.max(0, this.columnMarginLocal(layout)!);
 		const el = layout.ownLines ? this.view.contentDOM?.firstElementChild : layout.sizerColumn ? this.panSizer() : null;
 		const win = el?.ownerDocument?.defaultView;
 		if (!el || !win) return null;

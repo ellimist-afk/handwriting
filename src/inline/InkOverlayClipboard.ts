@@ -9,13 +9,22 @@ import { CameraState } from "../camera/coordinates";
 import { clipboardSize, copyInk, inkClipboardMarker, keepCutOnDevice, pasteInk } from "./InkClipboard";
 import { withInkDestination } from "../ink/InkTheme";
 import { EXPORT_PAGE_DARK, exportPageNow } from "../ink/InkPdf";
-import { InkStroke } from "../ink/Stroke";
+import { noticeUnseenInk } from "./EmbedInkPrint";
+import { InkStroke, newStrokeId } from "../ink/Stroke";
+import { scaleStroke } from "../objects/Selection";
 import { drawStroke } from "../ink/StrokeRenderer";
 import { noteSnipViewport } from "../pdf/PageMap";
 import { type DeleteSelectionOutcome, removeSelectedInlineStrokes } from "./InlineSelectionDelete";
 import { visualToNote } from "./ZoomScale";
 import { inlineInk, type CutSelectionOutcome, type InkOverlayPlugin } from "./InkOverlay";
 import { tl } from "../i18n/tl";
+import { diagnosticsEnabled } from "../diag/DiagSwitch";
+import { boxNote, traceLasso } from "../diag/InkActionRows";
+import { isolateHistory } from "@codemirror/commands";
+import { inkEffect, type InkOp } from "./InkHistory";
+import { isOpaqueAttachment, targetAt, type AttachmentRecord } from "./InkAttachments";
+import { keepWordCut, tintOf, tintStillOn, wordCutFor } from "./AttachSelection";
+import { newId } from "../model/PageData";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -24,8 +33,14 @@ declare module "./InkOverlay" {
 		cutSelectedInk(): CutSelectionOutcome;
 		pasteInkHere(): number;
 		deleteSelectedInk(): DeleteSelectionOutcome;
+		deleteTintedWord(forward: boolean): boolean;
+		cutTintedWord(data: DataTransfer | null): boolean;
+		pasteCutWord(data: DataTransfer | null): boolean;
 	}
 }
+
+/** The clipboard type a word cut leaves beside its text: the cut's own id. */
+const WORD_CUT_TYPE = "application/x-handwriting-word-cut";
 
 /** Whether one centerline segment crosses a screen-space viewport rectangle. */
 function segmentIntersectsViewport(
@@ -193,6 +208,8 @@ export function setSnipPageSetting(read: () => unknown): void {
 			});
 			const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/png"));
 			if (!blob) return { ok: false, reason: tl("the image could not be encoded") };
+			// The unseen ink notice reads only the strokes inside the snip.
+			noticeUnseenInk(strokes.filter((st) => strokeIntersectsViewport(st, cam, out.width, out.height, -vp.x0 * vp.scale, -vp.y0 * vp.scale)), page, "snip");
 			return { ok: true, bytes: new Uint8Array(await blob.arrayBuffer()) };
 		} finally {
 			out.width = 0;
@@ -211,6 +228,7 @@ export function setSnipPageSetting(read: () => unknown): void {
 		const strokes = this.strokesHere().filter((s) => ids.has(s.id));
 		const n = copyInk(strokes, path, inlineInk.fontRefPx(path));
 		if (n > 0) publishInkMarker(this.winRef);
+		if (diagnosticsEnabled()) traceLasso(this, inlineInk, `write copy: ${n} strokes, ${boxNote(this.selectionBounds())}`);
 		return n;
 	}
 
@@ -261,6 +279,7 @@ export function setSnipPageSetting(read: () => unknown): void {
 		// the viewport, scroll to it rather than pasting into the void.
 		this.selection.selectExactly(strokes.map((st) => st.id));
 		this.redrawSelectionUI();
+		if (diagnosticsEnabled()) traceLasso(this, inlineInk, `write paste: ${strokes.length} strokes, ${boxNote(this.selectionBounds())}`);
 		// A blank note has no extent spacer yet. Grow it synchronously before
 		// writing either scroll offset: browsers clamp an early write to the
 		// old zero range, and the repaint that later creates the spacer does
@@ -324,6 +343,7 @@ export function setSnipPageSetting(read: () => unknown): void {
 		// screen.
 		const ids = [...this.selection.strokeIds];
 		const n = ids.length;
+		const box = diagnosticsEnabled() && n > 0 ? this.selectionBounds() : null;
 		if (!path) {
 			// A live selection with no resolvable path is not "nothing
 			// selected" either - the user did lasso something, there is just
@@ -348,6 +368,7 @@ export function setSnipPageSetting(read: () => unknown): void {
 			// are not stored - is not decided here, and these two values are
 			// what decides it.
 			console.error("[handwriting] lasso delete matched no strokes", { path, strokeIds: ids });
+			if (diagnosticsEnabled()) traceLasso(this, inlineInk, `write delete: matched none of ${n} strokes, ${boxNote(box)}`);
 			return { kind: "unmatched", count: n };
 		}
 		this.selection.clear();
@@ -356,7 +377,127 @@ export function setSnipPageSetting(read: () => unknown): void {
 		this.dispatchInk(op);
 		this.scheduleRepaint();
 		this.repaintPath(path);
+		if (diagnosticsEnabled()) traceLasso(this, inlineInk, `write delete: ${n} strokes, ${boxNote(box)}`);
 		return { kind: "deleted", count: n };
+	}
+
+	/** The double-clicked word and its tinted groups as the store holds them now; null when the tint is not this selection. */
+	function tintedWordNow(o: InkOverlayPlugin): { path: string; from: number; to: number; records: AttachmentRecord[]; strokes: InkStroke[] } | null {
+		const t = tintOf(o), path = o.filePath(), sel = o.view.state.selection;
+		if (!t || !path || t.path !== path || sel.ranges.length !== 1 || sel.main.from !== t.from || sel.main.to !== t.to) return null;
+		const list = inlineInk.attachments(path), records: AttachmentRecord[] = [], follow = o.lineAnchors.follow;
+		// Takes only the tinted groups still on the word.
+		for (const id of tintStillOn(t, list, (id) => follow.followsText(id))) {
+			const a = list.find((r) => r.id === id);
+			if (!a || isOpaqueAttachment(a)) return null;
+			records.push(a);
+		}
+		const want = new Set(records.flatMap((r) => r.strokeIds));
+		const strokes = inlineInk.strokes(path).filter((s) => want.has(s.id));
+		return strokes.length > 0 ? { path, from: t.from, to: t.to, records, strokes } : null;
+	}
+
+	/** The word, its strokes and its groups out in one undo step. */
+	function takeTintedWord(o: InkOverlayPlugin, w: NonNullable<ReturnType<typeof tintedWordNow>>, userEvent: string): boolean {
+		const order = inlineInk.recordIds(w.path), at = new Map(order.map((id, i) => [id, i] as const));
+		const gone = w.strokes.map((s) => ({ s, i: at.get(s.id)! })).sort((a, b) => a.i - b.i);
+		const remove: InkOp = {
+			type: "remove", path: w.path, strokes: gone.map((g) => g.s), indices: gone.map((g) => g.i),
+			next: gone.map((g) => order[g.i + 1] ?? null), prev: gone.map((g) => order[g.i - 1] ?? null),
+		};
+		const steps: InkOp[] = w.records.map((r) => ({ type: "attach", path: w.path, id: r.id, before: r, after: null }));
+		try {
+			o.view.dispatch({
+				changes: { from: w.from, to: w.to },
+				effects: [remove, ...steps].map((op) => inkEffect.of(o.stampInkIdentity(op))),
+				annotations: isolateHistory.of("full"),
+				userEvent,
+				scrollIntoView: true,
+			});
+		} catch (err) {
+			console.error("[handwriting] word delete dispatch failed", err);
+			return false;
+		}
+		return true;
+	}
+
+	/** Backspace or Delete on the double-clicked word: the word and its ink go in one step. */
+	function deleteTintedWord(this: InkOverlayPlugin, forward: boolean): boolean {
+		const w = takesWordEdits(this) ? tintedWordNow(this) : null;
+		return !!w && takeTintedWord(this, w, forward ? "delete.forward" : "delete.backward");
+	}
+
+	/** True when this overlay is mounted and owns its editor's root: only then does a word edit take or bring ink. */
+	function takesWordEdits(o: InkOverlayPlugin): boolean {
+		return !!o.container && o.ownsMarkdownEditorRoot();
+	}
+
+	/** Cut of the double-clicked word: the text to the clipboard, the ink to the ink clipboard, both out in one step. */
+	function cutTintedWord(this: InkOverlayPlugin, data: DataTransfer | null): boolean {
+		const w = data && takesWordEdits(this) ? tintedWordNow(this) : null;
+		if (!w || !data) return false;
+		const text = this.view.state.sliceDoc(w.from, w.to), fontRefPx = inlineInk.fontRefPx(w.path);
+		copyInk(w.strokes, w.path, fontRefPx);
+		keepCutOnDevice();
+		if (!takeTintedWord(this, w, "delete.cut")) return false;
+		const tie = newId("cut");
+		data.clearData();
+		data.setData("text/plain", text);
+		data.setData(WORD_CUT_TYPE, tie);
+		keepWordCut({ text, tie, marker: inkClipboardMarker(), from: w.from, records: w.records, strokes: w.strokes, fontRefPx, minted: [] });
+		return true;
+	}
+
+	/** A paste of the cut word's own clipboard in any note: the text, copies of its strokes and its groups on the pasted word, one step. */
+	function pasteCutWord(this: InkOverlayPlugin, data: DataTransfer | null): boolean {
+		const text = data?.getData("text/plain") ?? "", tie = data?.getData(WORD_CUT_TYPE) ?? "";
+		const path = this.filePath(), sel = this.view.state.selection;
+		if (!text || !path || sel.ranges.length !== 1 || !takesWordEdits(this)) return false;
+		const c = wordCutFor(text, tie, inkClipboardMarker(), new Set(inlineInk.recordIds(path)));
+		if (!c) return false;
+		const { from, to } = sel.main, doc = this.view.state.doc;
+		const after = doc.sliceString(0, from) + text + doc.sliceString(to);
+		const ids = new Map(c.strokes.map((s) => [s.id, newStrokeId()] as const));
+		// The ink paste's scale (pasteInk): into a note whose ink is held at another font size, the strokes scale about the
+		// note origin by this note's size over the cut note's, so at the same editor font size they show the size they were.
+		// Either size unknown: 1. The records' note-space points (ref, probe) scale with them, so the ink keeps its offset
+		// from its word; layout is the editor's px, not note space, and stays.
+		const into = inlineInk.fontRefPx(path);
+		const k = c.fontRefPx !== null && into !== null && c.fontRefPx !== into ? into / c.fontRefPx : 1;
+		const byK = <P extends { x: number; y: number }>(p: P): P => (k === 1 ? p : { ...p, x: p.x * k, y: p.y * k });
+		const strokes = c.strokes.map((s) => {
+			const copy: InkStroke = { ...s, id: ids.get(s.id)!, points: s.points.map((p) => ({ ...p })), bbox: { ...s.bbox } };
+			delete copy.lineAnchor;
+			if (k !== 1) scaleStroke(copy, k);
+			return copy;
+		});
+		const steps: InkOp[] = c.records.map((r) => {
+			const kept: AttachmentRecord = { ...r };
+			delete kept.shown;
+			const record: AttachmentRecord = {
+				...kept, id: newId("att"), strokeIds: r.strokeIds.map((id) => ids.get(id) ?? id),
+				target: targetAt(after, from + r.target.from - c.from, from + r.target.to - c.from, r.target.kind),
+				ref: byK(r.ref),
+				probe: byK({ ...r.probe, id: ids.get(r.probe.id) ?? r.probe.id }),
+			};
+			return { type: "attach", path, id: record.id, before: null, after: record };
+		});
+		const add: InkOp = { type: "add", path, strokes };
+		try {
+			this.view.dispatch({
+				changes: { from, to, insert: text },
+				selection: { anchor: from + text.length },
+				effects: [add, ...steps].map((op) => inkEffect.of(this.stampInkIdentity(op))),
+				annotations: isolateHistory.of("full"),
+				userEvent: "input.paste",
+				scrollIntoView: true,
+			});
+		} catch (err) {
+			console.error("[handwriting] word paste dispatch failed", err);
+			return false;
+		}
+		keepWordCut({ ...c, minted: [...c.minted, ...strokes.map((s) => s.id)] });
+		return true;
 	}
 
 export function installInkOverlayClipboard(proto: InkOverlayPlugin): void {
@@ -366,5 +507,8 @@ export function installInkOverlayClipboard(proto: InkOverlayPlugin): void {
 		cutSelectedInk,
 		pasteInkHere,
 		deleteSelectedInk,
+		deleteTintedWord,
+		cutTintedWord,
+		pasteCutWord,
 	});
 }

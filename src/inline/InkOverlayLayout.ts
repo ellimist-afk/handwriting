@@ -17,6 +17,7 @@ import { backingScale, canvasLayerBox, fontZoomFactor, ownedEffectiveScale, rast
 import { scrollProbeExtent } from "./ScrollProbe";
 import { paperRowPx } from "./PaperPlan";
 import { installMethods } from "./InstallMethods";
+import { refreshPenOnlyGate } from "./PenOnlyTouch";
 import { CONTENT_ORIGIN_EPSILON, SCALE_EPSILON, bumpCanvasReallocs, inlineInk, type InkOverlayPlugin } from "./InkOverlay";
 
 declare module "./InkOverlay" {
@@ -75,7 +76,13 @@ declare module "./InkOverlay" {
 		if (this.container && !this.frame.locked) this.handleResize();
 	}
 
+	/** Resizes the overlay, then re-reads the note's pen only strips against the geometry just measured. */
 	function handleResize(this: InkOverlayPlugin): void {
+		resizeOverlay.call(this);
+		refreshPenOnlyGate(this);
+	}
+
+	function resizeOverlay(this: InkOverlayPlugin): void {
   if(this.deferPinchRaster())return;
 		this.restorePinchLayers();
   this.mobileTools?.refresh();
@@ -215,7 +222,11 @@ declare module "./InkOverlay" {
 			// The held column is the note's width times this ratio: asked again
 			// under the new one. Never with a stroke in flight (this branch is
 			// unlocked only): the first sync after the lift asks it.
-			if (fontMoved) this.applyColumnHold();
+			// Or the pane has its box back after the chrome was asked for without one.
+			if (fontMoved || this.columnChromeUnread) {
+				this.columnChromeUnread = false;
+				this.applyColumnHold();
+			}
 		} else if (rowMoved) {
 			// The row height moved under a stroke. The paper is not the stroke's frame, and the line height was
 			// recorded above, so no later update asks again. A font change re-plans the paper at the first camera sync

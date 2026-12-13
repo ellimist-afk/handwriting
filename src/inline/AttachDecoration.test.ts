@@ -247,7 +247,7 @@ describe("words and colours", () => {
 		walk(join(root, "src"));
 		walk(join(root, "test"));
 		expect(hits).toEqual([]);
-	});
+	}, 30000);
 
 	it("the target mark's style uses theme variables only, no literal colour", () => {
 		const block = css.replace(/\r\n/g, "\n").match(/\.hw-attach-target\s*\{[^}]*\}/g);

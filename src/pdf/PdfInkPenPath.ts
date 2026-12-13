@@ -14,6 +14,12 @@ import { strokeIdsBelow } from "../inline/InsertSpace";
 import { DEFAULT_PEN, HIGHLIGHTER_PEN } from "../ink/PenStyle";
 import { getInkColorHex } from "../ink/InkColor";
 import { getInkSizeMult, getInlineTool } from "../inline/InkOverlay";
+import { shapeSnapOn } from "../inline/InkOverlayToolState";
+import { SNAP_PREVIEW_CLASS, SnapPreview, SnapPreviewCanvas } from "../inline/SnapPreview";
+import { snapTry } from "../diag/SnapTryRow";
+import { withInkPage, withRawInk } from "../ink/InkTheme";
+import { MAX_OVERLAY_PX, OVERLAY_CLASS } from "./PdfInkBand";
+import { farWallSlide, wallSlide } from "../inline/LassoTransform";
 import { PenSample } from "../input/PointerRouter";
 import { newStrokeId } from "../ink/Stroke";
 import { splitStrokeByCircle, strokesHitByCircle } from "../ink/Eraser";
@@ -23,7 +29,7 @@ import { penContactIntent, tipMode } from "../inline/TipMode";
 import { PAN_EDGE_CLEAR, panBatchDelta, panEdgeContact, panScrollLimit, panScrollNext } from "./PanScroll";
 import { coalescedCount, recordPdfPanMove } from "./PdfPanTrace";
 import { pageAt, PageBox, toPagePoint } from "./PageMap";
-import { scrollerSizeOf } from "./PageBand";
+import { bandBacking, scrollerSizeOf } from "./PageBand";
 import { installMethods } from "../inline/InstallMethods";
 import { freshPdfTraceState, isTypingTarget, pdfPenWidth, pointerScale, type ReticleOutcome, type WetPair, type PdfInkController } from "./PdfInkController";
 import { tl } from "../i18n/tl";
@@ -42,11 +48,10 @@ declare module "./PdfInkController" {
 		opList(): readonly InkStroke[];
 		eraseAt(box: PageBox, scale: number, sample: PenSample, scroller: HTMLElement): void;
 		recordErase(id: string): void;
+		beginSnapPreview(sample: PenSample, ev: PointerEvent | undefined, box: PageBox): void;
+		clearSnapPreview(): void;
 	}
 }
-
-/** How far (screen px) a pen may wander and still be holding for a shape snap, as on a note. */
-export const SNAP_HOLD_PX = 4;
 
 	// ---- pen ----------------------------------------------------------------
 
@@ -216,10 +221,6 @@ export const SNAP_HOLD_PX = 4;
 		const strokePageEl = this.pageElement(scroller, box.pageNumber);
 		if (strokePageEl) this.attachPair(strokePageEl, box);
 		this.mouseStroke = ev?.pointerType === "mouse";
-		this.snapPen = ev?.pointerType === "pen";
-		this.snapMoveT = sample.timestamp;
-		this.snapMoveX = sample.x;
-		this.snapMoveY = sample.y;
 		// Under a pen the dot comes off at contact: the hand is at the nib
 		// and a dot under it reads as a smudge. Under a mouse the dot IS the
 		// nib, so it stays on and follows the ink instead.
@@ -285,6 +286,14 @@ export const SNAP_HOLD_PX = 4;
 		// missing (2026-08-30). Pan drags the viewer's own scroller;
 		// space is refused with the reason, because a pdf page cannot grow.
 		if (intent === "pan") {
+			// A pan moves the page on purpose, so it holds no settle for its
+			// lift: a pinch's settle still owed is dropped with no try, and the
+			// lift leaves the page where the pan put it. Held, that settle would
+			// scroll the pinch's anchor back under where the fingers were. Here
+			// and not above the grab test: the Pan tool on a held selection
+			// drags the selection, moves no page, and keeps the settle for its
+			// lift, as the lasso tool's grab does.
+			this.pinchBridge.forgetSettle();
 			this.clearSelection();
 			// THE ONE SCROLL READ OF THE WHOLE DRAG, taken here where it is off
 			// the move path and where `probe()` above has already forced layout
@@ -455,6 +464,91 @@ export const SNAP_HOLD_PX = 4;
 		// other's - without it the summary counted one more acceptance than it
 		// had samples and printed dedup -1.
 		this.penRaw([sample], ev);
+		this.beginSnapPreview(sample, ev, box);
+	}
+
+	/** Start the held shape (SnapPreview.ts) on this stroke's page, for a pen with Shape snap on. */
+	function beginSnapPreview(this: PdfInkController, sample: PenSample, ev: PointerEvent | undefined, box: PageBox): void {
+		this.clearSnapPreview();
+		this.snapSealed = false;
+		const builder = this.builder;
+		const frame = this.frame;
+		if (!shapeSnapOn || ev?.pointerType !== "pen" || !builder || !frame) return;
+		if (!Number.isFinite(frame.scale) || frame.scale <= 0) return;
+		const id = this.documentId();
+		const page = box.pageNumber;
+		const tool = getInlineTool();
+		const color = getInkColorHex(tool);
+		const size = getInkSizeMult(tool);
+		const scroller = frame.scroller;
+		const win = this.win;
+		// Our overlay class too: the viewer's canvas readers skip a page's canvases by it (PdfViewerProbe.ts).
+		this.snapCanvas ??= new SnapPreviewCanvas(`${SNAP_PREVIEW_CLASS} ${OVERLAY_CLASS}`);
+		// The page's backing and dark answer, read at the first show and kept for the stroke.
+		let look: { backing: number; dark: boolean | null } | null = null;
+		const walls = { right: box.widthPx / frame.scale, bottom: box.heightPx / frame.scale };
+		this.snapPreview = new SnapPreview({
+			clock: win,
+			// Not the builder or the frame: the lift lets go of both before it takes the shape. A new stroke or a reset clears it.
+			// A preview canvas the page's redraw took off fails it too.
+			valid: () => shapeSnapOn && this.documentId() === id && getInlineTool() === tool &&
+				getInkColorHex(tool) === color && getInkSizeMult(tool) === size && this.snapCanvas?.element?.isConnected !== false,
+			// What the lift's finish() will give, while the stroke does not grow.
+			snapshot: () => builder.snapshot(),
+			show: (stroke) => {
+				const pageEl = this.pageElement(scroller, page);
+				const cam = this.cameraFor(box);
+				if (!pageEl || !cam) return false;
+				// The backing capped for the whole page as the ink band caps its own.
+				look ??= {
+					backing: bandBacking(box.widthPx, box.heightPx, this.backingFor(pageEl, box)?.backing ?? (win.devicePixelRatio || 1), MAX_OVERLAY_PX),
+					dark: tool === "highlighter" ? null : this.wetOn(page)?.wet.pageDark?.() ?? null,
+				};
+				const { backing, dark } = look;
+				// Cut at the page's box, drawn as the page's ink lands (drawCommitted): as saved, or against the page's answer.
+				const draw = (): boolean => this.snapCanvas!.show(pageEl, cam, stroke, box.widthPx, box.heightPx, backing);
+				const drawn = dark === null ? withRawInk(draw) : withInkPage(dark, draw);
+				// Placed by its left and top alone, so a page laid out right to left shows it where it lands.
+				if (drawn) this.snapCanvas!.element?.setCssProps({ right: "auto", bottom: "auto" });
+				return drawn;
+			},
+			hide: () => this.snapCanvas?.clear(),
+			// Each sample's page point, as penRaw maps it: the drag measures size and turn in the page's own units.
+			world: (x, y) => toPagePoint(box, frame.scale, x + scroller.scrollLeft, y + scroller.scrollTop)!,
+			ended: () => {
+				if (this.builder === builder) this.snapSealed = true;
+			},
+			frame: { request: (draw) => win.requestAnimationFrame(() => draw()), cancel: (handle) => win.cancelAnimationFrame(handle) },
+			// The page's right and bottom edges in its own units: a drag never carries the shape off its page.
+			walls,
+			// No scale: a PDF's samples are screen px at every zoom, so the hold's slack is 4 screen px as it is on a note.
+		}, (stroke, dwell) => insidePage(snapTry(stroke, dwell, "pdf pen"), walls));
+		this.snapPreview.start(sample.x, sample.y);
+	}
+
+	/** An empty box at the page's origin: slid against it, each wall is the page's own edge. */
+	const PAGE_ORIGIN = { x: 0, y: 0, width: 0, height: 0 };
+
+	/** The first fit slid whole onto the page, right and bottom first so top and left win, as a drag slides it. */
+	function insidePage(fit: InkStroke | null, walls: { right: number; bottom: number }): InkStroke | null {
+		if (!fit) return null;
+		const far = farWallSlide(PAGE_ORIGIN, fit.bbox, walls.right, walls.bottom);
+		const inside = far.x === 0 && far.y === 0 ? fit : slid(fit, far.x, far.y);
+		const near = wallSlide(PAGE_ORIGIN, inside.bbox);
+		return near.x === 0 && near.y === 0 ? inside : slid(inside, near.x, near.y);
+	}
+
+	/** The stroke moved by (dx, dy), its box with it. */
+	function slid(stroke: InkStroke, dx: number, dy: number): InkStroke {
+		const points = stroke.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+		return { ...stroke, points, bbox: { ...stroke.bbox, x: stroke.bbox.x + dx, y: stroke.bbox.y + dy } };
+	}
+
+	/** Drop the held shape and its canvas. */
+	function clearSnapPreview(this: PdfInkController): void {
+		this.snapPreview?.clear();
+		this.snapPreview = null;
+		this.snapCanvas?.clear();
 	}
 
 	function penRaw(this: PdfInkController, samples: PenSample[], ev?: PointerEvent): void {
@@ -621,6 +715,15 @@ export const SNAP_HOLD_PX = 4;
 		if (!builder) return;
 		const t0 = performance.now();
 		if (ev) this.metrics.recordEvent("raw", samples.length, t0 - ev.timeStamp, true);
+		// A shape shows: the newest sample drags it and the stroke stops; once taken off, the rest of the contact is not ink.
+		const newest = samples[samples.length - 1];
+		const held = newest !== undefined && this.snapPreview?.holding === true && this.snapPreview.move(newest.x, newest.y);
+		if (newest && (held || this.snapSealed)) {
+			if (this.cursorEl) this.showCursor(newest);
+			this.wetOn(box.pageNumber)?.tail.clear();
+			if (diagOn) this.traceRawBatch(held ? "snap" : "snap-sealed", samples.length, ev, "reticle=n/a");
+			return;
+		}
 		let accepted = 0;
 		// Only a mouse stroke ever calls the reticle in this loop (below) -
 		// a pen's hand covers the dot, so `penDown` hid it for the gesture
@@ -628,12 +731,8 @@ export const SNAP_HOLD_PX = 4;
 		// pen draw, which is a real, honest outcome and not a skip.
 		let lastDrawOutcome: ReticleOutcome | null = null;
 		for (const s of samples) {
-			// The hold a shape snap asks for, in sample px: screen px at every zoom.
-			if (Math.hypot(s.x - this.snapMoveX, s.y - this.snapMoveY) > SNAP_HOLD_PX) {
-				this.snapMoveT = s.timestamp;
-				this.snapMoveX = s.x;
-				this.snapMoveY = s.y;
-			}
+			// The hold the shape asks for, in sample px: screen px at every zoom.
+			this.snapPreview?.move(s.x, s.y);
 			const content = this.toContent(s, scroller);
 			// Converted against the STROKE'S page, whatever page the sample is
 			// over now. A descender that runs past the page edge belongs to the
@@ -1019,5 +1118,7 @@ export function installPdfInkPenPath(proto: PdfInkController): void {
 		opList,
 		eraseAt,
 		recordErase,
+		beginSnapPreview,
+		clearSnapPreview,
 	});
 }

@@ -2,7 +2,7 @@ import { EditorState, StateEffect, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { inlineInk, inkOverlayExtension, overlayForPath } from "../../src/inline/InkOverlay";
 import { setDiagnosticsEnabled } from "../../src/diag/DiagSwitch";
-import { captureInlinePenTrace } from "../../src/inline/InlinePenRouter";
+import { captureInlinePenTrace, InlinePenRouter } from "../../src/inline/InlinePenRouter";
 import { setPenInk } from "../../src/inline/PenInk";
 import { setKeyboardFocus } from "../../src/inline/InlineFocus";
 import { installObsidianDom } from "./obsidianDom";
@@ -43,4 +43,6 @@ async function recycleOverlay(){view.dispatch({effects:StateEffect.reconfigure.o
 async function askForKeyboard(){setKeyboardFocus(view,true);await settle();return snap();}
 /** CodeMirror rewrites the content element's attributes when its attribute facet changes. */
 async function syncAttributes(){view.dispatch({effects:StateEffect.appendConfig.of(EditorView.contentAttributes.of({"data-probe":"1"}))});await settle();return snap();}
-(window as any).penTapFocus={setup,snap,settle,askForKeyboard,syncAttributes,recycleOverlay,capture:()=>captureInlinePenTrace({})};
+/** Waits, frame by frame, until the palm gate the keyboard hold asks would let a new touch land in this editor; returns the ms waited. */
+async function palmGateOpen(){const t0=performance.now();while(InlinePenRouter.rootGateBlocksNewTouch(view.dom,performance.now())){if(performance.now()-t0>5000)throw Error("palm gate still closed after 5 s");await new Promise<void>(r=>requestAnimationFrame(()=>r()));}return performance.now()-t0;}
+(window as any).penTapFocus={setup,snap,settle,askForKeyboard,syncAttributes,recycleOverlay,palmGateOpen,capture:()=>captureInlinePenTrace({})};

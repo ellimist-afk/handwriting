@@ -16,13 +16,25 @@ import { surfaceExtents } from "./SurfaceExtent";
 import { paperPlan, type PaperPlan } from "./PaperPlan";
 import { copyPreviewPaperBackground, foldIntoPitch, fractionOf, previewPaperCopyable, previewPaperPhase, previewPaperPitch, type PreviewPaperEnd, type PreviewPaperSource } from "./PaperPan";
 import { scrollProbeExtent } from "./ScrollProbe";
-import { PAGE_GUIDE_DASH_SCREEN_PX, pageGuideOutline } from "./PageGuides";
+import { PAGE_GUIDE_DASH_SCREEN_PX, PageGuideFrame, pageGuideFrameNow } from "./PageGuides";
 
 /** The guides' box, and its own class while a preview lives (styles.css blanks it under that class). */
 const PAGE_GUIDES_CLASS = "handwriting-page-guides";
 const PAGE_GUIDES_PREVIEWING = "handwriting-page-guides-previewing";
 /** The outline's right edge lies past the box, which stops at the area's edge: no right line. */
 const PAGE_GUIDES_OPEN = "handwriting-page-guides-open";
+/** Each overlay's guide box height, layout px: its pages times its pitch. */
+const guideTalls = new WeakMap<InkOverlayPlugin, number>();
+/** Each overlay's scroller client size, layout px, and painted scale at the last guides sync. */
+const guidePanes = new WeakMap<InkOverlayPlugin, { cw: number; ch: number; k: number }>();
+/** The note's ink as each overlay's last guide sync read it. */
+interface GuideInk {
+	path: string | null;
+	strokes: readonly InkStroke[] | null;
+	generation: number;
+	shownMoves: number;
+}
+const guideInks = new WeakMap<InkOverlayPlugin, GuideInk>();
 import { PAN_MIN_VISIBLE_PX, PAN_FIT_SLACK_PX, OVERSCROLL_BOUNCE_MS, PAPER_PROPERTIES, committedFloorFor, inkLookKey, inlineInk, type RasterCamera, standInFactorFits, type InkOverlayPlugin } from "./InkOverlay";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
 
@@ -55,6 +67,9 @@ interface HeldRaster {
 	penTiles: HeldTile[];
 	hlTiles: HeldTile[];
 	hlWrap: HTMLElement | null;
+	/** The ink layer's translate at the last write, layer px. */
+	lastX: number;
+	lastY: number;
 }
 
 declare module "./InkOverlay" {
@@ -73,6 +88,7 @@ declare module "./InkOverlay" {
 		syncGridPaperBox(): void;
 		removeGridPaperBox(): void;
 		syncPageGuideBox(): void;
+		followPageGuideInk(): void;
 		writePageGuidePan(): void;
 		removePageGuideBox(): void;
 		markPageGuidesPreview(on: boolean): void;
@@ -100,6 +116,7 @@ declare module "./InkOverlay" {
 		heldRasterSource(path: string, cam: RasterCamera, strokes: readonly InkStroke[]): { src: HeldRaster["src"]; f: number; offX: number; offY: number; count: number; generation: number; shownMoves: number; world: BBox; clip: boolean } | null;
 		placeHeldRasterCanvases(h: HeldRaster): void;
 		writeHeldRaster(x: number, y: number): void;
+		followHeldScroll(): void;
 		landHeldRaster(deferred: boolean): void;
 		takeDownHeldRaster(): void;
 	}
@@ -108,6 +125,9 @@ declare module "./InkOverlay" {
 	/** Snapshot only at existing geometry reads, never for each pointer event. */
 	function refreshPinchConstraint(this: InkOverlayPlugin, columnLocal: number | null, contentTopLocal: number | null): void {
 		const constraint = this.pinchAnchor?.constraint, layout = this.viewportLayout, origin = this.previewHostOrigin;
+		// The held picture sits outside the scroller: it follows the scroll read here, on clean layout, not the scroll at put-up.
+		const held = this.heldRaster, sd = this.view?.scrollDOM;
+		if (held && sd) held.scroll = { x: sd.scrollLeft, y: sd.scrollTop };
 		if (!constraint) return;
 		constraint.geometry = null;
 		if (!layout || !origin?.valid || !this.panSizer()) return;
@@ -318,6 +338,8 @@ declare module "./InkOverlay" {
 	 * none when they do not, no read; zero removes them.
 	 */
 	function writePaperPan(this: InkOverlayPlugin): void {
+		// The guides' box takes the paper's own shifts here, first.
+		this.writePageGuidePan();
 		const scroller = this.view?.scrollDOM;
 		if (!scroller?.style) return;
 		const k = this.cssScale;
@@ -519,23 +541,20 @@ declare module "./InkOverlay" {
 		return { w: Math.max(scroller.clientWidth, contentW, grantedW), h: Math.max(scroller.clientHeight, contentH, grantedH) };
 	}
 
+	/** The printed page for the note on screen: its strokes as shown at the font zoom, and its last line's foot. */
+	function guideFrameOf(o: InkOverlayPlugin, column: number): PageGuideFrame | null {
+		const path = o.filePath();
+		const strokes = path ? o.noteStrokes(path) : [];
+		const foot = o.view.lineBlockAt(o.view.state.doc.length).bottom;
+		return pageGuideFrameNow(column, strokes, Number.isFinite(o.fontZoom) && o.fontZoom > 0 ? o.fontZoom : 1, foot);
+	}
+
 	/**
 	 * THE PAGE GUIDES' BOX, made, sized or taken away. Infinite Canvas on, with the text column and its left edge
-	 * measured: a faint dashed page outline (PageGuides.ts) on every paper, at every zoom. The box IS the outline: its
-	 * left at the column's left edge (the origin the paper's vertical rules are planned from), one page wide at the
-	 * export's scale; its background layers draw the side lines at its two edges and the page ends between them
-	 * (styles.css), so no line reaches past it. The column's left edge not yet measured: no box, never a line at 0.
-	 *
-	 * SCREEN ONLY AND INERT: absolutely placed behind the text (z-index -1, no pointer events), as tall as the grid box
-	 * from the content and the grant, and never past the area's right edge, so it adds no scroll room: an outline wider
-	 * than the area is cut there and its right line, past the box, is not drawn. Its top is the note origin the paper's
-	 * phase is planned from, so page 1 starts where the note does and no line sits at its top edge. It draws, clips and
-	 * moves nothing, and the print path never reads it.
-	 *
-	 * QUIET WHILE A PREVIEW LIVES: the stylesheet blanks it under its own previewing class (markPageGuidesPreview), set
-	 * and cleared where the preview paper begins and ends, so it goes quiet on paper `none` too, where the scroller's
-	 * class never comes on; it paints again at the settle. A box made while a preview lives takes the class at once.
-	 * Not called on a preview frame: like the grid box, it reads and writes nothing there.
+	 * measured: a faint dashed page outline (PageGuides.ts) on every paper, at every zoom. The box IS the outline: the
+	 * printed page the export decides on (`pageGuideFrame`), its left edge out from the column's by the print's padding
+	 * and any reach, one page wide at the export's zoom; its background layers draw the side lines at its two edges and
+	 * the page ends between them (styles.css), so no line reaches past it. The column's left edge not yet measured: no box.
 	 *
 	 * After the grid box in the scroller, before the content: both are behind the text, and the guides paint over the
 	 * grid's vertical rules rather than under them.
@@ -544,11 +563,12 @@ declare module "./InkOverlay" {
 		const scroller = this.view?.scrollDOM;
 		if (!scroller?.isConnected) { this.removePageGuideBox(); return; }
 		if (this.pinchPreview || !this.winRef?.getComputedStyle) return;
+		guideInks.set(this, guideInkOf(this));
 		const column = this.viewportLayout?.columnBox ?? 0;
-		const outline = this.canvasMode && column > 0 ? pageGuideOutline(column) : null;
-		const pitch = outline?.pitch ?? Number.NaN, pageW = outline?.width ?? Number.NaN;
+		const frame = this.canvasMode && column > 0 ? guideFrameOf(this, column) : null;
+		const pitch = frame?.pitch ?? Number.NaN, pageW = frame?.width ?? Number.NaN;
 		const left = this.paperOriginLeft;
-		if (!(pitch > 0) || !(pageW > 0) || left === null || !Number.isFinite(left)) { this.removePageGuideBox(); return; }
+		if (!frame || !(pitch > 0) || !(pageW > 0) || left === null || !Number.isFinite(left)) { this.removePageGuideBox(); return; }
 		if (!this.pageGuideBox) {
 			if (this.winRef.getComputedStyle(scroller).position === "static") {
 				scroller.setCssStyles({ position: "relative" });
@@ -563,56 +583,110 @@ declare module "./InkOverlay" {
 		}
 		const { w, h } = paperBoxArea(this, scroller);
 		const origin = this.paperOriginLayout;
-		const top = origin !== null && Number.isFinite(origin) && origin > 0 ? origin : 0;
+		const top = Math.round(((origin !== null && Number.isFinite(origin) && origin > 0 ? origin : 0) + frame.top) * 1000) / 1000;
 		const px = Math.round(pitch * 1000) / 1000;
-		// The outline: from the column's left edge, one page wide. Its width, height and cut are the pan write's, below.
-		const x = Math.max(0, Math.round(left * 1000) / 1000);
+		// The outline: the printed page's edges, one page wide. Its width, height and cut are the pan write's, below.
+		const x = Math.round((left + frame.left) * 1000) / 1000;
 		const full = Math.round(pageW * 1000) / 1000;
 		this.pageGuideArea = { x, full, w, top, h };
+		guideTalls.set(this, Math.floor(frame.pages * pitch * 1000) / 1000);
+		guidePanes.set(this, { cw: scroller.clientWidth, ch: scroller.clientHeight, k: this.cssScale });
 		// The dash and the gap are screen px at every zoom: the box lives inside the scaled host, so each is 4 over the
-		// painted scale in layout px. Written here, at rest, never on a preview frame (the box is blank there).
+		// painted scale in layout px. Written here, at rest, never on a preview frame (there the dash scales with the page).
 		const k = this.cssScale;
 		const dash = Math.round((PAGE_GUIDE_DASH_SCREEN_PX / (Number.isFinite(k) && k > 0 ? k : 1)) * 1000) / 1000;
-		const key = `${x},${top},${px},${dash}`;
+		const pages = Number.isFinite(frame.pages) && frame.pages >= 1 ? Math.floor(frame.pages) : 1;
+		const key = `${x},${top},${px},${dash},${pages}`;
 		if (key !== this.pageGuideBoxKey) {
 			this.pageGuideBoxKey = key;
 			this.pageGuideBox.setCssStyles({ left: `${x}px`, top: `${top}px` });
 			this.pageGuideBox.style.setProperty("--handwriting-page-guide-pitch", `${px}px`);
 			this.pageGuideBox.style.setProperty("--handwriting-page-guide-dash", `${dash}px`);
 			this.pageGuideBox.style.setProperty("--handwriting-page-guide-gap", `${dash}px`);
+			const lines = guideLines(pages);
+			this.pageGuideBox.style.setProperty("--handwriting-page-guide-lines-image", lines.image);
+			this.pageGuideBox.style.setProperty("--handwriting-page-guide-lines-size", lines.size);
+			this.pageGuideBox.style.setProperty("--handwriting-page-guide-lines-position", lines.position);
+			this.pageGuideBox.style.setProperty("--handwriting-page-guide-preview-image", GUIDE_PREVIEW_LOOK.image);
+			this.pageGuideBox.style.setProperty("--handwriting-page-guide-preview-size", GUIDE_PREVIEW_LOOK.size);
+			this.pageGuideBox.style.setProperty("--handwriting-page-guide-preview-position", GUIDE_PREVIEW_LOOK.position);
 		}
 		// A box made or re-sized under a standing pan carries the pan, and the cut it needs, at once.
 		this.writePageGuidePan();
 	}
 
+	/** The preview look's three lists (styles.css, the previewing rule): the side lines, then the line list by reference. */
+	const GUIDE_PREVIEW_LOOK = {
+		image: "var(--handwriting-page-guide-side), var(--handwriting-page-guide-right), var(--handwriting-page-guide-lines-image)",
+		size: "var(--handwriting-paper-rule, 1px) 100%, var(--handwriting-paper-rule, 1px) 100%, var(--handwriting-page-guide-lines-size)",
+		position: "left top, right top, var(--handwriting-page-guide-lines-position)",
+	};
+
+	/** The line list for a box of `pages` pages, both looks: the top, then a page end per page, each a rule tall. */
+	function guideLines(pages: number): { image: string; size: string; position: string } {
+		const rule = "var(--handwriting-paper-rule, 1px)";
+		const image = ["var(--handwriting-page-guide-end)"];
+		const size = [`100% ${rule}`];
+		const position = ["left top"];
+		for (let n = 1; n <= pages; n++) {
+			image.push("var(--handwriting-page-guide-end)");
+			size.push(`100% ${rule}`);
+			position.push(`left calc(${n} * var(--handwriting-page-guide-pitch, 979.2px) - ${rule})`);
+		}
+		return { image: image.join(", "), size: size.join(", "), position: position.join(", ") };
+	}
+
+	/** The note's ink now: the store's list, its edit count and this pane's group moves. */
+	function guideInkOf(o: InkOverlayPlugin): GuideInk {
+		const path = o.filePath();
+		return path
+			? { path, strokes: inlineInk.strokes(path), generation: inlineInk.generation(path), shownMoves: o.shownMoves }
+			: { path: null, strokes: null, generation: -1, shownMoves: o.shownMoves };
+	}
+
+	/** The guides sync again when the note's ink changed since their last sync. */
+	function followPageGuideInk(this: InkOverlayPlugin): void {
+		if (!this.canvasMode && !this.pageGuideBox) return;
+		const seen = guideInks.get(this), now = guideInkOf(this);
+		if (seen && seen.path === now.path && seen.generation === now.generation && seen.shownMoves === now.shownMoves && sameList(seen.strokes, now.strokes)) return;
+		this.syncPageGuideBox();
+	}
+
+	/** The same strokes in the same order: a list read again while a reload is out is a new array of the same strokes. */
+	function sameList(a: readonly InkStroke[] | null, b: readonly InkStroke[] | null): boolean {
+		if (a === b) return true;
+		if (!a || !b || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+		return true;
+	}
+
 	/**
-	 * THE GUIDES' BOX FOLLOWS THE PAN. The box is placed from the unpanned origin; the text moves by the sizer's
-	 * translate (writeViewportPan), so the box takes the same translate, the same numbers and the same string, "" at no
-	 * pan. Called from writeViewportPan on every pan write, from the preview's end where the box paints again, and from
-	 * syncPageGuideBox; not from the paper's write, which folds the pan and skips while a preview paper is up.
-	 *
 	 * NO SCROLL ROOM: a transformed child counts toward the scroller's scrollable overflow, so the box is cut by the pan
 	 * it carries: its right edge after the translate stays at the area's right edge or inside it, and its bottom at the
 	 * area's bottom, at either sign: a pan up or left grows the box by the pan, so the lines reach the area's edges in
 	 * the band the pan shows. Cut on the right, the right line lies past the box and is not drawn. A pan up or left
 	 * moves the box past the scroller's origin, which is not scroll room.
-	 *
-	 * No read, ever: the area is the one the last sync measured. Each of the transform, the size and the cut is written
-	 * only when it changes. Nothing while the box is blank under its previewing class, and nothing with no box.
 	 */
 	function writePageGuidePan(this: InkOverlayPlugin): void {
 		const box = this.pageGuideBox, area = this.pageGuideArea;
-		if (!box?.style || !area || this.pageGuidesPreviewing) return;
+		if (!box?.style || !area) return;
 		const k = this.cssScale;
 		const s = Number.isFinite(k) && k > 0 ? 1 / k : 0;
-		const tx = this.panX() * s, ty = this.panY() * s;
+		// The box takes the pan plus the paper's own two shifts: the column drift and the rewrap.
+		const drift = Number.isFinite(this.paperColumnDrift) ? this.paperColumnDrift : 0;
+		const rewrap = Number.isFinite(this.paperRewrapY) ? this.paperRewrapY : 0;
+		const tx = (this.panX() + drift) * s, ty = this.panY() * s + rewrap;
 		const transform = tx === 0 && ty === 0 ? "" : `translate(${tx}px,${ty}px)`;
+		// A zoom out's preview reach: the pane's client size at the sync, scaled to this frame, at least the rest area.
+		const pane = guidePanes.get(this);
+		const grow = pane && Number.isFinite(pane.k) && pane.k > 0 && s > 0 ? pane.k * s : 1;
+		const areaW = pane ? Math.max(area.w, pane.cw * grow) : area.w, areaH = pane ? Math.max(area.h, pane.ch * grow) : area.h;
 		// The signed pan: at a pan up or left (the canvas's common rest) the box grows by it, so its far edges after the
 		// translate still land on the area's. Floored to the 0.001, never rounded up past the edge.
-		const cut = Math.min(area.full, Math.floor((area.w - area.x - tx) * 1000) / 1000);
+		const cut = Math.min(area.full, Math.floor((areaW - area.x - tx) * 1000) / 1000);
 		const open = cut < area.full;
 		const width = `${Math.max(0, cut)}px`;
-		const height = `${Math.max(0, Math.floor((area.h - area.top - ty) * 1000) / 1000)}px`;
+		const height = `${Math.max(0, Math.min(guideTalls.get(this) ?? Number.POSITIVE_INFINITY, Math.floor((areaH - area.top - ty) * 1000) / 1000))}px`;
 		const last = this.pageGuidePanWritten;
 		if (last?.transform !== transform) box.style.transform = transform;
 		if (last?.width !== width || last.height !== height) box.setCssStyles({ width, height });
@@ -620,12 +694,7 @@ declare module "./InkOverlay" {
 		this.pageGuidePanWritten = { transform, width, height, open };
 	}
 
-	/**
-	 * The guides' own previewing class, on or off: written only when it changes. Kept as state too, so a box made while a
-	 * preview lives starts quiet, and the box going and coming leaves the preview's word standing. Off, the box takes the
-	 * pan in force: a pan written while it was blank (the live pinch frame, a settle that writes the paper only) is not
-	 * on it yet.
-	 */
+	/** The guides' own previewing class, on or off: written only when it changes. */
 	function markPageGuidesPreview(this: InkOverlayPlugin, on: boolean): void {
 		if (this.pageGuidesPreviewing === on) return;
 		this.pageGuidesPreviewing = on;
@@ -640,6 +709,7 @@ declare module "./InkOverlay" {
 		this.pageGuideBox = null;
 		this.pageGuideBoxKey = null;
 		this.pageGuideArea = null;
+		guideTalls.delete(this);
 		this.pageGuidePanWritten = null;
 	}
 
@@ -1006,7 +1076,7 @@ declare module "./InkOverlay" {
 			src: pick.src, f: pick.f, path, count: pick.count, generation: pick.generation, shownMoves: pick.shownMoves, inner,
 			scroll: { x: scroller.scrollLeft, y: scroller.scrollTop },
 			offX: pick.offX, offY: pick.offY, rasterScale: this.pinchAnchor?.fromScale ?? Number.NaN, box: "", transform: "", hidden: [],
-			penTiles: [], hlTiles: [], hlWrap: null,
+			penTiles: [], hlTiles: [], hlWrap: null, lastX: 0, lastY: 0,
 		};
 		// Attached ink in its stacking place: the groups the picture's world rect meets, from their current sprites (heldTiles). The
 		// raster holds free ink only; without the tiles the wash paints over attached pen and a group off the start view pops in.
@@ -1034,7 +1104,9 @@ declare module "./InkOverlay" {
 		inner.appendChild(h.src.pen);
 		for (const t of h.penTiles) inner.appendChild(t.c);
 		this.heldRaster = h;
-		this.writeHeldRaster(0, 0);
+		// The ink layer's translate as this frame wrote it: on a frame whose pan stands nothing writes it after the put-up.
+		const lx = this.inkLayerX(), ly = this.inkLayerY();
+		this.writeHeldRaster(Number.isFinite(lx) ? lx : 0, Number.isFinite(ly) ? ly : 0);
 		// The first write takes the raster down when the store no longer counts what the layer paints (a drag snapshot lifts strokes
 		// out): nothing is put up then, and the pane's canvases stay shown.
 		if (this.heldRaster !== h) return;
@@ -1150,10 +1222,15 @@ declare module "./InkOverlay" {
 			this.shownMoves !== h.shownMoves) { this.takeDownHeldRaster(); return; }
 		const committed = this.committedCanvas;
 		if (committed.style.transform !== h.transform || `${committed.style.width} ${committed.style.height}` !== h.box) this.placeHeldRasterCanvases(h);
-		const band = this.container ? bandPlace(this.container) : null;
-		if (!band) { this.takeDownHeldRaster(); return; }
-		const t = `translate(${band.x - h.scroll.x + x}px,${band.y - h.scroll.y + y}px)`;
-		if (h.inner.style.transform !== t) h.inner.style.transform = t;
+		h.lastX = x;
+		h.lastY = y;
+		if (!writeHeldTranslate(this.container, h)) this.takeDownHeldRaster();
+	}
+
+	/** The held picture to the scroll refreshPinchConstraint read, one style write when it moved. Called after the frame's last scroll read. */
+	function followHeldScroll(this: InkOverlayPlugin): void {
+		const h = this.heldRaster;
+		if (h) writeHeldTranslate(this.container, h);
 	}
 
 	/** A whole paint of the committed layer: once it really painted (not deferred to the queued frame) with no preview live, the pane's canvases show it. */
@@ -1174,6 +1251,15 @@ declare module "./InkOverlay" {
 		for (const t of [...h.penTiles, ...h.hlTiles]) t.c.remove();
 		h.hlWrap?.remove();
 	}
+
+/** The held picture's translate: the band's place less the held scroll, plus the ink layer's last translate. False with no band. */
+function writeHeldTranslate(container: HTMLElement | null, h: HeldRaster): boolean {
+	const band = container ? bandPlace(container) : null;
+	if (!band) return false;
+	const t = `translate(${band.x - h.scroll.x + h.lastX}px,${band.y - h.scroll.y + h.lastY}px)`;
+	if (h.inner.style.transform !== t) h.inner.style.transform = t;
+	return true;
+}
 
 /** The container's place in the scroller from its own style (bandPlacement: whole px in left and top, the fraction in a translate). No layout read. */
 function bandPlace(container: HTMLElement): { x: number; y: number } | null {
@@ -1216,6 +1302,7 @@ export function installPaperPinch(proto: InkOverlayPlugin): void {
 		syncGridPaperBox,
 		removeGridPaperBox,
 		syncPageGuideBox,
+		followPageGuideInk,
 		writePageGuidePan,
 		removePageGuideBox,
 		markPageGuidesPreview,
@@ -1240,6 +1327,7 @@ export function installPaperPinch(proto: InkOverlayPlugin): void {
 		heldRasterSource,
 		placeHeldRasterCanvases,
 		writeHeldRaster,
+		followHeldScroll,
 		landHeldRaster,
 		takeDownHeldRaster,
 	});

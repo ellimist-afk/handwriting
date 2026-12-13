@@ -4,16 +4,17 @@
  * installed on its prototype when InkOverlay.ts loads.
  */
 import { isolateHistory } from "@codemirror/commands";
-import { BBox, InkStroke, type InkTool } from "../ink/Stroke";
+import { BBox, InkStroke, type InkPoint, type InkTool } from "../ink/Stroke";
 import { recolourHex, recolourStands } from "../ink/InkRecolour";
 import { inkApplied, inkEffect, InkOp } from "./InkHistory";
 import { applyAttachOp } from "./AttachFollow";
-import type { AttachmentData, AttachStep } from "./InkAttachments";
+import { isOpaqueAttachment, type AttachmentData, type AttachStep } from "./InkAttachments";
 import { notifyInkChanged } from "./InkEvents";
 import { StrokeIndex } from "../ink/StrokeIndex";
 import { scrollProbeSchedule } from "./ScrollProbe";
 import { installMethods } from "./InstallMethods";
 import { inlineInk, instances, type InkOverlayPlugin } from "./InkOverlay";
+import { cutSource } from "./InlineInkStoreCommit";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -35,17 +36,143 @@ declare module "./InkOverlay" {
  * the same array to the inverse and back, so the redo of that undo finds it here and puts
  * back only those strokes: a stroke the undo did not take (another pane, or another device
  * through a sync adoption, removed or erased it first) does not come back over what is there.
+ * Each id keeps the index it was taken from.
  */
-const removedByHistory = new WeakMap<readonly InkStroke[], ReadonlySet<string>>();
+const removedByHistory = new WeakMap<readonly InkStroke[], ReadonlyMap<string, number>>();
+
+/** How far moves that are no edit of a stroke (carryLeftAs) took it, summed. */
+interface Carried { readonly dx: number; readonly dy: number }
+const NOT_CARRIED: Carried = { dx: 0, dy: 0 };
+
+/** Per note record, each stroke's carried sum. */
+const carriedOf = new WeakMap<object, Map<string, Carried>>();
+const carriedNow = (path: string, id: string): Carried => {
+	const rec = inlineInk.byPath.get(path);
+	return (rec && carriedOf.get(rec)?.get(id)) ?? NOT_CARRIED;
+};
+
+/** A move of stored points that is no edit (the page id write's hold): the steps that recorded these strokes follow it. */
+export function carryLeftAs(path: string, ids: readonly string[], dx: number, dy: number): void {
+	const rec = inlineInk.byPath.get(path);
+	if (!rec) return;
+	let map = carriedOf.get(rec);
+	if (!map) carriedOf.set(rec, (map = new Map<string, Carried>()));
+	for (const id of ids) {
+		const c = map.get(id) ?? NOT_CARRIED;
+		map.set(id, { dx: c.dx + dx, dy: c.dy + dy });
+	}
+}
+
+/** A stroke's place, shape and look as a step left it, with its carried sum then. */
+type StrokeLook = Readonly<Pick<InkStroke, "tool" | "color" | "width" | "widthMode" | "pressureProfile" | "pressureSensitivity" | "gen" | "device" | "page">> & {
+	readonly points: readonly InkPoint[];
+	readonly carried: Carried;
+};
+const lookOf = (path: string, s: InkStroke): StrokeLook => ({ tool: s.tool, color: s.color, width: s.width, widthMode: s.widthMode,
+	pressureProfile: s.pressureProfile, pressureSensitivity: s.pressureSensitivity, gen: s.gen, device: s.device, page: s.page,
+	points: s.points.map((p) => ({ ...p })), carried: carriedNow(path, s.id) });
+
+/** Each replace step's strokes as recorded, by the op's stroke array; its inverse shares the arrays. */
+const leftAs = new WeakMap<readonly InkStroke[], readonly StrokeLook[]>();
+/** Each replace step's strokes that were attached groups' members as it left them, by the op's stroke array. */
+const membersAs = new WeakMap<readonly InkStroke[], ReadonlySet<string>>();
+
+/** Within half the file's last kept digit. */
+const near = (a: number, b: number, places: number): boolean => Math.abs(a - b) <= 0.5 * 10 ** -places + 1e-9;
+/** `now` against `was` moved by (dx, dy). */
+const sameLook = (now: InkStroke, was: StrokeLook, dx: number, dy: number): boolean =>
+	now.tool === was.tool && now.color === was.color && near(now.width, was.width, 3) && now.widthMode === was.widthMode &&
+	now.pressureProfile === was.pressureProfile && now.pressureSensitivity === was.pressureSensitivity && now.gen === was.gen &&
+	now.device === was.device && now.page === was.page && now.points.length === was.points.length &&
+	now.points.every((p, i) => {
+		const q = was.points[i]!;
+		return near(p.x, q.x + dx, 2) && near(p.y, q.y + dy, 2) && near(p.pressure, q.pressure, 3) && near(p.t, q.t, 0);
+	});
+
+/** How far carried moves took `now` since the step, where it stands as the step left it; else null. */
+function carriedSince(path: string, now: InkStroke | undefined, was: StrokeLook): Carried | null {
+	if (now === undefined) return null;
+	const c = carriedNow(path, now.id), dx = c.dx - was.carried.dx, dy = c.dy - was.carried.dy;
+	return sameLook(now, was, dx, dy) ? { dx, dy } : null;
+}
+
+/** Each id of a replace's strokes to its stroke group's carried move since the step. */
+type CarryPlan = ReadonlyMap<string, Carried>;
+const sameCarry = (a: Carried, b: Carried): boolean => near(a.dx, b.dx, 2) && near(a.dy, b.dy, 2);
+
+/** A replace's stroke groups: a cut piece with the stroke it was cut from; strokes no cut links share one group (null). */
+function strokeGroups(path: string, op: Extract<InkOp, { type: "replace" }>): (id: string) => string | null {
+	const rec = inlineInk.byPath.get(path);
+	const up = new Map([...op.removed, ...op.inserted].map((s) => [s.id, s.id] as const));
+	const top = (id: string): string => {
+		let g = id;
+		while (up.get(g) !== g) g = up.get(g)!;
+		return g;
+	};
+	for (const id of [...up.keys()]) {
+		const src = rec ? cutSource(rec, id) : undefined;
+		if (src !== undefined && up.has(src)) up.set(top(id), top(src));
+	}
+	const size = new Map<string, number>();
+	for (const id of up.keys()) size.set(top(id), (size.get(top(id)) ?? 0) + 1);
+	return (id) => (size.get(top(id))! > 1 ? top(id) : null);
+}
+
+/** Per stroke group, the carried move every stroke the replace takes in it got since the step; null when one is gone, changed, or carried apart. */
+function replaceCarry(path: string, op: Extract<InkOp, { type: "replace" }>): CarryPlan | null {
+	if (!inlineInk.holdsAll(path, op.removed.map((st) => st.id))) return null;
+	const was = leftAs.get(op.removed) ?? op.removed.map((s) => lookOf(path, s));
+	const byId = new Map((inlineInk.byPath.get(path)?.strokes ?? []).map((s) => [s.id, s] as const));
+	const groupOf = strokeGroups(path, op), carry = new Map<string | null, Carried>();
+	for (let i = 0; i < op.removed.length; i++) {
+		const c = carriedSince(path, byId.get(op.removed[i]!.id), was[i]!), g = groupOf(op.removed[i]!.id), had = carry.get(g);
+		if (!c || (had && !sameCarry(c, had))) return null;
+		if (!had) carry.set(g, c);
+	}
+	// A group the replace takes nothing from: a member as the step left it goes back as recorded, any other the one move every group got, else null.
+	const moves = [...carry.values()], members = membersAs.get(op.inserted);
+	const common = moves.length === 0 ? NOT_CARRIED : moves.every((c) => sameCarry(c, moves[0]!)) ? moves[0]! : null;
+	const plan = new Map<string, Carried>();
+	for (const s of [...op.removed, ...op.inserted]) {
+		const c = carry.get(groupOf(s.id)) ?? (members?.has(s.id) ? NOT_CARRIED : common);
+		if (!c) return null;
+		plan.set(s.id, c);
+	}
+	return plan;
+}
+
+/** A replace's strokes, just put back, each moved by its group's carried move in `plan`, and that move carried for it. */
+function carryPutBack(path: string, strokes: readonly InkStroke[], plan: CarryPlan): void {
+	const was = leftAs.get(strokes);
+	if (!was) return;
+	const byId = new Map(inlineInk.strokes(path).map((s) => [s.id, s] as const));
+	strokes.forEach((s, i) => {
+		const w = was[i]!, d = plan.get(s.id) ?? NOT_CARRIED, now = byId.get(s.id), p = now?.points[0], q = w.points[0];
+		if (!p || !q) return;
+		const mx = q.x + d.dx - p.x, my = q.y + d.dy - p.y;
+		if (Math.abs(mx) > 1e-9 || Math.abs(my) > 1e-9) inlineInk.moveStrokes(path, [s.id], mx, my);
+		const c = carriedNow(path, s.id), cx = d.dx - (c.dx - w.carried.dx), cy = d.dy - (c.dy - w.carried.dy);
+		if (cx !== 0 || cy !== 0) carryLeftAs(path, [s.id], cx, cy);
+	});
+}
+
+/** The ids a remove from history takes: each stroke the note holds that stands as the step's own stroke does now. */
+function takenIds(path: string, strokes: readonly InkStroke[]): string[] {
+	const byId = new Map((inlineInk.byPath.get(path)?.strokes ?? []).map((s) => [s.id, s] as const));
+	return strokes.filter((mine) => {
+		const now = byId.get(mine.id);
+		return now !== undefined && sameLook(now, lookOf(path, mine), 0, 0);
+	}).map((s) => s.id);
+}
 
 /**
  * Whether a history op would apply now, op by op: the checks each case of applyInkOp makes before it writes, and nothing
- * else. Pure: no store write, no anchor taken, no save. An add or a remove always applies (each takes what is there).
+ * else. Pure: no store write, no anchor taken, no save. An add or a remove always applies: an add puts back what its remove
+ * took, a remove takes what takenIds names and leaves the rest.
  */
 const moveStands = (path: string, op: Extract<InkOp, { type: "move" }>): boolean =>
 	inlineInk.holdsAll(path, op.strokeIds) && (!op.from || inlineInk.standsAt(path, op.strokeIds, op.from));
-const replaceStands = (path: string, op: Extract<InkOp, { type: "replace" }>): boolean =>
-	inlineInk.holdsAll(path, op.removed.map((st) => st.id));
+const replaceStands = (path: string, op: Extract<InkOp, { type: "replace" }>): boolean => replaceCarry(path, op) !== null;
 const transformStands = (path: string, op: Extract<InkOp, { type: "transform" }>): boolean =>
 	inlineInk.holdsAll(path, op.strokeIds) && inlineInk.standsAt(path, op.strokeIds, op.before.map((s) => s.points[0]!));
 
@@ -68,6 +195,15 @@ export function attachStands(op: AttachStep & { path: string }, docChanged = fal
 		if (op.pageId === undefined) {
 			const id = inlineInk.pageIdOf(op.path);
 			if (id) op = { ...op, pageId: id };
+		}
+		// A replace's strokes as it left them, and which were members, read before anything else can change them in place.
+		if (op.type === "replace") {
+			const path = op.path, members = new Set<string>();
+			for (const a of inlineInk.attachments(path)) if (!isOpaqueAttachment(a)) for (const id of a.strokeIds) members.add(id);
+			for (const list of [op.removed, op.inserted]) {
+				if (!leftAs.has(list)) leftAs.set(list, list.map((s) => lookOf(path, s)));
+				if (!membersAs.has(list)) membersAs.set(list, new Set(list.filter((s) => members.has(s.id)).map((s) => s.id)));
+			}
 		}
 		// Where the strokes stood, read now: both recorders publish after the
 		// store already holds the gesture's result.
@@ -142,7 +278,10 @@ export function attachStands(op: AttachStep & { path: string }, docChanged = fal
 			case "add": {
 				const strokes = op.strokes, took = removedByHistory.get(strokes);
 				const pick = (_: unknown, i: number): boolean => !took || took.has(strokes[i]!.id);
-				inlineInk.applyAdd(op.path, strokes.filter(pick), op.indices?.filter(pick), {
+				const back = strokes.filter(pick);
+				// Part of a draw taken (its index list is empty): it goes back where it was taken from, not over the rest that stayed.
+				const part = took !== undefined && took.size < strokes.length && op.indices?.length !== strokes.length;
+				inlineInk.applyAdd(op.path, back, part ? back.map((s) => took.get(s.id)!) : op.indices?.filter(pick), {
 					next: op.next?.filter(pick),
 					prev: op.prev?.filter(pick),
 				});
@@ -152,8 +291,10 @@ export function attachStands(op: AttachStep & { path: string }, docChanged = fal
 				break;
 			}
 			case "remove": {
-				const gone = inlineInk.applyRemove(op.path, op.strokes.map((s) => s.id));
-				removedByHistory.set(op.strokes, new Set(gone.map((g) => g.stroke.id)));
+				// Stroke by stroke: one the other device changed since, read in from the file, stays.
+				const take = takenIds(op.path, op.strokes);
+				const gone = take.length > 0 ? inlineInk.applyRemove(op.path, take) : [];
+				removedByHistory.set(op.strokes, new Map(gone.map((g) => [g.stroke.id, g.index])));
 				break;
 			}
 			case "move":
@@ -175,12 +316,16 @@ export function attachStands(op: AttachStep & { path: string }, docChanged = fal
 				// gone (another device erased or split it, and the sync poll
 				// adopted that): taking only the rest loses them, and putting
 				// the inserted strokes back lays them over what is there now.
-				if (!replaceStands(op.path, op)) return;
+				// One moved, reshaped or recoloured since leaves the step spent too.
+				const carried = replaceCarry(op.path, op);
+				if (!carried) return;
 				// Order matters: take the old ones out before putting the new
 				// ones back at their recorded positions, or the indices the op
 				// carries describe a list that no longer exists.
 				inlineInk.takeLive(op.path, op.removed.map((st) => st.id));
 				inlineInk.applyAddLive(op.path, op.inserted, op.insertedAt);
+				// The ones put back go where the ones taken from their stroke group were carried to.
+				carryPutBack(op.path, op.inserted, carried);
 				// Persist and notify only the complete replacement, never its removal half.
 				inlineInk.save(op.path);
 				break;

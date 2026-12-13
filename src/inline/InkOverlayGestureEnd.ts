@@ -10,6 +10,7 @@ import { eraseRemovalIndices } from "./InkHistory";
 import { installMethods } from "./InstallMethods";
 import { surfaceExtents } from "./SurfaceExtent";
 import { cutSource } from "./InlineInkStoreCommit";
+import { tracePinDrop } from "../diag/InkActionRows";
 import { inlineInk, instances, metrics, type InkOverlayPlugin } from "./InkOverlay";
 
 declare module "./InkOverlay" {
@@ -264,6 +265,7 @@ declare module "./InkOverlay" {
 		this.selection.clear();
 		this.lassoPts = [];
 		this.lassoActive = false;
+		if (this.pinPress) tracePinDrop(this.pinchHeld(), false, "reset");
 		this.pinPress = null;
 		this.attachPress = null;
 		this.dragFrom = null;

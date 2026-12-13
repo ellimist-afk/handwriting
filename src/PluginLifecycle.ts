@@ -10,6 +10,7 @@ import { getEraserRadiusPx, getEraserWholeStrokes, getInkSizeMult, getInlineTool
 import { destroyProbeMarkers } from "./inline/PenProbe";
 import { captureInlinePenTrace, finishLiveStrokesOnHide } from "./inline/InlinePenRouter";
 import { setHitProbeEnabled } from "./inline/PenHitProbe";
+import { unmountAllPenOnlyGates } from "./inline/PenOnlyTouch";
 import { stopMainThreadProbe } from "./inline/ScrollProbe";
 import { stopLongFrameWatch } from "./ink/StrokeMetrics";
 import { noteCameras } from "./inline/NoteCamera";
@@ -30,6 +31,7 @@ import { installMethods } from "./inline/InstallMethods";
 import { hideOwnedNotices, type HandwritingPlugin } from "./main";
 import { ownedNoticeHiders } from "./OwnedNotices";
 import { tl } from "./i18n/tl";
+import type { AutoSvgCopy } from "./export/AutoSvgCopy";
 
 declare module "./main" {
 	interface HandwritingPlugin {
@@ -61,6 +63,8 @@ declare module "./main" {
 	function onunload(this: HandwritingPlugin): void {
 		// First, so that anything still waiting on onLayoutReady finds it set.
 		this.unloaded = true;
+		// Backstop: no pen only gate outlives the plugin, whatever a note's teardown did.
+		unmountAllPenOnlyGates();
 		// A deleted note's ink file whose move into the trash was still to be tried again: dropped, never run after the
 		// plugin is gone. The file stays live, as when every try failed.
 		this.store?.dropLiveMoveRetries();
@@ -286,19 +290,53 @@ declare module "./main" {
 		}
 		const pending =
 			inlineInk.parkedInk() ||
-			slidesParkedInk() ||
+			slidesParkedInk(true) ||
 			this.pdfStore.parkedInk() ||
 			this.store.hasAnyQueuedWrite() ||
 			pdfOwed(this);
-		if (!pending) return;
-		tasks.add(() => {
-			let timer = 0;
-			const cap = new Promise<void>((resolve) => {
-				timer = window.setTimeout(resolve, QUIT_CAP_MS);
+		// The svg copies owed go after the ink's saves, in a task of their own with its own cap.
+		let saved: Promise<void> = Promise.resolve();
+		if (pending) {
+			let settled = (): void => undefined;
+			saved = new Promise<void>((resolve) => {
+				settled = resolve;
 			});
-			const work = saveAtQuit(this).catch((err) => console.error("[handwriting] save at quit failed", err));
-			return Promise.race([work, cap]).finally(() => window.clearTimeout(timer));
+			tasks.add(() => {
+				let timer = 0;
+				const cap = new Promise<void>((resolve) => {
+					timer = window.setTimeout(resolve, QUIT_CAP_MS);
+				});
+				const work = saveAtQuit(this).catch((err) => console.error("[handwriting] save at quit failed", err));
+				return Promise.race([work, cap]).finally(() => {
+					window.clearTimeout(timer);
+					settled();
+				});
+			});
+		}
+		const copier = this.svgCopy;
+		if (copier?.hasOwed()) tasks.add(() => copiesAtQuit(copier, saved));
+	}
+
+	/** How long a close waits on the svg copies owed, after the ink's saves. */
+	const QUIT_COPY_CAP_MS = 2000;
+
+	/** A promise that settles when `work` does or after `ms`, whichever is first; never rejects. */
+	function capped(work: Promise<unknown>, ms: number): Promise<void> {
+		let timer = 0;
+		const cap = new Promise<void>((resolve) => {
+			timer = window.setTimeout(resolve, ms);
 		});
+		const settled = work.then(
+			() => undefined,
+			(err: unknown) => console.error("[handwriting] svg copies at quit failed", err)
+		);
+		return Promise.race([settled, cap]).finally(() => window.clearTimeout(timer));
+	}
+
+	/** The ink's saves first (their own cap bounds the wait), then every owed copy under QUIT_COPY_CAP_MS. */
+	async function copiesAtQuit(copier: AutoSvgCopy, saved: Promise<void>): Promise<void> {
+		await capped(saved, QUIT_CAP_MS);
+		await capped(copier.quit(), QUIT_COPY_CAP_MS);
 	}
 
 	/**
@@ -313,12 +351,13 @@ declare module "./main" {
 	 * Read once more every PDF ink file whose ink is owed under the unreadable lock: a sound read saves the merged page
 	 * through the store's own save. Each read starts here, before any settle, so the PDF settle waits on it; each is
 	 * its own detached promise, so one that throws stops no other. A read already out returns at once, and the settle
-	 * waits on that one.
+	 * waits on that one. Each is marked as an exit read: there a damaged file found gone lifts the lock at once, with no
+	 * wait for a second look, and the owed ink is saved; a file found is read as at any other time.
 	 */
 	function rereadOwedPdfInk(plugin: HandwritingPlugin): void {
 		const store = plugin.pdfStore;
 		for (const id of store?.lockedWithUnsavedInk?.() ?? []) {
-			runDetached(store.reloadExternal(id), `read owed pdf ink again at exit ${id}`);
+			runDetached(store.reloadExternal(id, true), `read owed pdf ink again at exit ${id}`);
 		}
 	}
 
@@ -332,7 +371,13 @@ declare module "./main" {
 		} catch (err) {
 			console.error("[handwriting] pdf reread at quit failed", err);
 		}
-		await Promise.allSettled([inlineInk.settle(), settleSlidesInk(), plugin.pdfStore.settle()]);
+		try {
+			// A note whose page id write failed is tried once more, before the settles wait on it.
+			inlineInk.claimAgainAtClose();
+		} catch (err) {
+			console.error("[handwriting] page id try at quit failed", err);
+		}
+		await Promise.allSettled([inlineInk.settle(), settleSlidesInk(undefined, true), plugin.pdfStore.settle()]);
 		try {
 			await plugin.store.flush();
 		} catch (err) {
@@ -361,7 +406,11 @@ declare module "./main" {
 			console.error("[handwriting] pdf reread on unload failed", err);
 		}
 		try {
-			if ((await inlineInk.settle()) === false && inlineInk.parkedInk()) gaveUp = true;
+			// A note whose page id write failed is tried once more, before the settle waits on it.
+			inlineInk.claimAgainAtClose();
+			const settled = await inlineInk.settle();
+			// Ink still held by a failed page id write is unsaved even when nothing is left in flight.
+			if ((settled === false && inlineInk.parkedInk()) || inlineInk.claimOwed()) gaveUp = true;
 		} catch (err) {
 			console.error("[handwriting] settle on unload failed", err);
 		}
@@ -483,6 +532,7 @@ declare module "./main" {
 			loadSidecar: (sidecarId, options) => this.store.load(sidecarId, options),
 			scheduleSidecar: (sidecarId, page) => this.store.schedule(sidecarId, page, writer),
 			hasQueuedSidecar: (sidecarId) => this.store.hasQueuedWrite(sidecarId),
+			sidecarThere: async (sidecarId) => (await this.store.resolveFor(sidecarId)).found,
 			prepareExternalAdoption: (sidecarId, outgoing, again) => this.store.prepareExternalAdoption(sidecarId, outgoing, "slides", again),
 			acceptExternalAdoption: (prepared) => this.store.acceptExternalAdoption(prepared),
 			saveSidecarNow: (sidecarId, page) => this.store.saveNow(sidecarId, page, writer),

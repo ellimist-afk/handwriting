@@ -64,4 +64,49 @@ describe("the always-shown buttons in settings", () => {
 			await h.close();
 		}
 	});
+
+	// A 320px settings column at the phone's 40px button size, in a phone's window and in a tablet's, where the
+	// window is wide and only the column is narrow. Obsidian 1.13 pads a settings row 16px.
+	for (const [device, viewport] of [["a tablet", 900], ["a phone", 320]] as const) {
+		it(`stay inside their card, every one in sight, in a 320px column on ${device}`, async () => {
+			const h = await openFoldOrder(browser, { realStrip: true, modalWidth: 320, viewport, hostCss: ".setting-item { padding: 16px; }" });
+			try {
+				await h.page.evaluate(() => document.body.classList.add("is-mobile"));
+				await h.page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+				const p = await h.page.evaluate(() => {
+					const card = document.querySelector<HTMLElement>(".handwriting-fold-card")!;
+					const row = document.querySelector<HTMLElement>(".handwriting-fold-fixed-row")!;
+					const cs = getComputedStyle(card);
+					const cr = card.getBoundingClientRect();
+					const rr = row.getBoundingClientRect();
+					return {
+						innerLeft: cr.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft),
+						innerRight: cr.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight),
+						rowRight: rr.right,
+						rowScroll: row.scrollWidth,
+						rowClient: row.clientWidth,
+						cardScroll: card.scrollWidth,
+						cardClient: card.clientWidth,
+						buttons: Array.from(document.querySelectorAll<HTMLElement>(".handwriting-fold-fixed-btn")).map((b) => {
+							const r = b.getBoundingClientRect();
+							return { left: r.left, right: r.right, w: r.width };
+						}),
+					};
+				});
+				// eslint-disable-next-line no-console
+				console.log(`fixed bar, 320px column on ${device}: ${JSON.stringify(p)}`);
+				expect(p.buttons, "premise: six always-shown buttons").toHaveLength(6);
+				expect(p.buttons.every((b) => b.w >= 39.5), "premise: the phone's 40px buttons").toBe(true);
+				p.buttons.forEach((b, i) => {
+					expect(b.left, `button ${i + 1} left ${b.left}, card inner left ${p.innerLeft}`).toBeGreaterThanOrEqual(p.innerLeft - 0.5);
+					expect(b.right, `button ${i + 1} right ${b.right}, card inner right ${p.innerRight}`).toBeLessThanOrEqual(p.innerRight + 0.5);
+					expect(b.right, `button ${i + 1} right ${b.right}, its row's right ${p.rowRight}`).toBeLessThanOrEqual(p.rowRight + 0.5);
+				});
+				expect(p.rowScroll, "no button scrolled out of sight").toBeLessThanOrEqual(p.rowClient);
+				expect(p.cardScroll, "nothing spills the card").toBeLessThanOrEqual(p.cardClient);
+			} finally {
+				await h.close();
+			}
+		}, 60_000);
+	}
 });

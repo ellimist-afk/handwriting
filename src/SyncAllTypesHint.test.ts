@@ -32,4 +32,8 @@ describe("the Obsidian Sync file-type hint", () => {
 	it("is in the README's sync notes", () => {
 		expect(readme).toContain("**Sync all other types**");
 	});
+
+	it("reads word for word, ending with a full stop", () => {
+		expect(SYNC_ALL_TYPES_HINT).toBe('Obsidian Sync users: you must also turn on "Sync all other types" in Obsidian Sync\'s settings.');
+	});
 });

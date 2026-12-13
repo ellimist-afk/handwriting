@@ -1,4 +1,4 @@
-import { MD_VERSION, parseMarkdownPage, updateFrontmatter } from "../model/MarkdownPage";
+import { MD_VERSION, parseMarkdownPage, updateFrontmatter, writePageIdValue } from "../model/MarkdownPage";
 import { isSafePageId } from "../model/PageData";
 
 /**
@@ -49,6 +49,10 @@ export function reassignMarkdown(content: string, newId: string): ClaimResult {
 	if (parsed.version !== undefined && parsed.version > MD_VERSION) {
 		return { content, pageId: parsed.pageId, changed: false, futureVersion: parsed.version };
 	}
+	// A quoted or indented id key gets only its value swapped; one that cannot be swapped is left alone.
+	const write = writePageIdValue(content, newId);
+	if (typeof write === "object") return { content: write.swapped, pageId: newId, changed: true };
+	if (write !== "plain") return { content, pageId: parsed.pageId, changed: false };
 	const fm = updateFrontmatter(parsed.frontmatter, newId, { version: false });
 	const body = parsed.rawBody;
 	const eol = parsed.eol;
@@ -71,9 +75,27 @@ export class UnreadableFrontmatterError extends Error {
 	}
 }
 
+/** The note's id key is one Obsidian reads but the claim cannot change, so no id is written. */
+export class IdKeyNotWritableError extends Error {
+	/** The note's frontmatter block as it was when the claim was refused. */
+	readonly frontmatter: string;
+	/** True when only Obsidian's cache held the key: the note's text has no id key line. */
+	readonly onlyCached: boolean;
+	constructor(frontmatter: string, onlyCached = false) {
+		super("Handwriting: the page id key in this note cannot be changed");
+		this.frontmatter = frontmatter;
+		this.onlyCached = onlyCached;
+	}
+}
+
 /** True when the text opens with a `---` fenced block, readable or not. */
 export function hasFrontmatterBlock(content: string): boolean {
 	return /^---\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/.test(content);
+}
+
+/** The note's leading `---` block as written, or "" when it has none; a fence line may end in spaces or tabs. */
+export function frontmatterBlockText(content: string): string {
+	return /^---[^\S\n]*\n(?:[\s\S]*?\n)?---[^\S\n]*(?:\n|$)/.exec(content.replace(/^\uFEFF/, ""))?.[0] ?? "";
 }
 
 /**
@@ -83,12 +105,14 @@ export function hasFrontmatterBlock(content: string): boolean {
  * any other. Refusing the claim there meant ink on the note never saved.
  */
 export function hasEmptyFrontmatterBlock(content: string): boolean {
-	const m = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/.exec(content);
-	if (!m) return false;
-	return (m[1] ?? "").split(/\r?\n/).every((line) => line.trim() === "" || line.trim().startsWith("#"));
+	if (!hasFrontmatterBlock(content)) return false;
+	// The block ends at its first closing fence line.
+	const rows = content.split(/\r?\n/);
+	const close = rows.indexOf("---", 1);
+	return close > 0 && rows.slice(1, close).every((line) => line.trim() === "" || line.trim().startsWith("#"));
 }
 
-export function claimMarkdown(content: string, pageId: string): ClaimResult {
+export function claimMarkdown(content: string, pageId: string, obsidianHasKey = false): ClaimResult {
 	// A byte-order mark is not text. Left in front of a new fence, it ended
 	// up at the start of the body, where it hid the note's first line from
 	// Markdown (a `# heading` was no longer a heading). A fence written here
@@ -104,6 +128,10 @@ export function claimMarkdown(content: string, pageId: string): ClaimResult {
 	if (parsed.version !== undefined && parsed.version > MD_VERSION) {
 		return { content, pageId, changed: false, futureVersion: parsed.version };
 	}
+	// An id key that cannot be swapped, or one only Obsidian reads, refuses: Obsidian reads this block.
+	const write = writePageIdValue(content, pageId);
+	if (write === "cannot" || (write === "none" && obsidianHasKey)) throw new IdKeyNotWritableError(frontmatterBlockText(content), write === "none");
+	if (typeof write === "object") return { content: write.swapped, pageId, changed: true };
 	// `handwriting-version` describes block markers, which the inline model never
 	// writes, so the claim is the id line and nothing else.
 	const fm = updateFrontmatter(parsed.frontmatter, pageId, { version: false });

@@ -9,6 +9,7 @@ import { setInkThemeOverride } from "../ink/InkTheme";
 import { IDLE_SESSION, strokeSessionReducer } from "./SlidesStrokeSession";
 import { installMethods } from "../inline/InstallMethods";
 import { drains, log, now, PEN_CONTACT_GUARDED_EVENTS, PEN_GUARDED_EVENTS, presentIndex, type SlidesDeck } from "./SlidesInkSurface";
+import { closeGoneLook, dropGoneLook, thrownHoldOwed } from "./SlidesPersistence";
 
 declare module "./SlidesInkSurface" {
 	interface SlidesDeck {
@@ -20,7 +21,7 @@ declare module "./SlidesInkSurface" {
 		onPresentClassChanged(): void;
 		endStrokeForSlideChange(): void;
 		dispose(): void;
-		drainParkedWrite(parked: Promise<unknown>, initialLoad?: boolean, liftRead?: boolean): Promise<void>;
+		drainParkedWrite(parked: Promise<unknown>, initialLoad?: boolean, liftRead?: boolean, looked?: boolean): Promise<void>;
 	}
 }
 
@@ -361,6 +362,18 @@ declare module "./SlidesInkSurface" {
 			parked = this.readOwedLift();
 			liftRead = true;
 		}
+		// No look at the ink file stays armed; a deck held on a damaged reload with ink owed looks once as it closes.
+		dropGoneLook(this);
+		// With work parked, the drain takes the close's one look once that work lands.
+		let looked = false;
+		if (!parked) {
+			const look = closeGoneLook(this);
+			if (look) {
+				this.draining = true;
+				parked = look;
+				looked = true;
+			}
+		}
 		if (parked) this.dirty = true;
 		if (this.dirty && parked) {
 			// The deck's state is kept alive until the parked work lands: the
@@ -374,7 +387,7 @@ declare module "./SlidesInkSurface" {
 					`${this.loaded ? "" : " (load never finished)"}`
 			);
 			this.draining = true;
-			const drain = this.drainParkedWrite(parked, !this.loaded && !this.sidecarId && !this.claimInFlight, liftRead);
+			const drain = this.drainParkedWrite(parked, !this.loaded && !this.sidecarId && !this.claimInFlight, liftRead, looked);
 			this.teardownDrain = drain;
 			drains.add(drain);
 			void drain.finally(() => drains.delete(drain));
@@ -428,7 +441,7 @@ declare module "./SlidesInkSurface" {
 	 * is merged. `save()` refuses once `disposed` is set, so nothing else can
 	 * have written in the meantime and this is the single flush.
 	 */
-	async function drainParkedWrite(this: SlidesDeck, parked: Promise<unknown>, initialLoad = false, liftRead = false): Promise<void> {
+	async function drainParkedWrite(this: SlidesDeck, parked: Promise<unknown>, initialLoad = false, liftRead = false, looked = false): Promise<void> {
 		try {
 			await parked;
 			// A claim can end by parking a load (the merge), and a load can end
@@ -448,6 +461,14 @@ declare module "./SlidesInkSurface" {
 			// and the reader hears that it was not saved.
 			if (this.liftHeld()) {
 				log(`teardown: parked write dropped - ${this.sidecarId ?? "?"} could not be read again after the duplicate lock lifted`);
+				this.noticeSaveFailure();
+				return;
+			}
+			// Still held with ink owed after the parked work: the close's one look, its file gone lifting the hold.
+			if (!looked) await closeGoneLook(this);
+			// The close's read on a thrown live reload did not land: nothing written over the unread file, the reader told once.
+			if (thrownHoldOwed(this)) {
+				log(`teardown: parked write dropped - ${this.sidecarId ?? "?"} could not be read at the close`);
 				this.noticeSaveFailure();
 				return;
 			}

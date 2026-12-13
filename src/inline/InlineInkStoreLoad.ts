@@ -5,10 +5,10 @@
  */
 import { InkStroke, settleLineAnchors } from "../ink/Stroke";
 import { emptyPage, PageData, parsePage, serializePage } from "../model/PageData";
-import { notifyInkChanged } from "./InkEvents";
 import { installMethods } from "./InstallMethods";
 import { changeSaved, cutSource, handedBefore, handedIds, landedVersions, scaleKept, takeLandedChanges, unsavedChanges } from "./InlineInkStoreCommit";
-import { firstReadMerge, groupChangedHere, healOwedMerge } from "./InlineInkStorePersist";
+import { firstReadMerge, groupChangedHere, healOwedMerge, pathNow, shownBeforeRead, tellWhatTheReadChanged } from "./InlineInkStorePersist";
+import { traceHeldRead } from "../diag/NoteTraceRows";
 import { isOpaqueAttachment } from "./InkAttachments";
 import { takeColumnRef } from "../ink/ColumnRef";
 import { choicesKeyOf, inkFingerprint, type InlineDeleteCapture, type InlineDeleteReadiness, type InlineDeleteTarget, type NoteRecord, PARSER_INVENTED_STROKE_FIELDS, type InlineInkStore } from "./InlineInkStore";
@@ -17,7 +17,7 @@ import { tl } from "../i18n/tl";
 declare module "./InlineInkStore" {
 	interface InlineInkStore {
 		isLoaded(path: string): boolean;
-		ensureLoaded(path: string): Promise<boolean>;
+		ensureLoaded(path: string, paneAsks?: boolean): Promise<boolean>;
 		refreshOnReopen(path: string, rec: NoteRecord): Promise<boolean>;
 		loadRecord(path: string, rec: NoteRecord, fallback?: Pick<NoteRecord, "basePage">): Promise<boolean>;
 		trackLoad(rec: NoteRecord, work: () => Promise<boolean>): Promise<boolean>;
@@ -186,8 +186,12 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 	 *
 	 * An untouched note costs exactly one metadata lookup: no id → no sidecar
 	 * can exist (they are keyed by id) → zero file I/O, zero writes.
+	 *
+	 * `paneAsks`: the open pane's own load, which takes the stored font size and
+	 * repaints from the result. Any other read tells the note's panes what it
+	 * changed: strokes, groups, the stored font size.
 	 */
-	async function ensureLoaded(this: InlineInkStore, path: string): Promise<boolean> {
+	async function ensureLoaded(this: InlineInkStore, path: string, paneAsks = false): Promise<boolean> {
 		this.gainedPageId(path);
 		const rec = this.record(path);
 		if (!this.host) return false;
@@ -195,15 +199,33 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 		// false while loading leaves a joining editor blank until another repaint.
 		if (rec.load === "loading") return rec.loadInFlight ?? false;
 		if (rec.load === "yes" && rec.damagedLocked) {
-			const changed = await this.retryDamaged(rec);
-			// A repaired file read back on reopen: embeds of the note are not the
-			// editor that asked, so tell them as the reopen path does.
-			if (changed) notifyInkChanged(path);
+			const before = shownBeforeRead(this, path, rec);
+			let changed: boolean;
+			try {
+				changed = await this.retryDamaged(rec);
+			} catch (err) {
+				// A read again that threw still writes its row: the note stays held, its panes are told nothing.
+				const now = pathNow(this, path, rec);
+				traceHeldRead(rec.damagedLocked, false, before.ref, now === null ? null : this.fontRefPx(now), { ink: false, reread: false });
+				throw err;
+			}
+			// A held note read again, by whoever asked: the panes on it take the
+			// strokes, the groups and the stored font size it brought.
+			const now = pathNow(this, path, rec);
+			const told = now === null ? { strokesChanged: false, ink: false, reread: false } : tellWhatTheReadChanged(this, now, rec, before, changed);
+			traceHeldRead(rec.damagedLocked, told.strokesChanged, before.ref, now === null ? null : this.fontRefPx(now), told);
 			return changed;
 		}
 		if (rec.load === "yes") return this.refreshOnReopen(path, rec);
 		if (rec.load !== "no") return false;
-		return this.loadRecord(path, rec);
+		if (paneAsks) return this.loadRecord(path, rec);
+		const before = shownBeforeRead(this, path, rec);
+		const changed = await this.loadRecord(path, rec);
+		// A load no pane asked (a header, an embed, a note that gained its id):
+		// a pane already open on the note latched its own font size meanwhile.
+		const now = pathNow(this, path, rec);
+		if (now !== null) tellWhatTheReadChanged(this, now, rec, before);
+		return changed;
 	}
 
 	/**
@@ -236,12 +258,16 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 		const admitted = (): boolean => rec.mutationGeneration === generation && this.pageIdOf(path) === id &&
 			!host.hasQueuedWrite?.(id) && (host.panesQuiet?.(path) ?? true);
 		if (!changed || this.byPath.get(path) !== rec || !admitted()) return false;
+		// Taken once the file is known to have changed: a reopen that finds nothing new costs no more than before.
+		const before = shownBeforeRead(this, path, rec);
 		const adopted = await this.adoptExternal(path, admitted);
-		if (adopted.outcome !== "adopted" || !adopted.changed) return false;
-		// Embeds and reading views of this note are not the editor that asked;
-		// the caller repaints its own pane from the result, so tell the rest.
-		notifyInkChanged(path);
-		return true;
+		if (adopted.outcome !== "adopted") return false;
+		// Embeds and reading views of this note are not the editor that asked, and
+		// a file that differs only in its font size changes no stroke: tell the
+		// panes what the adopted file changed, by content.
+		const now = pathNow(this, path, rec);
+		if (now !== null) tellWhatTheReadChanged(this, now, rec, before, adopted.changed);
+		return adopted.changed;
 	}
 
 	/** Complete adoption or fallback restoration before releasing waiting viewers. */
@@ -383,6 +409,23 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 		}
 	}
 
+	/**
+	 * The groups of the strokes a read just moved into the stored font size: each one's note-space numbers (where its
+	 * words stood, its probe, a kept correction) move by the same factor, once, so the follow shows it on its word as
+	 * before and the save writes it there. In place, as the strokes are: the step that made the group holds this record,
+	 * so its undo still finds it. Layout is editor px, not note space, and stays. No moved stroke: nothing changes.
+	 */
+	function reframeGroups(rec: NoteRecord, moved: readonly InkStroke[], k: number): void {
+		if (moved.length === 0 || rec.attachments === undefined) return;
+		const ids = new Set(moved.map((s) => s.id));
+		for (const g of rec.attachments) {
+			if (isOpaqueAttachment(g) || !g.strokeIds.some((id) => ids.has(id))) continue;
+			g.ref = { x: g.ref.x * k, y: g.ref.y * k };
+			g.probe = { ...g.probe, x: g.probe.x * k, y: g.probe.y * k };
+			if (g.shown) g.shown = { dx: g.shown.dx * k, dy: g.shown.dy * k };
+		}
+	}
+
 	/** Load a sidecar into the record, merging ahead of any session strokes. */
 	async function adoptSidecar(this: InlineInkStore, rec: NoteRecord, id: string): Promise<boolean> {
 		if (!this.host) return false;
@@ -462,6 +505,7 @@ function withoutFields(entry: unknown, drop: Set<string> | undefined): unknown {
 			const scaled = rec.strokes.filter((stroke) => rec.localStrokeIds.has(stroke.id) && !savedIds.has(stroke.id));
 			scaleKept(rec, scaled, stored / latched);
 			if (scaled.length > 0) reframed = true;
+			reframeGroups(rec, scaled, stored / latched);
 			rec.fontRefPx = stored;
 		}
 		// The remote page owns saved order and unchanged cached IDs. Only an

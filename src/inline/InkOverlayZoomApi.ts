@@ -7,6 +7,7 @@ import { EditorView } from "@codemirror/view";
 import { EditorSelection, StateEffect } from "@codemirror/state";
 import { Notice } from "obsidian";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
+import { traceZoom } from "../diag/InkActionRows";
 import { anchoredScroll, clampToReachable, fitInkBounds, type InkFitBounds, MAX_PINCH_SCALE, MAX_VIEWPORT_LAYOUT } from "./PinchScale";
 import { canvasForNote } from "./CanvasNoteOverride";
 import { validCameraScale, zoomScalesClientRects } from "./ZoomScale";
@@ -21,6 +22,7 @@ import { settleAnchorLines } from "./InkOverlayPinch";
 export const settleLineApplied=new WeakMap<object,number>();
 import { inlineInk, SCALE_EPSILON, scrollExpansionEnabled, viewportScrollLifetime, type InkOverlayPlugin } from "./InkOverlay";
 import { tl } from "../i18n/tl";
+import { refreshPenOnlyGate } from "./PenOnlyTouch";
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -156,6 +158,7 @@ declare module "./InkOverlay" {
   // ends every wheel run before it calls this; the per-note path (a frontmatter change) did not.
   if(!on) this.endZoomGestureInFlight();
   this.canvasMode=on;
+  refreshPenOnlyGate(this);
   this.router?.setCanvasMomentumDisabled(on);
   this.canvasOffResetPending=false;
   this.applyColumnHold();
@@ -430,7 +433,7 @@ declare module "./InkOverlay" {
   // NOT carried as pan: a fitting page left panned by a stale scroll is the standing-pan class that was
   // already closed elsewhere, and the rest belongs in the margin, which now holds it.
   // The fit predicate itself, now that there is no centred rest to stand in for it.
-  if (this.columnFitsPane(next, effective)) target.left = 0;
+  if (this.columnFitsPane(next, effective)) { target.left = 0; if (scroll?.rest && hold) hold.columnLocal = null; }
   // A ZOOM STEP THAT LANDS AT 100 PERCENT SETTLES ON THE NOTE'S LEFT REST, scroll 0, where the note sits when it opens,
   // whatever point the zoom in held: only the view slides sideways, and up and down keep the centre's hold. Under Infinite
   // Canvas too, which the fit predicate above leaves out. A column wider than the pane keeps the centre's hold. The hold
@@ -445,6 +448,7 @@ declare module "./InkOverlay" {
   if(this.syncBand()!=="none")this.handleResize();
   // The one whole repaint this commit's reallocations left owed (handleResize), after the last of them.
   this.payCommitRepaint("first pass");
+  if(diagnosticsEnabled())traceZoom(this,inlineInk,this.pinchRefScale??previous,next,this.pinchRefScale!==null);
   const settledLeft=this.view.scrollDOM.scrollLeft,settledTop=this.view.scrollDOM.scrollTop;
   if(hold && this.firstSettleConsumer()) {
    // Use a real currently visible document position. Issue separately from

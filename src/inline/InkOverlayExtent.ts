@@ -395,6 +395,8 @@ declare module "./InkOverlay" {
 		// both notes hold as many strokes.
 		if (this.paintedPath !== path) return;
 		if (this.committedBlank || !(from > 0) || this.committedCanvas.width === 0 || strokes.length === 0 || this.paintedStrokeCount !== strokes.length) return;
+		// A paint still owed for a store change the layers were not painted from: no copy of them.
+		if (this.damage?.isEmpty === false && this.paintedGeneration !== inlineInk.generation(path)) return;
 		// Both layers are the same size. Below 100 percent the copy keeps no cap, as in 1.4.24.
 		if (above && !extentRasterFits(this.committedCanvas.width, this.committedCanvas.height)) return;
 		const copy = (src: HTMLCanvasElement): HTMLCanvasElement | null => {

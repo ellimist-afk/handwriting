@@ -13,11 +13,16 @@ const SOURCES = Object.fromEntries(
 
 // File, enclosing named functions outermost first, receiver.verb, count. Reasons: NOTES/src/persistence/NeverLoseInk.pin.test.ts.md.
 const SITES: [string, string, string, number][] = [
+	["export/AutoSvgCopy.ts", "copyOnce", "this.write", 1],
+	["export/AutoSvgCopy.ts", "write", "host.modify", 2],
+	["export/AutoSvgCopyHost.ts", "svgCopyHost > modify", "adapter.write", 1],
+	["export/AutoSvgCopyHost.ts", "svgCopyHost > modify", "vault.modify", 1],
 	["ink/RecycleOnDelete.ts", "recycleIfStillGone", "store.remove", 1],
 	["pdf/PdfClaims.ts", "openRangedFile", "promises.open", 1],
 	["pdf/PdfClaims.ts", "pairedInkLeaves", "store.remove", 1],
 	["pdf/PdfInkStore.ts", "retireDeletedPathLoading", "store.remove", 1],
-	["pdf/PdfTakeBack.ts", "takeBack", "disk.rename", 1],
+	["pdf/PdfTakeBack.ts", "takeBack", "disk.rename", 2],
+	["pdf/PdfTakeBack.ts", "takeBack", "disk.write", 1],
 	["persistence/ForkResolution.ts", "forkHostFor", "adapter.rename", 1],
 	["persistence/ForkResolution.ts", "markResolved", "host.rename", 2],
 	["persistence/InkFolder.ts", "migrateInkFolder", "adapter.rename", 3],
@@ -27,7 +32,7 @@ const SITES: [string, string, string, number][] = [
 	["persistence/PageStoreAdopt.ts", "preserve > run", "adapter.write", 2],
 	["persistence/PageStoreLoad.ts", "loadFromDisk", "adapter.rename", 1],
 	["persistence/PageStoreLoad.ts", "promoteTmpOverDamaged > run", "adapter.rename", 2],
-	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.remove", 3],
+	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.remove", 4],
 	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.rename", 4],
 	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.write", 2],
 	["persistence/PageStoreLoad.ts", "restoreFirstOf", "adapter.rename", 1],
@@ -85,6 +90,7 @@ const NOT_FILES: [string, string, number][] = [
 	["inline/LineAnchor.ts", "this.append", 3],
 	["pdf/PdfClaims.ts", "owedChange.delete", 1],
 	["pdf/PdfSeenPaths.ts", "this.write", 4],
+	["pdf/PdfTextBar.ts", "host.copy", 1],
 	["persistence/PageIdentity.ts", "tracked.delete", 4],
 	["recover/FindInk.ts", "host.copy", 1],
 	["slides/SlidesPersistence.ts", "took.delete", 2],
@@ -93,7 +99,7 @@ const NOT_FILES: [string, string, number][] = [
 // The named delete calls that must stay found, by file and function.
 const NAMED_DELETES: [string, string, string, number][] = [
 	["pdf/PdfInkStore.ts", "retireDeletedPathLoading", "store.remove", 1],
-	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.remove", 3],
+	["persistence/PageStoreLoad.ts", "recoverFlushCarrier > run", "adapter.remove", 4],
 	["persistence/PageStoreRemove.ts", "remove > run > dropJudged", "adapter.remove", 1],
 	["persistence/PageStoreSchedule.ts", "keepAsideUnderNow", "adapter.remove", 1],
 	["persistence/PageStoreSchedule.ts", "replaceLive", "adapter.remove", 2],
@@ -300,7 +306,7 @@ describe("never lose ink: the file-op sites in src", () => {
 
 	it("the named delete calls are all found", () => {
 		for (const [key, n] of listed(NAMED_DELETES)) expect(FOUND.get(key), key).toBe(n);
-		expect(NAMED_DELETES.reduce((a, [, , , n]) => a + n, 0)).toBe(11);
+		expect(NAMED_DELETES.reduce((a, [, , , n]) => a + n, 0)).toBe(12);
 	});
 });
 

@@ -10,7 +10,7 @@ const settingsHostCss = `.setting-item { display:flex; align-items:center; justi
 .setting-item-info { flex:1 1 auto; } .setting-item-control { display:flex; flex:1 1 auto; justify-content:flex-end; }
 * { box-sizing:border-box; }`;
 
-it("mounted stable settings row-body dragging updates both strips", async () => {
+it("mounted stable settings grip dragging updates both strips", async () => {
 	const h = await openFoldOrder(browser,{realSettings:true,realStrip:true,modalWidth:1000,modalFluid:true,viewport:1400,hostCss:settingsHostCss});
 	try {
 		const before = await snapshot(h);
@@ -18,9 +18,9 @@ it("mounted stable settings row-body dragging updates both strips", async () => 
 		expect(before.priority).not.toContain("Recognize text");
 		expect(await h.page.locator(".modal").getAttribute("data-separate-recognition-toggle")).toBe("false");
 		await h.page.evaluate(() => {
-			const label = Array.from(document.querySelectorAll<HTMLElement>(".handwriting-fold-name")).find(el=>el.textContent==="Redo")!;
-			const y=label.getBoundingClientRect().top+5;
-			label.dispatchEvent(new PointerEvent("pointerdown",{pointerId:77,button:0,clientY:y,bubbles:true,cancelable:true}));
+			const grip = Array.from(document.querySelectorAll<HTMLElement>(".handwriting-fold-name")).find(el=>el.textContent==="Redo")!.closest(".handwriting-fold-row")!.querySelector<HTMLElement>(".handwriting-fold-grip")!;
+			const y=grip.getBoundingClientRect().top+5;
+			grip.dispatchEvent(new PointerEvent("pointerdown",{pointerId:77,button:0,clientY:y,bubbles:true,cancelable:true}));
 			document.dispatchEvent(new PointerEvent("pointermove",{pointerId:77,clientY:y-1000,bubbles:true}));
 			document.dispatchEvent(new PointerEvent("pointerup",{pointerId:77,clientY:y-1000,bubbles:true}));
 		});
@@ -38,32 +38,34 @@ it("mounted stable settings row-body dragging updates both strips", async () => 
 				return {card:rect(".handwriting-fold-card"),preview:rect(".handwriting-fold-preview"),stage:rect(".handwriting-fold-preview-stage"),modal:rect(".modal"),row:rect(".handwriting-fold-row"),layout:getComputedStyle(document.querySelector(".setting-item")!).display};
 			});
 			expect(boxes.layout).toBe("block");
-			expect(boxes.card.width).toBeLessThanOrEqual(466);
+			const settingRow=await h.page.evaluate(()=>{const el=document.querySelector(".handwriting-fold-order-row")!;const s=getComputedStyle(el);const r=el.getBoundingClientRect();return {left:r.left+parseFloat(s.borderLeftWidth)+parseFloat(s.paddingLeft),right:r.right-parseFloat(s.borderRightWidth)-parseFloat(s.paddingRight)};});
+			expect(Math.abs(boxes.card.left-settingRow.left),`box left ${boxes.card.left}, settings row ${settingRow.left}`).toBeLessThanOrEqual(1);
+			expect(Math.abs(boxes.card.right-settingRow.right),`box right ${boxes.card.right}, settings row ${settingRow.right}`).toBeLessThanOrEqual(1);
 			expect(boxes.card.right).toBeLessThanOrEqual(boxes.modal.right);
 			expect(boxes.row.right).toBeLessThanOrEqual(boxes.card.right);
 			expect(boxes.stage.height).toBeLessThan(120);
-			if(width===1400) {
-				expect(boxes.preview.left).toBeGreaterThanOrEqual(boxes.card.right+20);
-				expect(Math.abs(boxes.preview.top-boxes.card.top)).toBeLessThanOrEqual(1);
-			} else expect(boxes.preview.top).toBeGreaterThan(boxes.card.bottom);
+			expect(boxes.preview.top).toBeGreaterThan(boxes.card.bottom);
 			expect(boxes.preview.right).toBeLessThanOrEqual(boxes.modal.right);
 			if(qaDirectory) await h.page.locator(".modal").screenshot({path:`${qaDirectory}/toolbar-${width}.png`});
 		}
 	} finally { await h.close(); }
 });
 
-it.each(["mouse","touch","pen"])("whole-row %s taps and cancelled drags preserve saved order", async pointerType => {
+it.each(["mouse","touch","pen"])("grip %s taps and cancelled drags preserve saved order", async pointerType => {
 	const h=await openFoldOrder(browser,{realSettings:true,realStrip:true,modalWidth:700,viewport:1400});
 	try {
 		const before=await snapshot(h);
 		for(const ending of ["tap","pointercancel","Escape"]) {
-			await h.page.evaluate(({pointerType,ending})=>{
+			const lifted=await h.page.evaluate(({pointerType,ending})=>{
 				const row=document.querySelector<HTMLElement>(".handwriting-fold-row")!;
-				row.dispatchEvent(new PointerEvent("pointerdown",{pointerId:90,pointerType,button:0,clientY:0,bubbles:true,cancelable:true}));
+				row.querySelector<HTMLElement>(".handwriting-fold-grip")!.dispatchEvent(new PointerEvent("pointerdown",{pointerId:90,pointerType,button:0,clientY:0,bubbles:true,cancelable:true}));
+				const lifted=row.classList.contains("is-dragging");
 				if(ending!=="tap") document.dispatchEvent(new PointerEvent("pointermove",{pointerId:90,pointerType,clientY:120,bubbles:true}));
 				if(ending==="Escape") document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
 				else document.dispatchEvent(new PointerEvent(ending==="tap"?"pointerup":"pointercancel",{pointerId:90,pointerType,bubbles:true}));
+				return lifted;
 			},{pointerType,ending});
+			expect(lifted,`premise: the press lifted the row before the ${ending}`).toBe(true);
 			expect(await snapshot(h)).toEqual(before);
 		}
 	} finally { await h.close(); }

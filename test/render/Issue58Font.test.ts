@@ -4,7 +4,8 @@
  * Device A (desktop) draws one magenta loop on a phrase and saves. Device B opens the SAME bytes (note text, page id, ink
  * file) in a new browser context at another text size, or A changes its own text size after drawing. With Infinite Canvas
  * on, and with it off where the pane has room, the ink must sit on the words it was drawn on: the ink's painted centroid
- * against the phrase's text box moves under 1 px down, and across by no more than 1 px past the px of the phrase's line that
+ * against the phrase's text box moves down by no more than 1 px past A's own down offset as drawn times the size ratio less 1,
+ * and across by no more than 1 px past the px of the phrase's line that
  * do not scale with the text (its padding, a quote's rule and indent) times the size ratio less 1: a named limit. The text column follows the text size, so the words
  * wrap as where the ink was drawn, and a line anchor taken at one size is honoured at another moved by the same ratio.
  *
@@ -71,7 +72,8 @@ type Step = ["draw"] | ["saveMark"] | ["typeAbove", number, string] | ["setFont"
 	["contactFont", number] | ["attachFirst"] | ["roomEdge"] | ["switchTo", { text: string; pageId: string | null; sidecar: string | null; path: string }];
 /**
  * What a cell asserts, on every shift it reads (B as opened, B after its steps, A reopened, A after its own steps):
- * "zero": under 1 px down, and across within 1 px of the line's fixed px times (ratio - 1) (Shift.px; 0 at one size), at the
+ * "zero": down within 1 px of A's own down offset as drawn times (ratio - 1) (Shift.py; 0 at one size), and across within 1 px
+ * of the line's fixed px times (ratio - 1) (Shift.px; 0 at one size), at the
  * first painted frame too. { dy, on, dx }: on the named reads (a first paint reads as its open row), down within 1 px of dy and
  * across within 1 px of dx (Shift.px when absent); every other read as "zero".
  * "save": "zero", and B's saved first anchor, column width and size reference are A's to the byte.
@@ -336,16 +338,30 @@ const f = (v: unknown, n = 2): string => typeof v === "number" ? v.toFixed(n) : 
  * about its line's start (lineX), whose px part does not: px = ratio x lineX before - lineX after + (ratio - 1) x the ink's own
  * offset before, which is P x (ratio - 1) for P the line's fixed px. 0 at one size. Null when a read lacks the line.
  */
-type Shift = { dx: number | null; dy: number | null; px: number | null; col: number | null };
+type Shift = { dx: number | null; dy: number | null; px: number | null; py: number | null; col: number | null };
 function shift(from: any, to: any): Shift {
 	const ok = (r: any) => r && typeof r.offX === "number" && typeof r.offY === "number";
-	if (!ok(from) || !ok(to)) return { dx: null, dy: null, px: null, col: null };
+	if (!ok(from) || !ok(to)) return { dx: null, dy: null, px: null, py: null, col: null };
 	const ratio = to.fontZoom / from.fontZoom;
 	const px = typeof from.lineX === "number" && typeof to.lineX === "number" && Number.isFinite(ratio)
 		? ratio * from.lineX - to.lineX + (ratio - 1) * from.offX : null;
+	// py: the ink's own down offset before, scaled with the text: (ratio - 1) x that offset. 0 at one size.
+	const py = Number.isFinite(ratio) ? (ratio - 1) * from.offY : null;
 	// col: how far the ink's own x in the column moved.
 	const col = typeof from.inkColX === "number" && typeof to.inkColX === "number" ? to.inkColX - from.inkColX : null;
-	return { dx: to.offX - from.offX, dy: to.offY - from.offY, px, col };
+	return { dx: to.offX - from.offX, dy: to.offY - from.offY, px, py, col };
+}
+/** The fail line for one shift read as `t`, or null: down and across against what the cell wants on that read. */
+function shiftFail(cell: Pick<Cell, "want" | "across">, t: string, s: Shift): string | null {
+	// Across as the cell reads it: against the phrase, or the ink's own x in the column.
+	const dx = cell.across === "column" ? s.col : s.dx;
+	if (dx === null || s.dy === null) return `${t}: ink or phrase not read`;
+	const w = cell.want, as = t.replace(/ first paint$/, "") === "B" ? "B open" : t.replace(/ first paint$/, "");
+	// Across: the named limit, the line's fixed px times (ratio - 1), read per line; a named dx where the cell gives one.
+	// Down: a named dy where the cell gives one, else the ink's own down offset times (ratio - 1) (Shift.py).
+	const on = typeof w === "object" && w.on.includes(as), wantDy = on ? w.dy : s.py ?? 0, wantDx = on && w.dx !== undefined ? w.dx : cell.across === "column" ? 0 : s.px ?? 0;
+	if (Math.abs(dx - wantDx) >= 1 || Math.abs(s.dy - wantDy) >= 1) return `${t}: moved ${f(dx)},${f(s.dy)}${cell.across === "column" ? " (across: ink x in the column)" : ""} (want ${f(wantDx)},${f(wantDy)}, under 1 px)`;
+	return null;
 }
 function line(tag: string, r: any): string {
 	return `${tag.padEnd(9)} off ${f(r.offX)},${f(r.offY)} inkColX ${f(r.inkColX)} textW ${f(r.textW)} under "${r.under}" own "${r.own}" | canvas ${r.canvasMode} held ${r.columnHeld} capped ${r.columnCapped} ` +
@@ -395,13 +411,8 @@ for (const cell of CELLS) {
 		// Every shift is read against A as drawn: A's own ink must sit on its words there.
 		if (drawn.under !== drawn.own) fails.push(`A's ink is not on its words as drawn: under "${drawn.under}", phrase "${drawn.own}", off ${f(drawn.offX)},${f(drawn.offY)}; blocks at the pen ${JSON.stringify(drawn.blocksAtPen)}, after ${JSON.stringify(drawn.blocks)}; phrase line top, height map / page, at the pen ${JSON.stringify(drawn.topsAtPen)}, after ${JSON.stringify([drawn.cmTop, drawn.domTop])}`);
 		for (const [t, s] of shifts) {
-			// Across as the cell reads it: against the phrase, or the ink's own x in the column.
-			const dx = cell.across === "column" ? s.col : s.dx;
-			if (dx === null || s.dy === null) { fails.push(`${t}: ink or phrase not read`); continue; }
-			const w = cell.want, as = t.replace(/ first paint$/, "") === "B" ? "B open" : t.replace(/ first paint$/, "");
-			// Across: the named limit, the line's fixed px times (ratio - 1), read per line; a named dx where the cell gives one.
-			const on = typeof w === "object" && w.on.includes(as), wantDy = on ? w.dy : 0, wantDx = on && w.dx !== undefined ? w.dx : cell.across === "column" ? 0 : s.px ?? 0;
-			if (Math.abs(dx - wantDx) >= 1 || Math.abs(s.dy - wantDy) >= 1) fails.push(`${t}: moved ${f(dx)},${f(s.dy)}${cell.across === "column" ? " (across: ink x in the column)" : ""} (want ${f(wantDx)},${f(wantDy)}, under 1 px)`);
+			const fail = shiftFail(cell, t, s);
+			if (fail) fails.push(fail);
 		}
 		if (!b.open.first && !cell.noFirst) fails.push("B: no frame painted the opened ink");
 		if (cell.want === "save" && refsB !== refsA) fails.push(`B's save rewrote A's refs:\n    A ${refsA}\n    B ${refsB}`);
@@ -444,3 +455,13 @@ for (const cell of CELLS) {
 		expect(fails, fails.join("\n")).toEqual([]);
 	}, 180_000);
 }
+
+/** A as drawn and B as opened in a logged row of "B font 20 (A 16) | canvas ON"; lineX 6.02 at both sizes gives its px 1.71. */
+const ROW_A = { offX: 0.82, offY: 4.27, fontZoom: 1, lineX: 6.02, inkColX: 54.85 };
+const ROW_B = { offX: 2.5, offY: 5.3, fontZoom: 1.25, lineX: 6.02, inkColX: 68.53 };
+it("check on a logged row: font 16 to 20, A's ink 4.27 px below its words as drawn, B 1.03 px lower: passes", () => {
+	for (const t of ["B open", "B first paint"]) expect(shiftFail({ want: "zero" }, t, shift(ROW_A, ROW_B)), t).toBeNull();
+});
+it("check on a logged row: the same row with B's ink 1.1 px further down fails", () => {
+	for (const t of ["B open", "B first paint"]) expect(shiftFail({ want: "zero" }, t, shift(ROW_A, { ...ROW_B, offY: ROW_B.offY + 1.1 })), t).toMatch(/: moved /);
+});

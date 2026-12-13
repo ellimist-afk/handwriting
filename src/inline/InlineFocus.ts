@@ -1,6 +1,7 @@
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
 import { caretNote, type CaretView } from "../diag/NoteTraceRows";
-import { tr } from "./InlinePenRouterTrace";
+import type { InlinePenRouter } from "./InlinePenRouter";
+import { liveRouters, tr } from "./InlinePenRouterTrace";
 import { describeEl } from "./PenHitProbe";
 
 /**
@@ -64,10 +65,12 @@ export function focusClaimedPenEditor(
  *
  * Returns what takes the listener off the root again. The root outlives the
  * overlay when the editor is reconfigured, so the owner calls it on destroy.
+ * `whilePenOn`: the mobile app's pen mode, held from mount until Keyboard mode; the returned call gives inputmode back.
  */
 export function holdKeyboardForEveryPen(
 	view: { readonly hasFocus: boolean; readonly contentDOM?: HTMLElement; readonly dom?: HTMLElement; readonly scrollDOM?: HTMLElement } & CaretView,
-	skip: () => string | null
+	skip: () => string | null,
+	whilePenOn = false
 ): () => void {
 	if (typeof view.dom?.addEventListener !== "function" || !view.contentDOM) return () => {};
 	const root = view.dom;
@@ -78,7 +81,7 @@ export function holdKeyboardForEveryPen(
 		const focused = view.hasFocus;
 		const why = skip();
 		const held = penQuietKeyboard.has(content);
-		if (why === null) quietKeyboardForPen(content, root);
+		if (why === null) quietKeyboardForPen(content, root, whilePenOn);
 		if (diagnosticsEnabled()) {
 			const shown = (v: string | null) => (v === null ? "(unset)" : `"${v}"`);
 			tr(
@@ -91,7 +94,24 @@ export function holdKeyboardForEveryPen(
 		}
 	};
 	root.addEventListener("pointerdown", onPenDown, true);
-	return () => root.removeEventListener("pointerdown", onPenDown, true);
+	if (!whilePenOn) return () => root.removeEventListener("pointerdown", onPenDown, true);
+	const sync = () => {
+		if (skip() === null) quietKeyboardForPen(content, root, true);
+		else releasePenKeyboardQuiet(content);
+	};
+	penModeHolds.set(content, sync);
+	return () => {
+		root.removeEventListener("pointerdown", onPenDown, true);
+		// A newer overlay on the same editor owns the hold now: leave it.
+		if (penModeHolds.get(content) !== sync) return;
+		penModeHolds.delete(content);
+		releasePenKeyboardQuiet(content);
+	};
+}
+
+/** Place or give back the mobile app's pen-mode hold on this editor, as its overlay's `skip` answers now. */
+export function syncPenKeyboardHold(content: object): void {
+	penModeHolds.get(content)?.();
 }
 
 /**
@@ -200,12 +220,25 @@ function reduceStackFrame(frame: string): string {
 /** Editors whose keyboard is held down for the pen, and how to give it back. */
 const penQuietKeyboard = new WeakMap<object, () => void>();
 
-function quietKeyboardForPen(content: HTMLElement, root: HTMLElement): void {
+/** Editors under the mobile app's pen-mode hold, and how to bring the hold in line with their overlay. */
+const penModeHolds = new WeakMap<object, () => void>();
+
+/** InlinePenRouter.rootGateBlocksNewTouch, reached through a live router's class; no router live: false. */
+function rootGateBlocksNewTouch(root: HTMLElement, now: number): boolean {
+	const [r] = liveRouters;
+	return r !== undefined ? (r.constructor as typeof InlinePenRouter).rootGateBlocksNewTouch(root, now) : false;
+}
+
+function quietKeyboardForPen(content: HTMLElement, root: HTMLElement, whilePenOn = false): void {
 	if (penQuietKeyboard.has(content)) return;
 	const prior = content.getAttribute("inputmode");
 	content.setAttribute("inputmode", "none");
 	const onDown = (e: Event) => {
-		if ((e as PointerEvent).pointerType !== "pen") release();
+		const type = (e as PointerEvent).pointerType;
+		if (type === "pen") return;
+		// A touch the palm gate swallows at landing is the writing hand's, so the pen keeps the keyboard.
+		if (type === "touch" && rootGateBlocksNewTouch(root, performance.now())) return;
+		release();
 	};
 	const release = () => {
 		penQuietKeyboard.delete(content);
@@ -216,11 +249,13 @@ function quietKeyboardForPen(content: HTMLElement, root: HTMLElement): void {
 		if (prior === null) content.removeAttribute("inputmode");
 		else content.setAttribute("inputmode", prior);
 	};
+	penQuietKeyboard.set(content, release);
+	// The mobile app's pen mode: only Keyboard mode, an unmount or the overlay going lifts it.
+	if (whilePenOn) return;
 	content.addEventListener("blur", release);
 	// Capture, so the editor's own handling of a finger or mouse tap already
 	// sees the ordinary keyboard setting.
 	root.addEventListener("pointerdown", onDown, true);
-	penQuietKeyboard.set(content, release);
 }
 
 /** Give the editor its ordinary keyboard back, if the pen was holding it down. */
@@ -256,6 +291,7 @@ function releasePenKeyboardQuiet(content: object): void {
  * The keyboard hold `focusClaimedPenEditor` puts on the editor is released
  * BEFORE the focus call, or the button that asks for the keyboard would focus
  * an editor that still says it wants none.
+ * Pen on again puts the mobile app's pen-mode hold back at once.
  */
 export function setKeyboardFocus(
 	view: { focus(): void; readonly contentDOM: { blur(): void } },
@@ -264,5 +300,8 @@ export function setKeyboardFocus(
 	if (wanted) {
 		releasePenKeyboardQuiet(view.contentDOM);
 		view.focus();
-	} else view.contentDOM.blur();
+	} else {
+		view.contentDOM.blur();
+		syncPenKeyboardHold(view.contentDOM);
+	}
 }

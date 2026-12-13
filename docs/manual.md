@@ -48,53 +48,36 @@ one pen's range must not silence another's.
 
 ## commands
 
-The palette carries the commands the pen toolbar cannot do, and a few it can:
-the two nibs and the lasso clipboard commands are always
-there, because a hotkey for those is worth more than a shorter list. Most of
-the rest of what the toolbar reaches sits behind one switch, **Extra commands
-for hotkeys** in Settings, off by default; turn it on and they are in the
-palette at once, each ready to take a hotkey. Turn it off and they leave it
-again - the toolbar still reaches all of them, and a hotkey you bound is still
-bound the next time the switch is on. The left column below is the whole
-always list; Settings prints the gated one under the switch either way. On an
-Obsidian with no way to un-register a command the row says so, and turning the
-switch off waits for a plugin reload.
-
 | always in the palette | with **Extra commands for hotkeys** on |
 | --- | --- |
-| `Pen on / off` | `Toggle eraser on / off` |
+| `Keyboard on / off` | `Toggle eraser on / off` |
 | `Highlighter` | `Toggle lasso on / off` |
 | `Mouse on / off` | `Toggle insert space on / off` |
-| `Toolbar: auto / show / hide` | `Toggle pan on / off` |
-| `Paper: none / lines / grid / dots` | `Ink color: next`, `Pen color: next`, `Highlighter color: next` |
-| `Export ink as SVG (drawing only)` | `Ink size: next`, `Eraser size: next` |
-| `Export ink as PDF (drawing only)` | `Ink color: <name>`, one per color |
-| `Flatten ink into a copy of this PDF` | `Highlighter color: <name>`, one per color |
-| `Snip the selection to an image` | `Ink size: fine / medium / bold` |
-| `Delete all ink on this note`, `Delete all ink on this PDF` | `Pen preset 1` to `4`, `Highlighter preset 1` to `4` |
-| `Lasso: copy / cut / delete selection`, `Lasso: paste` | `Save current pen as preset N`, `Save current highlighter as preset N` |
+| `Toolbar on / off` | `Toggle pan on / off` |
+| `Paper: none / lines / grid / dots` | `Ink color: next` |
+| `Export ink as an SVG (handwriting only)` | `Pen color: next` |
+| `Export ink as a PDF (handwriting only)` | `Highlighter color: next` |
+| `Flatten ink into a copy of this PDF` | `Ink size: next` |
+| `Snip the selection to an image` | `Eraser size: next` |
+| `Delete all ink on this note` | `Ink color: <name>` for each color |
+| `Delete all ink on this PDF` | `Highlighter color: <name>` for each color |
+| `Lasso: copy / cut / delete selection` | `Ink size: fine / medium / bold` |
+| `Lasso: paste` | `Pen preset 1` through `4` |
+| `Lasso: attach ink to text` | `Highlighter preset 1` through `4` |
+| `Lasso: detach ink from text` | `Save current pen as preset N` |
+| `Highlight selected PDF text` | `Save current highlighter as preset N` |
+| `Toggle pen only mode on / off` | |
+| `Bug report: record` | |
+| `Bug report: send` | |
+| `Bug report: show as text` | |
 
-`Pen on / off` is the one pen command, and it says what it does. Run it and
-the pen picks up the nib and inks; run it again and the pen goes back to the
-app - taps place the caret, drags select, and on a touch device the on-screen
-keyboard comes up. On a machine with no pen at all, where the mouse draws with
-whatever tool is lit, the same command is how the mouse picks the nib up and
-puts it down; the toolbar stays either way, so the way back is always on
-screen.
+enable Extra commands for hotkeys in Handwriting settings (under Commands) to add the extra commands to the command palette. each command can take its own hotkey. they are hidden by default because their sheer number makes the default Handwriting commands harder to find. disabling the setting removes them from the palette but will preserve hotkey assignments.
 
-Coming from 1.4.11, which had two: `Pen` and `Pen: on / off`. This one kept
-`Pen`'s id, so a hotkey you bound to `Pen` still works and now runs
-`Pen on / off`. But a hotkey bound to the old `Pen: on / off` does nothing,
-and the Hotkeys tab has no row left for it either - Obsidian gives a plugin
-no way to move a key binding, so bind that key again to `Pen on / off`
-yourself. Keyboard mode itself is unchanged: the **Keyboard** button on the
-toolbar still turns the pen's ink off and on, and leaves the tool you were
-holding in your hand.
+the keyboard button disables pen input so a finger tap can place the caret and open the on-screen keyboard. tap it again to get the pen back. `Keyboard on / off` does the same from the command palette.
 
-`Bug report: record`, `Bug report: send` and `Bug report: show as text` are
-always there too - see reporting problems, below. Worth binding:
-`Pen on / off`, `Highlighter`, and, with the switch on, `Ink size: next` and
-`Ink color: next`.
+to write with your mouse run `Mouse on / off`.
+
+note: rebind hotkeys from the old `Pen: on / off` to `Keyboard on / off`. hotkeys bound to `Pen` now run `Keyboard on / off`.
 
 Quick pens save a colour and a width together. Tap the pen (or highlighter)
 button on the strip to open its pop, and press the star: the pair you are
@@ -303,8 +286,10 @@ a page out of one folder saves it back to that same file rather than starting
 a second copy of it next door.
 
 Earlier versions could start that second copy, on a device whose folder
-setting named one folder while the ink sat in the other. The command
-`Check for ink split across folders` looks for notes that ended up that way.
+setting named one folder while the ink sat in the other. With Developer
+diagnostics on and the plugin reloaded, the command
+`Diagnostics: check for ink split across folders` looks for notes that ended
+up that way.
 It only looks: it changes nothing, moves nothing and deletes nothing, and
 both copies are kept exactly where they are. It reports which copy the app is
 showing you and which one it isn't, so you can open the folders and compare
@@ -318,7 +303,7 @@ erases, the side button lassos - the same pen, the same tools, the same
 palettes. Ink sticks to the page it was drawn on, scales with the viewer's
 zoom, and follows the document across devices.
 
-Keyboard mode works here too. The **Keyboard** button, and `Pen on / off`
+Keyboard mode works here too. The **Keyboard** button, and `Keyboard on / off`
 with it, stops the pen
 inking on a PDF exactly as it does in a note: taps go straight through to the
 viewer, so you can select text and use its own controls without putting the
@@ -351,7 +336,7 @@ the reason shown. The ink is drawn with the same outline writer as SVG
 export, so the two agree on shape - caps and joints no longer leave a gap
 where the outline crosses itself.
 
-`Export ink as PDF (drawing only)` does the same for a note's ink: one page,
+`Export ink as a PDF (handwriting only)` does the same for a note's ink: one page,
 sized to the drawing, written beside the note as `name.ink.pdf`. Like the SVG
 export it carries the drawing alone, on no background.
 
@@ -450,7 +435,7 @@ window. Recording on with nothing reproduced yet gets its own message.
 
 ## developer diagnostics
 
-Off by default. Turn it on in Settings and reload the plugin to add fifteen
+Off by default. Turn it on in Settings and reload the plugin to add eighteen
 more commands to the palette - scroll trace, ink metrics, pointer hit
 probe, region census, and the rest of the instruments this plugin is built
 and tested with. `Bug report: record` covers ordinary reporting on its

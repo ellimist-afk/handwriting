@@ -106,7 +106,11 @@ function saveDeviceScale(scale: "small" | "wide"): void {
 export interface PalmLineSource {
 	/** True while a pen is near this surface; those touches meet 16 and teach nothing. */
 	penNear: () => boolean;
+	/** True for a contact a live pinch holds; on the wide line a move never newly swallows it. */
+	pinchHolds?: (identifier: number) => boolean;
 }
+
+const NO_HOLD: ReadonlySet<number> = new Set();
 
 /**
  * Whether this platform's contact radii mean what the threshold assumes.
@@ -163,18 +167,20 @@ export function isPalmTouch(t: TouchLike, line: number = PALM_RADIUS_SWALLOW_PX)
  * changed touches is a palm or already swallowed - a palm plus a finger is
  * still a hand on the glass, and letting the finger half through hands the
  * browser a one-finger gesture the person never meant.
+ * A `held` contact is never newly swallowed; one already swallowed still vetoes.
  */
 export function palmVerdict(
 	changed: readonly TouchLike[],
 	swallowed: ReadonlySet<number>,
-	line: number = PALM_RADIUS_SWALLOW_PX
+	line: number = PALM_RADIUS_SWALLOW_PX,
+	held: ReadonlySet<number> = NO_HOLD
 ): { veto: boolean; begin: number[] } {
 	const begin: number[] = [];
 	let veto = false;
 	for (const t of changed) {
 		if (swallowed.has(t.identifier)) {
 			veto = true;
-		} else if (isPalmTouch(t, line)) {
+		} else if (!held.has(t.identifier) && isPalmTouch(t, line)) {
 			begin.push(t.identifier);
 			veto = true;
 		}
@@ -288,6 +294,15 @@ export class PalmShield {
 		if (this.scale !== "wide" && this.wideRun >= need) this.setScale("wide");
 	}
 
+	/** This move's contacts a live pinch holds, on the wide line only; elsewhere none. */
+	private pinchHeld(changed: readonly TouchLike[]): ReadonlySet<number> {
+		const holds = this.lineSource?.pinchHolds;
+		if (!holds || this.scale !== "wide") return NO_HOLD;
+		const held = new Set<number>();
+		for (const t of changed) if (holds(t.identifier)) held.add(t.identifier);
+		return held;
+	}
+
 	/** Whether this contact remains rejected for its current lifetime. */
 	hasSwallowedContact(identifier: number): boolean {
 		return this.swallowed.has(identifier);
@@ -315,7 +330,8 @@ export class PalmShield {
 				(t) => !this.swallowed.has(t.identifier) && !changed.some((c) => c.identifier === t.identifier) && isPalmTouch(t, line)
 			);
 		if (veto || unseenPalm) {
-			e.preventDefault();
+			// A touch the browser will not let be cancelled is only stopped.
+			if (e.cancelable) e.preventDefault();
 			e.stopImmediatePropagation();
 		}
 	};
@@ -327,12 +343,14 @@ export class PalmShield {
 		// Still shape, never timing.
 		const changed = Array.from(e.changedTouches);
 		const line = this.lineNow();
-		const { veto, begin } = palmVerdict(changed, this.swallowed, line);
+		const held = this.pinchHeld(changed);
+		const { veto, begin } = palmVerdict(changed, this.swallowed, line, held);
 		for (const id of begin) this.swallowed.add(id);
 		this.rejected += begin.length;
-		for (const t of changed) this.record(t, isPalmTouch(t, line) || this.swallowed.has(t.identifier));
+		for (const t of changed)
+			this.record(t, (!held.has(t.identifier) && isPalmTouch(t, line)) || this.swallowed.has(t.identifier));
 		if (veto) {
-			e.preventDefault();
+			if (e.cancelable) e.preventDefault();
 			e.stopImmediatePropagation();
 		}
 	};
@@ -343,7 +361,7 @@ export class PalmShield {
 			if (this.swallowed.delete(t.identifier)) held = true;
 		}
 		if (held) {
-			e.preventDefault();
+			if (e.cancelable) e.preventDefault();
 			e.stopImmediatePropagation();
 		}
 	};

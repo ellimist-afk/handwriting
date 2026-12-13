@@ -34,6 +34,7 @@ src/commands/RegisterDiagCommands.ts	"Handwriting: pen trace cleared"	diag: boun
 src/commands/RegisterDiagCommands.ts	"Handwriting: pointer hit probe cleared"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
 src/commands/RegisterDiagCommands.ts	"Handwriting: pointer hit probe {}"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
 src/commands/RegisterDiagCommands.ts	"Handwriting: scroll trace cleared"	diag: bound 4 - a command registered only with the diagnostics setting on: its name, notices and report text
+src/commands/RegisterExportCommands.ts	"Diagnostics: check for ink split across folders"	diag: bound 4 - a command registered only with the diagnostics setting on: its name
 src/commands/RegisterExportCommands.ts	"Handwriting: pasted {} stroke(s)"	diag: bound 4 - routine toast, shown only with the diagnostics setting on
 src/diag/InkTrace.ts	"Handwriting: stopping ink trace, saving the file..."	diag: bound 4 - an ink trace notice
 src/ink/EraserSize.ts	"bold"	eraser size name is saved; needs its own display word

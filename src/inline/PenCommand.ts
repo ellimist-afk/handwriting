@@ -38,7 +38,7 @@
  * only the rule.
  */
 
-import { toolIsLit } from "./MouseInk";
+import { markToolPicked, toolIsLit } from "./MouseInk";
 import { penInkEnabled, setPenInk } from "./PenInk";
 import { penHardwareSeen } from "./PenToolsMode";
 
@@ -80,12 +80,29 @@ export interface PenCommandHost {
  * (audit 170).
  */
 export function penIsLit(h: PenCommandHost): boolean {
-	const lit = toolIsLit(penInkEnabled()) || (penInkEnabled() && penHardwareSeen());
-	return lit && h.tool() === "pen" && !h.tipMode();
+	return anyToolLit() && h.tool() === "pen" && !h.tipMode();
+}
+
+/** Is some tool lit: pen input on and a tool picked, or a pen that has written here. */
+function anyToolLit(): boolean {
+	return toolIsLit(penInkEnabled()) || (penInkEnabled() && penHardwareSeen());
+}
+
+/** Keyboard on / off from the palette or a hotkey: any lit tool goes to keyboard mode, and the next press brings it back. */
+export function keyboardOnOff(h: PenCommandHost): boolean {
+	if (anyToolLit()) {
+		setPenInk(false);
+		h.afterFlip(false);
+		return false;
+	}
+	setPenInk(true);
+	markToolPicked();
+	h.afterFlip(true);
+	return true;
 }
 
 /**
- * "Pen on / off" (command id `inline-tool-pen`). Returns the state the pen
+ * The toolbar Pen button (id `inline-tool-pen`, filed in RegisterCommands.ts). Returns the state the pen
  * input is in afterwards, which is what the caller's toast names.
  *
  * Two cases and no third: the pen is lit, so put it down; or it is not - pen

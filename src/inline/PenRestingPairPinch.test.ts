@@ -33,7 +33,7 @@ type Pinch = { phase: string; ratio: number; at: { x: number; y: number }; penDo
 
 const PEN = 7;
 
-function rig(fingerInk = false) {
+function rig(fingerInk = false, canvasZoom = true) {
 	resetPenToolsForTest();
 	const el = fakeEl();
 	Object.assign(el, { scrollWidth: 2000, clientWidth: 800, scrollHeight: 2000, clientHeight: 600 });
@@ -47,6 +47,7 @@ function rig(fingerInk = false) {
 			...rec.cb,
 			fingerInk: () => fingerInk,
 			penOff: () => false,
+			pinchZoom: () => canvasZoom,
 			onPinch: (phase: string, ratio: number, at: { x: number; y: number }) =>
 				pinches.push({ phase, ratio, at: { ...at }, penDown }),
 		} as never,
@@ -195,5 +196,52 @@ describe("C5 (pin): a pinch with no pen", () => {
 		expect(h.pinches.map((p) => p.phase)).toEqual(["start", "move", "move", "end"]);
 		expect(h.pinches[2]!.ratio).toBeCloseTo(160 / 100, 6);
 		expect(h.pinches[3]!.at).toEqual({ x: 180, y: 100 });
+	});
+});
+
+describe("canvas on: a pair resting, not pinching, from before the pen landed until its lift", () => {
+	it("the pair spreads 30 px right after the lift: no pinch phase, the zoom stays", () => {
+		const h = rig();
+		h.down(1, 100);
+		h.down(2, 200);
+		expect(h.pinches, "premise: the resting pair has not pinched").toEqual([]);
+		h.pen("pointerdown");
+		expect(h.router.isStroking, "premise: the pen owns a stroke").toBe(true);
+		h.pen("pointermove", 410, 305);
+		h.pen("pointerup", 410, 305);
+		expect(h.router.isStroking, "premise: the stroke ended").toBe(false);
+		h.move(2, 215);
+		h.move(2, 230);
+		expect(h.pinches.map((p) => p.phase), "the resting pair zoomed the page at the lift").toEqual([]);
+		h.up(2, 230);
+		h.up(1, 100);
+	});
+
+	it("CONTROL: the same pair with no pen spreads 30 px: it pinches", () => {
+		const h = rig();
+		h.down(1, 100);
+		h.down(2, 200);
+		h.move(2, 215);
+		h.move(2, 230);
+		expect(h.pinches.map((p) => p.phase), "the pair pinched").toEqual(["start", "move", "move"]);
+		h.up(2, 230);
+		h.up(1, 100);
+	});
+});
+
+describe("control, canvas off: a pair resting from before the pen landed until its lift", () => {
+	it("the pair spreads 30 px right after the lift: the router takes no pinch (the browser's own pinch is a named limit)", () => {
+		const h = rig(false, false);
+		h.down(1, 100);
+		h.down(2, 200);
+		h.pen("pointerdown");
+		expect(h.router.isStroking, "premise: the pen owns a stroke").toBe(true);
+		h.pen("pointermove", 410, 305);
+		h.pen("pointerup", 410, 305);
+		h.move(2, 215);
+		h.move(2, 230);
+		expect(h.pinches.map((p) => p.phase), "the resting pair zoomed the page at the lift").toEqual([]);
+		h.up(2, 230);
+		h.up(1, 100);
 	});
 });

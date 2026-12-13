@@ -3,10 +3,10 @@
  * shown strokes and the retake. They are methods of InkOverlayPlugin, installed on its prototype when InkOverlay.ts loads.
  */
 import { type BlockInfo, BlockType, EditorView, ViewUpdate } from "@codemirror/view";
-import { type ChangeDesc, type Text } from "@codemirror/state";
+import { type ChangeDesc, type ChangeSet, type Text, Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { inkApplied, inkEffect, type InkOp } from "./InkHistory";
-import { ATTACHMENT_CONTEXT, alignShown, attachGroup, attachmentSelection, cellEdgeReached, cellStart, cellWords, detachGroup, insertSpaceMembers, isOpaqueAttachment, refindCollapsed, refindInTables, refreshTarget, resolveAttachments, resolveTarget, sameFileLinkSwaps, startsUndrawn, tableAround, tableCellIn, tableRows, targetAt, wordRangeUnder, wordsIn, type AttachmentData, type AttachmentRecord, type AttachmentStatus, type AttachmentTarget, type AttachStep, type TableCell, type TableRows, type WordPlace } from "./InkAttachments";
+import { ATTACHMENT_CONTEXT, alignShown, attachGroup, attachmentSelection, cellEdgeReached, cellStart, cellWords, cutLineOf, detachGroup, dropCutLines, insertSpaceMembers, isOpaqueAttachment, keepCutLines, mapTarget, refindCollapsed, refindInTables, refreshTarget, resolveAttachments, resolveTarget, sameFileLinkSwaps, startsUndrawn, tableAround, tableCellIn, tableRows, targetAt, wordRangeUnder, wordsIn, type AttachmentData, type AttachmentRecord, type AttachmentStatus, type AttachmentTarget, type AttachStep, type TableCell, type TableRows, type WordPlace } from "./InkAttachments";
 import { GROUP_READS_PER_MEASURE, shownList, type AttachFollow, type FollowSnapshot } from "./AttachFollow";
 import { newId } from "../model/PageData";
 import { InkStroke, type BBox } from "../ink/Stroke";
@@ -22,8 +22,15 @@ import { anchorTop } from "./DocumentTop";
 import { embedInkChanged } from "./EmbedInk";
 import { SPRITE_PAD, type AttachedGroup } from "./InkOverlayAttachedLayer";
 import { committedFloorFor } from "./InkOverlayRegistry";
+import { tracePinDrop, type PinDropEnd } from "../diag/InkActionRows";
 import type { InkReach } from "./FrontierCache";
 import type { CameraState } from "../camera/coordinates";
+
+/** The automatic path's terms for the shared pick: read and attach now or in the next measure, and told the target once attached. */
+export interface AutoAttachPick {
+	now: boolean;
+	attached(target: AttachmentTarget): void;
+}
 
 declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
@@ -44,6 +51,7 @@ declare module "./InkOverlay" {
 		firstsWaiting?: { old: InkStroke; now: InkStroke }[] | null;
 		placeFirstsWaiting(): void;
 		followMeasureNow(): void;
+		followPinchEnded(): void;
 		/** The rows cache re-place at idle after a follow move; its handle while pending. */
 		scheduleRowsIdle(): void;
 		rowsIdleRun(): void;
@@ -60,7 +68,10 @@ declare module "./InkOverlay" {
 		retakeLineAnchors(path: string, ids: readonly string[], dys?: readonly number[]): void;
 		applyAttachSettle(op: AttachStep & { path: string }, docChanged?: boolean, live?: boolean): boolean;
 		attachSelected(): boolean;
-		attachAt(path: string, id: string, ids: readonly string[], target: AttachmentTarget, ref: { x: number; y: number }): void;
+		attachInBox(ids: readonly string[], box: BBox | null, auto?: AutoAttachPick): boolean;
+		keepTillHoldEnds(key: string, again: () => void): void;
+		forgetHeldReads(): void;
+		attachAt(path: string, id: string, ids: readonly string[], target: AttachmentTarget, ref: { x: number; y: number }, history?: boolean): void;
 		followDocChanged(path: string, u: ViewUpdate): void;
 		followRefAt(pos: number, reader?: TableReader, legacy?: (t: TableRows, pos: number) => boolean): { x: number; y: number } | null;
 		requestFollowMeasure(): void;
@@ -81,8 +92,11 @@ declare module "./InkOverlay" {
 	}
 }
 
-/** Each surface's follow measure request: one object, so CodeMirror runs it once per measure however often asked. */
-type FollowRead = { changed: boolean; more: boolean; before: FollowSnapshot };
+/**
+ * Each surface's follow measure request: one object, so CodeMirror runs it once per measure however often asked.
+ * `lagged`: the groups in view were left unread as the camera lagged the scroller.
+ */
+type FollowRead = { changed: boolean; more: boolean; before: FollowSnapshot; held: boolean; lagged: boolean };
 /** A Live Preview table widget as one read phase meets it: its source rows and each shown row's cells, as drawn. */
 interface TableDom {
 	src: TableRows;
@@ -108,6 +122,13 @@ type TableReader = { table(block: { from: number; to: number }): TableDom | null
 /** The drag snapshot each surface's attached layer last painted under. */
 const attachedSnaps = new WeakMap<InkOverlayPlugin, object | null>();
 const followRequests = new WeakMap<InkOverlayPlugin, { key: object; read: () => FollowRead; write: (m: FollowRead) => void }>();
+/** Surfaces whose last follow read left groups unread as the camera lagged the scroller, till their next paint asks again. */
+const laggedReads = new WeakSet<InkOverlayPlugin>();
+/** How long a read a held zoom refused is kept for the hold's end. */
+export const HELD_READ_LIFE_MS = 2000;
+/** Reads a held zoom refused, per surface, asked again at its end: one per key, each with its life's timer. */
+type HeldRead = { again: () => void; timer: ReturnType<typeof setTimeout>; lost?: () => void };
+const heldReads = new WeakMap<InkOverlayPlugin, Map<string, HeldRead>>();
 /** The records list each surface's paint take last checked for a group it has not read: one check per list, not per frame. */
 const checkedLists = new WeakMap<InkOverlayPlugin, readonly AttachmentData[]>();
 /** The pending adoption each pane last met at a document change: each is looked at once per pane, at the first change after it came. */
@@ -305,6 +326,8 @@ function selectionAlone(u: ViewUpdate): boolean {
 	 * an update's new text is not yet the view's.
 	 */
 	function resolveAttachedText(this: InkOverlayPlugin, path: string, doc?: Text): void {
+		// An editor the plugin did not mount (a section pop-up's) resolves no groups: its text is not the note's.
+		if (this.container === null) return;
 		const follow = this.lineAnchors.follow;
 		// A group this resolve holds is checked again against this pane's text when its record changes.
 		follow.paneText = () => this.view?.state.doc ?? null;
@@ -327,6 +350,8 @@ function selectionAlone(u: ViewUpdate): boolean {
 	 * save; nothing here asks for one.
 	 */
 	function armLineAnchorPass(this: InkOverlayPlugin, path: string, ms: number): void {
+		// An editor the plugin did not mount (a section pop-up's) shows lines that are not the note's: no anchor is taken from them.
+		if (this.container === null) return;
 		this.lineAnchorPassWaits = false;
 		this.lineAnchorPassTimer = this.winRef.setTimeout(() => {
 			this.lineAnchorPassTimer = 0;
@@ -752,6 +777,8 @@ function selectionAlone(u: ViewUpdate): boolean {
 	 * moved, else the rectangles a follow moved. A note with no group and a blank layer reaches no canvas.
 	 */
 	function paintAttached(this: InkOverlayPlugin, cam: CameraState, all: boolean): void {
+		// The camera was synced in this paint: a follow read left unread while it lagged is asked again.
+		askLaggedRead(this);
 		const layer = this.attachedLayer;
 		if (!layer) return;
 		const path = this.filePath();
@@ -919,10 +946,15 @@ function selectionAlone(u: ViewUpdate): boolean {
 	 * Each record of `list` as this pane holds it now, `gone` as needing reattachment: the status a record put back with its
 	 * words nowhere in the text is followed with, every other group's hold kept as it stands.
 	 */
-	function heldStatus(follow: AttachFollow, list: readonly AttachmentData[], gone: string): Map<string, AttachmentStatus> {
+	function heldStatus(follow: AttachFollow, list: readonly AttachmentData[], gone: string | ReadonlySet<string>, found?: ReadonlySet<string>): Map<string, AttachmentStatus> {
 		const status = new Map<string, AttachmentStatus>();
 		for (const a of list) {
-			const held = a.id === gone || isOpaqueAttachment(a) || (a.target.to > a.target.from && !follow.followsText(a.id));
+			if (found?.has(a.id) && !isOpaqueAttachment(a)) {
+				status.set(a.id, "resolved");
+				continue;
+			}
+			const out = typeof gone === "string" ? a.id === gone : gone.has(a.id);
+			const held = out || isOpaqueAttachment(a) || (a.target.to > a.target.from && !follow.followsText(a.id));
 			status.set(a.id, held ? "needs-reattachment" : "resolved");
 		}
 		return status;
@@ -978,10 +1010,23 @@ function selectionAlone(u: ViewUpdate): boolean {
 	 * nothing moves. False when Attach is off for the selection or nothing can be read.
 	 */
 	function attachSelected(this: InkOverlayPlugin): boolean {
-		const path = this.filePath(), view = this.view, sig = this.lineAnchors.sig;
+		if (!this.filePath() || !this.view || !this.lineAnchors.sig) return false;
+		// The newest tap wins over one kept from a held zoom.
+		forgetHeldRead(this, "attach");
+		return this.attachInBox(this.selection.strokeIds, this.selectionBounds());
+	}
+
+	/** Attach's target pick for strokes `ids` in `box`, shared by lasso Attach and automatic attaching (`auto`: no notice, no undo step). */
+	function attachInBox(this: InkOverlayPlugin, ids: readonly string[], box: BBox | null, auto?: AutoAttachPick): boolean {
+		return pickInBox(this, ids, box, auto, !auto);
+	}
+
+	/** attachInBox's road; `keep`: a lasso tap's read the held zoom refuses is kept for its end (askHeldReads). */
+	function pickInBox(p: InkOverlayPlugin, ids: readonly string[], box: BBox | null, auto: AutoAttachPick | undefined, keep: boolean): boolean {
+		const path = p.filePath(), view = p.view, sig = p.lineAnchors.sig;
 		if (!path || !view || !sig) return false;
-		const sel = attachmentSelection(inlineInk.attachments(path), this.selection.strokeIds);
-		const box = this.selectionBounds(), px = view.scaleY * this.fontZoom;
+		const sel = attachmentSelection(inlineInk.attachments(path), ids);
+		const px = view.scaleY * p.fontZoom;
 		if (!sel.attach || !box || !(px > 0)) return false;
 		const h = (box.y + box.height / 2) * px, doc = view.state.doc;
 		let block = view.lineBlockAtHeight(h), above: { from: number; to: number } | null = null;
@@ -1012,59 +1057,148 @@ function selectionAlone(u: ViewUpdate): boolean {
 			const up = block.top > 0 ? view.lineBlockAtHeight(block.top - 1) : null;
 			above = up && up.from < block.from && up.to > up.from && !isWidgetBlock(up) ? up : null;
 		}
-		const text = doc.toString(), id = sel.groupIds[0] ?? newId("att"), at = block;
+		const text = doc.toString(), id = sel.groupIds[0] ?? newId("att"), at = block, tapped = [...ids];
+		const read = () => {
+			if (keep && p.pinchHeld()) return "held" as const;
+			const target = attachTargetIn(p, text, at, box, above);
+			if (!target) return "empty" as const;
+			const ref = p.followRefAt(target.from);
+			return ref ? { target, ref } : null;
+		};
+		const write = (m: ReturnType<typeof read>) => {
+			if (m === "held") {
+				keepHeldRead(p, "attach", () => {
+					const now = new Set(p.selection.strokeIds);
+					const same = now.size === tapped.length && tapped.every((s) => now.has(s));
+					if (p.view === view && view.state.doc === doc && p.filePath() === path && same) pickInBox(p, tapped, p.selectionBounds(), undefined, false);
+				});
+				return;
+			}
+			// An empty table cell: nothing attaches, and lasso Attach says so with today's words.
+			if (m === "empty") {
+				if (!auto) new Notice(ATTACH_STRINGS.noText);
+				return;
+			}
+			if (!m) return;
+			const made = () => {
+				if (view.state.doc !== doc || p.filePath() !== path) return;
+				p.attachAt(path, id, sel.expandedIds, m.target, m.ref, !auto);
+				if (auto && inlineInk.attachments(path).some((a) => a.id === id)) auto.attached(m.target);
+			};
+			if (auto?.now) made();
+			else queueMicrotask(made);
+		};
+		if (auto?.now) write(read());
+		else view.requestMeasure({ read, write });
+		return true;
+	}
+
+	function dropAttachPin(this: InkOverlayPlugin, id: string, w: Point2): boolean {
+		// The newest drop for a group wins over one kept from a held zoom.
+		forgetHeldRead(this, `pin ${id}`);
+		return pinDrop(this, id, w, true, this.pinchHeld());
+	}
+
+	/** A pin drop at world point `w`; `keep`: a read the held zoom refuses is kept for its end (askHeldReads); `held`: at the drop, for its row. */
+	function pinDrop(p: InkOverlayPlugin, id: string, w: Point2, keep: boolean, held: boolean): boolean {
+		let seen: AttachmentTarget | undefined;
+		const told = (end: PinDropEnd) => tracePinDrop(held, !keep, end, seen);
+		const path = p.filePath(), view = p.view;
+		const a = path ? inlineInk.attachments(path).find((x) => x.id === id) : undefined;
+		const px = view ? view.scaleY * p.fontZoom : 0;
+		if (!path || !view || !a || isOpaqueAttachment(a) || !(px > 0)) {
+			told("not asked");
+			return false;
+		}
+		const { h, block } = pinBlockAt(view, w.y * px, () => (rowPitch(p) / 2) * px), doc = view.state.doc, text = doc.toString();
+		// A table's line in Source mode (a row or its separator) refuses, as Live Preview's table widget does: there a pipe,
+		// the separator, a cell's padding or a word with markup would be read at the widget's edge, off its word.
+		if (h < block.top || h >= block.bottom || block.to <= block.from || isWidgetBlock(block) || sourceRowAt(text, block) !== null) {
+			new Notice(ATTACH_STRINGS.noText);
+			told("no text");
+			return false;
+		}
+		const at = { from: block.from, to: block.to };
 		view.requestMeasure({
 			read: () => {
-				const target = attachTargetIn(this, text, at, box, above);
-				if (!target) return "empty" as const;
-				const ref = this.followRefAt(target.from);
+				if (keep && p.pinchHeld()) return "held" as const;
+				const target = (seen = pinTargetAt(p, text, at, w));
+				const ref = p.followRefAt(target.from);
 				return ref ? { target, ref } : null;
 			},
 			write: (m) => {
-				// An empty table cell: nothing attaches, and Attach says so with today's words.
-				if (m === "empty") new Notice(ATTACH_STRINGS.noText);
-				else if (m) queueMicrotask(() => {
-					if (view.state.doc === doc && this.filePath() === path) this.attachAt(path, id, sel.expandedIds, m.target, m.ref);
+				if (m === "held") {
+					keepHeldRead(p, `pin ${id}`, () => {
+						if (p.view === view && view.state.doc === doc && p.filePath() === path) pinDrop(p, id, w, false, held);
+						else tracePinDrop(held, true, "note changed");
+					}, () => tracePinDrop(held, true, "forgotten"));
+					return;
+				}
+				if (!m) return told("no place read");
+				queueMicrotask(() => {
+					if (view.state.doc !== doc || p.filePath() !== path) return told("note changed");
+					const cur = inlineInk.attachments(path).find((x) => x.id === id);
+					if (!cur || isOpaqueAttachment(cur)) return told("note changed");
+					const t = cur.target;
+					// The same words: nothing to change while the group follows them.
+					if (t.kind === m.target.kind && t.from === m.target.from && t.to === m.target.to && p.lineAnchors.follow.followsText(id)) return told("same words");
+					const signed = p.lineAnchors.sig !== null;
+					p.attachAt(path, id, cur.strokeIds, m.target, m.ref);
+					p.redrawSelectionUI();
+					const now = inlineInk.attachments(path).find((x) => x.id === id);
+					told(now && !isOpaqueAttachment(now) && now.target.from === m.target.from && now.target.to === m.target.to ? "hooked" : signed ? "not written" : "no signature");
 				});
 			},
 		});
 		return true;
 	}
 
-	function dropAttachPin(this: InkOverlayPlugin, id: string, w: Point2): boolean {
-		const path = this.filePath(), view = this.view;
-		if (!path || !view) return false;
-		const a = inlineInk.attachments(path).find((x) => x.id === id);
-		const px = view.scaleY * this.fontZoom;
-		if (!a || isOpaqueAttachment(a) || !(px > 0)) return false;
-		const { h, block } = pinBlockAt(view, w.y * px, () => (rowPitch(this) / 2) * px), doc = view.state.doc, text = doc.toString();
-		// A table's line in Source mode (a row or its separator) refuses, as Live Preview's table widget does: there a pipe,
-		// the separator, a cell's padding or a word with markup would be read at the widget's edge, off its word.
-		if (h < block.top || h >= block.bottom || block.to <= block.from || isWidgetBlock(block) || sourceRowAt(text, block) !== null) {
-			new Notice(ATTACH_STRINGS.noText);
-			return false;
+	/** Keeps `again` under `key` for the held zoom's end, for HELD_READ_LIFE_MS at most; the newest wins; `lost`: told when it is not asked. */
+	function keepHeldRead(p: InkOverlayPlugin, key: string, again: () => void, lost?: () => void): void {
+		if (p.retiring) return lost?.();
+		forgetHeldRead(p, key);
+		let kept = heldReads.get(p);
+		if (!kept) heldReads.set(p, (kept = new Map<string, HeldRead>()));
+		const map = kept;
+		const timer = window.setTimeout(() => {
+			if (map.get(key)?.timer !== timer) return;
+			map.delete(key);
+			lost?.();
+		}, HELD_READ_LIFE_MS);
+		map.set(key, { again, timer, lost });
+	}
+
+	/** A step a held zoom refused, kept for the hold's end as a refused read is (keepHeldRead). */
+	function keepTillHoldEnds(this: InkOverlayPlugin, key: string, again: () => void): void {
+		keepHeldRead(this, key, again);
+	}
+
+	/** The read kept under `key`, if any, forgotten now. */
+	function forgetHeldRead(p: InkOverlayPlugin, key: string): void {
+		const kept = heldReads.get(p), k = kept?.get(key);
+		if (!kept || !k) return;
+		window.clearTimeout(k.timer);
+		kept.delete(key);
+		k.lost?.();
+	}
+
+	/** The zoom has let go of the page: each kept read is asked again, once. */
+	function askHeldReads(p: InkOverlayPlugin): void {
+		const kept = heldReads.get(p);
+		if (!kept || p.retiring || p.pinchHeld()) return;
+		heldReads.delete(p);
+		for (const k of kept.values()) {
+			window.clearTimeout(k.timer);
+			k.again();
 		}
-		const at = { from: block.from, to: block.to };
-		view.requestMeasure({
-			read: () => {
-				const target = pinTargetAt(this, text, at, w);
-				const ref = this.followRefAt(target.from);
-				return ref ? { target, ref } : null;
-			},
-			write: (m) => {
-				if (m) queueMicrotask(() => {
-					if (view.state.doc !== doc || this.filePath() !== path) return;
-					const cur = inlineInk.attachments(path).find((x) => x.id === id);
-					if (!cur || isOpaqueAttachment(cur)) return;
-					const t = cur.target;
-					// The same words: nothing to change while the group follows them.
-					if (t.kind === m.target.kind && t.from === m.target.from && t.to === m.target.to && this.lineAnchors.follow.followsText(id)) return;
-					this.attachAt(path, id, cur.strokeIds, m.target, m.ref);
-					this.redrawSelectionUI();
-				});
-			},
-		});
-		return true;
+	}
+
+	/** The overlay is unmounting: every kept read is dropped with its timer, and nothing is written, not even a row. */
+	function forgetHeldReads(this: InkOverlayPlugin): void {
+		const kept = heldReads.get(this);
+		if (!kept) return;
+		heldReads.delete(this);
+		for (const k of kept.values()) window.clearTimeout(k.timer);
 	}
 
 	/**
@@ -1527,7 +1661,7 @@ function selectionAlone(u: ViewUpdate): boolean {
 	 * keeps their members when the undo puts them back). The whole of it is worked out on a scratch list before any
 	 * write, so it lands whole or not at all. Every member's place is read where it is shown before any record goes.
 	 */
-	function attachAt(this: InkOverlayPlugin, path: string, id: string, ids: readonly string[], target: AttachmentTarget, ref: { x: number; y: number }): void {
+	function attachAt(this: InkOverlayPlugin, path: string, id: string, ids: readonly string[], target: AttachmentTarget, ref: { x: number; y: number }, history = true): void {
 		const sig = this.lineAnchors.sig, members = settleMembers(path, ids);
 		if (!sig || members.length === 0) return;
 		const list = inlineInk.attachments(path), strokeIds = members.map((s) => s.id), memberIds = new Set(strokeIds);
@@ -1568,16 +1702,16 @@ function selectionAlone(u: ViewUpdate): boolean {
 			return;
 		}
 		this.lineAnchors.follow.attached(record, this.view.lineBlockAt(target.from).top);
-		if (applied.length > 0) dispatchSteps(this, [...applied, op]);
+		if (applied.length > 0 || !history) dispatchSteps(this, [...applied, op], history);
 		else this.dispatchInk(op);
 		this.lineAnchorsMoved(path, false);
 	}
 
-	/** One editor history step of several ink effects, the store already holding them (inkApplied). */
-	function dispatchSteps(overlay: InkOverlayPlugin, ops: readonly InkOp[]): void {
+	/** One editor history step of several ink effects, the store already holding them (inkApplied); with `history` false, no step. */
+	function dispatchSteps(overlay: InkOverlayPlugin, ops: readonly InkOp[], history = true): void {
 		try {
 			const effects = ops.map((op) => inkEffect.of(overlay.stampInkIdentity(op)));
-			overlay.view.dispatch({ effects, annotations: [inkApplied.of(true), isolateHistory.of("full")] });
+			overlay.view.dispatch({ effects, annotations: [inkApplied.of(true), history ? isolateHistory.of("full") : Transaction.addToHistory.of(false)] });
 		} catch (err) {
 			console.error("[handwriting] ink history dispatch failed", err);
 		}
@@ -1775,6 +1909,72 @@ function selectionAlone(u: ViewUpdate): boolean {
 		return true;
 	}
 
+	/** A drag-drop move (one range deleted, exactly its text put in elsewhere): each target that stood wholly inside it, at the insert's place. */
+	function droppedMove(prior: readonly AttachmentData[], mapped: readonly AttachmentData[], changes: ChangeSet, was: Text, doc: Text): readonly AttachmentData[] {
+		const cut: number[] = [], put: { at: number; text: string }[] = [];
+		let n = 0;
+		changes.iterChanges((fa, ta, fb, _tb, text) => {
+			n++;
+			if (ta > fa && text.length === 0) cut.push(fa, ta);
+			else if (ta === fa && text.length > 0) put.push({ at: fb, text: text.toString() });
+		});
+		if (n !== 2 || cut.length !== 2 || put.length !== 1) return mapped;
+		const lo = cut[0]!, hi = cut[1]!, ins = put[0]!;
+		if (was.sliceString(lo, hi) !== ins.text) return mapped;
+		const before = new Map(prior.map((a) => [a.id, a]));
+		let out: AttachmentData[] | null = null;
+		for (let i = 0; i < mapped.length; i++) {
+			const a = mapped[i]!, p = before.get(a.id);
+			if (!p || isOpaqueAttachment(a) || isOpaqueAttachment(p)) continue;
+			const t = p.target;
+			if (t.from >= t.to || t.from < lo || t.to > hi || !standsIn([p], was)) continue;
+			const from = ins.at + (t.from - lo), to = from + (t.to - t.from);
+			const base = Math.max(0, from - ATTACHMENT_CONTEXT), next = refreshTarget({ ...t, from: from - base, to: to - base }, doc.sliceString(base, Math.min(doc.length, to + ATTACHMENT_CONTEXT)));
+			(out ??= mapped.slice())[i] = { ...a, target: { ...next, from, to } };
+		}
+		return out ?? mapped;
+	}
+
+	/** The records this update's attach steps put in from none with a text change, each target on this update's text. */
+	function putInWithText(o: InkOverlayPlugin, u: ViewUpdate, path: string, list: readonly AttachmentData[]): Map<string, AttachmentTarget> | null {
+		let out: Map<string, AttachmentTarget> | null = null;
+		for (const tr of u.transactions ?? []) {
+			if (!tr.docChanged) continue;
+			if (out) for (const [id, t] of out) out.set(id, mapTarget(t, tr.changes));
+			for (const e of tr.effects) {
+				if (!e.is(inkEffect)) continue;
+				const op = e.value;
+				if (op.type !== "attach" || op.before || !op.after || isOpaqueAttachment(op.after) || o.opPath(op) !== path) continue;
+				const now = list.find((a) => a.id === op.id), t = op.after.target;
+				if (!now || isOpaqueAttachment(now) || now.target.from !== t.from || now.target.to !== t.to || now.target.text !== t.text) continue;
+				(out ??= new Map()).set(op.id, now.target);
+			}
+		}
+		return out;
+	}
+
+	/** The mapped list with each record `fresh` names kept on `doc`, found again there, or held where its step put it. */
+	function keptOnThisText(follow: AttachFollow, mapped: readonly AttachmentData[], fresh: ReadonlyMap<string, AttachmentTarget>, doc: Text | null): readonly AttachmentData[] {
+		let out: AttachmentData[] | null = null, gone: Set<string> | null = null, found: Set<string> | null = null, text: string | null = null;
+		mapped.forEach((a, i) => {
+			const t = fresh.get(a.id);
+			if (!t || isOpaqueAttachment(a)) return;
+			let at = t;
+			if (doc && !standsIn([{ ...a, target: t }], doc)) {
+				const p = follow.putBack({ ...a, target: t }, text ??= doc.toString());
+				if (p) {
+					at = p;
+					(found ??= new Set()).add(a.id);
+				} else (gone ??= new Set()).add(a.id);
+			}
+			if (a.target !== at) (out ??= mapped.slice())[i] = { ...a, target: at };
+		});
+		const list = out ?? mapped;
+		if (gone || found) follow.setList(list, heldStatus(follow, list, gone ?? new Set(), found ?? undefined));
+		else if (out) follow.setList(out);
+		return list;
+	}
+
 	/**
 	 * A document change, for attached groups: their targets mapped and their points moved by the line block's top delta,
 	 * read from the height map (allowed inside an update). A moved correction is a real edit: the page is written.
@@ -1824,25 +2024,34 @@ function selectionAlone(u: ViewUpdate): boolean {
 			u.changes.iterChangedRanges((_fa, _ta, _fb, tb) => { if (tb > last) last = tb; });
 			if (last >= 0) below = u.state.doc.lineAt(last).to;
 		}
-		const view = this.view, mapped = follow.docChanged(u.changes, (pos) => view.lineBlockAt(pos).top, view.scaleY * this.fontZoom, below, swaps);
+		const fresh = putInWithText(this, u, path, prior);
+		const view = this.view;
+		let mapped = follow.docChanged(u.changes, (pos) => view.lineBlockAt(pos).top, view.scaleY * this.fontZoom, below, swaps);
+		if (fresh) mapped = keptOnThisText(follow, mapped, fresh, u.state?.doc ?? null);
 		const edit = follow.takeEdited();
+		// A drag-drop's words take their targets to the drop, read from the change alone, before any search.
+		const moved = u.startState && u.state ? droppedMove(prior, mapped, u.changes, u.startState.doc, u.state.doc) : mapped;
 		// A target whose text was deleted takes it back when the change puts the same words back with their context (an undo,
 		// a paste of the cut line): looked for only when some target is collapsed and the change inserts text.
-		let found = mapped;
-		const collapsed = mapped.some((a) => !isOpaqueAttachment(a) && a.target.from === a.target.to);
+		let found = moved;
+		const collapsed = moved.some((a) => !isOpaqueAttachment(a) && a.target.from === a.target.to);
 		// A cell target typed at its first or last letter stays its cell's (refindInTables): looked for only when the change
 		// reaches a target's edge on a line holding a pipe, read from that line alone.
 		const edged = !collapsed && !!u.startState && cellEdgeReached(prior, u.changes, (pos) => u.startState.doc.lineAt(pos));
 		if (u.state && (collapsed || edged)) {
 			// A word or cell in a table the change rewrote whole (every table edit the app writes): found in its cell again.
-			if (u.startState) found = refindInTables(prior, mapped, () => u.startState.doc.toString(), () => u.state.doc.toString(), u.changes);
+			if (u.startState) found = refindInTables(prior, moved, () => u.startState.doc.toString(), () => u.state.doc.toString(), u.changes);
+			// Each word the change cut keeps its old line, read before the change: a paste takes it back only on that line whole.
+			if (collapsed && u.startState) keepCutLines(path, prior, found, u.startState.doc);
 			// Each insert with its range in the new text: a target is found again only inside one, never on the same words
 			// left standing elsewhere in the note.
 			const inserted: { from: number; to: number; text: string }[] = [];
 			if (collapsed) u.changes.iterChanges((_fa, _ta, fb, tb, text) => { if (text.length > 0) inserted.push({ from: fb, to: tb, text: text.toString() }); });
-			if (inserted.length > 0) found = refindCollapsed(found, inserted, () => u.state.doc.toString());
-			if (found !== mapped) follow.setList(found);
+			if (inserted.length > 0) found = refindCollapsed(found, inserted, () => u.state.doc.toString(), cutLineOf(path));
 		}
+		// A kept cut line goes once its group is found again or gone.
+		dropCutLines(path, found);
+		if (found !== mapped) follow.setList(found);
 		// A table rewritten around a word or cell group moves its words with no move of the block's top (a column widened by
 		// a later row, a cell beside it wrapping): its groups are read again at the next measure.
 		if (u.state && tableGroupTouched(view, found, u.changes)) follow.layoutChanged();
@@ -1903,12 +2112,73 @@ function selectionAlone(u: ViewUpdate): boolean {
 			}
 			return any;
 		};
+		const held = p.pinchHeld();
+		// One layout read: the scroller's place now against the one the camera was last synced at (each paint syncs it). The
+		// scroller can move after the paint (a fling's next step, or the editor's own move inside its measure, as a zoom's
+		// height pass makes): a word read through that camera lands off by the move. So the camera is synced here, inside the
+		// read, and the words are read through it; a fling's groups are read as they come into view, not at its stop. Where
+		// the sync is refused (a pinch's raster deferred, no container, a stroke in flight owning its frame, a scale it cannot
+		// measure) or not made (below) the camera still lags, so no group is read: each keeps its last correction, and the
+		// read is asked again once a paint has synced the camera (askLaggedRead). A held pinch refuses every read anyway.
+		// A rig built by `Object.create(InkOverlayPlugin.prototype)` runs no field initialisers and has no sync stash: no lag is
+		// known there, and its reads are made as before.
+		const sd = held || typeof p.lastSyncScrollTop !== "number" ? null : view.scrollDOM;
+		const top = sd ? sd.scrollTop : 0, left = sd ? sd.scrollLeft : 0;
+		// A sync made here stashes the place read above; a refused one leaves the stash where the last sync put it.
+		const off = () => !!sd && (top !== p.lastSyncScrollTop || left !== p.lastSyncScrollLeft);
+		// No sync here while the font size differs from the last sync's: the read is refused, and a paint syncs it.
+		const font = p.contentStyle?.fontSize;
+		if (off() && (font === undefined || font === p.lastSyncFontStr)) p.syncCamera();
+		const lags = off();
 		const m = follow.measure({
 			inView: (pos) => pos >= vp.from && pos <= vp.to,
 			refAt: (pos) => p.followRefAt(pos, reader, legacy),
 			blockTop: (pos) => view.lineBlockAt(pos).top,
-		}, cap);
-		return { ...m, before };
+		}, lags ? 0 : cap);
+		// At cap 0 `more` says a group in view is left to read.
+		const lagged = lags && m.more;
+		if (lagged) laggedReads.add(p);
+		else if (!held) laggedReads.delete(p);
+		return { ...m, before, held, lagged };
+	}
+
+	/**
+	 * At the attached layer's paint, after the camera's sync: a follow read left unread as the camera lagged is asked again,
+	 * once. Paced by paints, not a loop: that read is refused again only if the scroller moves after this sync. No layout read.
+	 */
+	function askLaggedRead(p: InkOverlayPlugin): void {
+		if (!laggedReads.has(p) || p.pinchHeld()) return;
+		laggedReads.delete(p);
+		p.requestFollowMeasure();
+	}
+
+	/** A pinch has ended: every attached group in view is read in the layout the end left, and a move paints now. */
+	function followPinchEnded(this: InkOverlayPlugin): void {
+		askHeldReads(this);
+		// With no attached ink nothing is read, and the note's path is not asked for.
+		const follow = this.lineAnchors?.follow, path = follow?.any ? this.filePath() : null;
+		if (!path || !this.container || this.pinchHeld()) return;
+		follow.layoutChanged();
+		if (this.inUpdate) {
+			this.requestFollowMeasure();
+			return;
+		}
+		const paintsNow = () => this.builder === null && this.mode === "ink" && !this.inkPaintAwaitsMeasure &&
+			!this.frame.locked && this.repaintQueued && !this.inQueuedFrame;
+		let m = followRead(this, Infinity);
+		// Left unread as the camera lagged the scroller (the end moved it): the end's frame is painted first, which syncs the
+		// camera, and the groups are read again after it, so a moved group still shows in that frame. With no paint made now,
+		// the end's paint asks again.
+		if (m.lagged && paintsNow()) {
+			// Read again here, so the paint does not ask it (a measure it asked would run first, at this read's layout read).
+			laggedReads.delete(this);
+			paintQueuedNow(this);
+			m = followRead(this, Infinity);
+		}
+		if (!m.changed) return;
+		this.followMoved(path, m.before);
+		// The queued frame may be the next one: paint now, so the end's frame shows each group at its new read.
+		if (paintsNow()) paintQueuedNow(this);
 	}
 
 	/**
@@ -1922,16 +2192,29 @@ function selectionAlone(u: ViewUpdate): boolean {
 		if (!path || !follow.any || !this.container || this.frame.locked || this.pinchScaleNow !== 1) return;
 		follow.setList(inlineInk.attachments(path));
 		follow.layoutChanged();
-		const m = followRead(this, Infinity);
+		let m = followRead(this, Infinity);
+		// Left unread as the camera lagged the scroller: this frame's paint is made first, which syncs the camera, and the
+		// groups are read again after it, so a moved group still paints in this frame. With no paint queued, the next
+		// paint asks again.
+		if (m.lagged && this.repaintQueued && !this.inQueuedFrame) {
+			laggedReads.delete(this);
+			paintQueuedNow(this);
+			m = followRead(this, Infinity);
+		}
 		if (!m.changed) return;
 		this.followMoved(path, m.before);
 		if (!this.repaintQueued || this.inQueuedFrame) return;
 		// The queued frame is the next one: paint now, before this frame shows, as that frame's repaint would.
-		this.inQueuedFrame = true;
+		paintQueuedNow(this);
+	}
+
+	/** The queued frame's paint, made now (inside it, a further paint now is not made). */
+	function paintQueuedNow(p: InkOverlayPlugin): void {
+		p.inQueuedFrame = true;
 		try {
-			this.repaint();
+			p.repaint();
 		} finally {
-			this.inQueuedFrame = false;
+			p.inQueuedFrame = false;
 		}
 	}
 
@@ -1946,7 +2229,10 @@ function selectionAlone(u: ViewUpdate): boolean {
 				write: (m) => {
 					const path = this.filePath();
 					if (m.changed && path) this.followMoved(path, m.before);
-					if (m.more) this.requestFollowMeasure();
+					// Reads refused under a held pinch ask nothing more: the pinch's end reads every group (followPinchEnded). Reads
+					// left as the camera lagged neither: asked again here they would run in this same measure, before any paint
+					// syncs the camera; the next paint asks (askLaggedRead).
+					if (m.more && !m.held && !m.lagged) this.requestFollowMeasure();
 				},
 			};
 			followRequests.set(this, req);
@@ -1975,6 +2261,7 @@ export function installLineAnchors(proto: InkOverlayPlugin): void {
 		followMoved,
 		placeFirstsWaiting,
 		followMeasureNow,
+		followPinchEnded,
 		scheduleRowsIdle,
 		rowsIdleRun,
 		lineOnScreen,
@@ -1988,6 +2275,9 @@ export function installLineAnchors(proto: InkOverlayPlugin): void {
 		detachSelected,
 		dropAttachPin,
 		attachSelected,
+		attachInBox,
+		keepTillHoldEnds,
+		forgetHeldReads,
 		attachAt,
 		expandToAttachedGroups,
 		dispatchDrop,

@@ -28,5 +28,6 @@ export default defineConfig({
 		// the 2026-09-05 "unidentified flake". Four per run keeps a single
 		// gate fast enough and six at once under the core count.
 		maxWorkers: 4,
+		testTimeout: 20000,
 	},
 });

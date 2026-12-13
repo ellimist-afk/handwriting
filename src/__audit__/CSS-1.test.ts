@@ -34,7 +34,7 @@ import { mountOverlay } from "../inline/mountRig.test.util";
 import { InlineInkStore, type InlineInkHost } from "../inline/InlineInkStore";
 import { UnreadableFrontmatterError, claimMarkdown, hasFrontmatterBlock } from "../inline/InlineClaim";
 import { tracePageIdWrite } from "../diag/NoteTraceRows";
-import { parseMarkdownPage } from "../model/MarkdownPage";
+import { FM_PAGE_ID, parseMarkdownPage } from "../model/MarkdownPage";
 import { isSafePageId, type PageData, type ParseResult } from "../model/PageData";
 import type { InkStroke } from "../ink/Stroke";
 
@@ -90,7 +90,7 @@ const claimBody = between(
 	"\n\t}\n\nexport function installPageIdentity",
 	identity
 );
-expect(claimBody).toContain("const r = claimMarkdown(data, proposedId);");
+expect(claimBody).toContain("const r = claimMarkdown(data, proposedId, ");
 // The body refuses a frontmatter block Obsidian cannot parse; both names are PageIdentity.ts imports from InlineClaim.
 expect(claimBody).toContain("hasFrontmatterBlock(data)");
 expect(claimBody).toContain("throw new UnreadableFrontmatterError();");
@@ -99,6 +99,7 @@ const makeClaimNotePageId = new Function(
 	"hasFrontmatterBlock",
 	"UnreadableFrontmatterError",
 	"tracePageIdWrite",
+	"FM_PAGE_ID",
 	transformSync(
 		`return async function claimNotePageId(path: string, proposedId: string, guard?: any): Promise<any> {\n${claimBody}\n};`,
 		{ loader: "ts", target: "es2022" }
@@ -211,7 +212,7 @@ class World {
 	}
 	host(): InlineInkHost {
 		const notePageId = makeNotePageId(isSafePageId).bind(this.plugin);
-		const claimNotePageId = makeClaimNotePageId(claimMarkdown, hasFrontmatterBlock, UnreadableFrontmatterError, tracePageIdWrite).bind(this.plugin);
+		const claimNotePageId = makeClaimNotePageId(claimMarkdown, hasFrontmatterBlock, UnreadableFrontmatterError, tracePageIdWrite, FM_PAGE_ID).bind(this.plugin);
 		return {
 			readPageId: (path) => notePageId(path),
 			claimId: (path, proposedId) => claimNotePageId(path, proposedId),

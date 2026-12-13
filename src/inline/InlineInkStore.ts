@@ -336,8 +336,12 @@ export interface NoteRecord {
 	 */
 	duplicateLocked: boolean;
 	claimInFlight: Promise<void> | null;
-	/** The claim was refused on frontmatter Obsidian cannot read; strokes are held. */
+	/** The claim was refused on frontmatter Obsidian cannot read, or on an id key it cannot change; strokes are held. */
 	claimRefused: boolean;
+	/** For an id key the claim cannot change: the frontmatter block it was refused on; null otherwise. */
+	claimRefusedOn: string | null;
+	/** That refusal was on an id key only Obsidian's cache held, not the note's text. */
+	claimRefusedOnCache: boolean;
 	/** The sidecar read in progress; a mutation racing it waits for the merge. */
 	loadInFlight: Promise<boolean> | null;
 	/** The post-claim first write is armed once per claim, not once per stroke. */
@@ -424,6 +428,8 @@ function freshRecord(): NoteRecord {
 		duplicateLocked: false,
 		claimInFlight: null,
 		claimRefused: false,
+		claimRefusedOn: null,
+		claimRefusedOnCache: false,
 		loadInFlight: null,
 		claimFollowUpArmed: false,
 		noticed: false,
@@ -464,11 +470,11 @@ export class InlineInkStore {
 	}
 
 	/**
-	 * Ink is waiting to be saved: a save parked behind a read or a claim, or a first write still in flight. A settle
-	 * that gave up with none of these left only a read open, and no ink rides on it; the unload notice asks this.
+	 * Ink is waiting to be saved: a save parked behind a read or a claim, a first write still in flight, or ink held by a
+	 * failed page id write. A settle that gave up with none of these left only a read open; the unload notice asks this.
 	 */
 	parkedInk(): boolean {
-		return this.pendingPersists.size > 0 || this.firstWrites.size > 0;
+		return this.pendingPersists.size > 0 || this.firstWrites.size > 0 || this.claimOwed();
 	}
 
 	/** How many times this note's strokes have changed in this session: a raster drawn at one count is stale at another. -1 with no record. */
@@ -508,6 +514,12 @@ export class InlineInkStore {
 		return rec.reloading
 			? rec.strokes.filter((stroke) => rec.localStrokeIds.has(stroke.id))
 			: rec.strokes;
+	}
+
+	/** True while the note's ink is held read-only: a newer format, a canvas page, or a page id another note shares. */
+	isHeldReadOnly(path: string): boolean {
+		const rec = this.byPath.get(path);
+		return rec !== undefined && (rec.futureLocked || rec.legacyLocked || rec.duplicateLocked);
 	}
 
 	/**

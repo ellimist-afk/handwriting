@@ -360,6 +360,11 @@ export function paperCssChangeAll(): void {
 	for (const p of instances) p.paperCssChanged();
 }
 
+/** A theme or snippet switch: each overlay forgets the chrome its held column kept (columnCssChanged). */
+export function columnCssChangeAll(): void {
+	for (const p of instances) p.columnCssChanged();
+}
+
 /** Everything the A/B comparison against the canvas view needs, as text. */
 export function copyInlineInkMetrics(): string {
 	let downs = 0;

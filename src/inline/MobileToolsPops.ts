@@ -294,10 +294,15 @@ declare module "./MobileTools" {
 	 * them: the pdf surface reaches its `ensureTools` from a cursor path.
 	 */
 	function stale(this: MobileTools): boolean {
+		// The same two questions the build asks: does the device offer it, and is it the bottom row.
+		const off = this.offNow();
 		for (const spec of CONDITIONAL_BUTTONS) {
-			const want = spec.shownOn?.(this.host) ?? true;
+			const want = (spec.shownOn?.(this.host) ?? true) && spec.commandId !== off;
 			if (want !== this.built.has(spec.commandId)) return true;
 		}
+		// The bottom row moved: the row it reached is on this strip, or the row it left is not.
+		if (off !== null && this.built.has(off)) return true;
+		if (this.offId !== null && this.offId !== off && !this.built.has(this.offId)) return true;
 		return false;
 	}
 

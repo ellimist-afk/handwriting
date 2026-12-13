@@ -92,7 +92,8 @@ function drawnStroke(id: string): InkStroke {
 	return {
 		id, tool: "pen", color: "#000000", width: 2,
 		points: [{ x: 100, y: 300, pressure: 0.5, t: 0 }],
-		bbox: { x: 98, y: 298, width: 44, height: 16 },
+		// The box the builder makes: the point padded by twice the width on every side.
+		bbox: { x: 96, y: 296, width: 8, height: 8 },
 		createdAt: 1,
 	} as InkStroke;
 }

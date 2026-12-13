@@ -41,6 +41,7 @@ import {
 import { FoldOrderControl, detectStripWidth } from "../../src/inline/FoldOrderControl";
 import { installObsidianDom } from "./obsidianDom";
 import HandwritingPlugin, { HandwritingSettingTab } from "../../src/main";
+import { restorePenHardwareEverSeen } from "../../src/inline/PenToolsMode";
 
 let fingerAvailable = false;
 const fakeHost = (): MobileToolsHost => ({
@@ -115,6 +116,8 @@ export interface FoldOrderOptions {
 	noWorkspace?: boolean;
 	/** No `.mod-active` leaf, so the cascade takes its own fallback branch. */
 	noActiveLeaf?: boolean;
+	/** The device has seen a pen before the control is built, so the Keyboard row is there. */
+	penSeen?: boolean;
 }
 
 /** Everything one look at the control can see, in one round trip. */
@@ -174,6 +177,7 @@ function buildFoldOrder(opts: FoldOrderOptions): void {
 	document.body.innerHTML = "";
 	saved = normalizeFoldOrder(opts.initialOrder ?? []);
 	fingerAvailable = opts.fingerAvailable === true;
+	if (opts.penSeen === true) restorePenHardwareEverSeen();
 	setStripFoldOrder(saved);
 	// No scrollbars: a horizontal scrollbar from the fixed modal would take
 	// width off the workspace and make the two measurements argue.
@@ -402,16 +406,7 @@ function rowWidths(): RowWidthProbe {
 /**
  * The list's width with every row at rest, and with the first one picked up.
  *
- * A list sized to its own content is sized to its rows' BORDER boxes, and the
- * row under the finger wears a thicker border - so the two numbers are only
- * equal if the drag state was written not to change the box. They must be:
- * a list that grows two pixels the instant a grip is pressed moves the dashed
- * line, the "More" label and every row's right edge under the hand that is
- * dragging.
- *
- * EVERY row in turn, not the first: a list sized to its content takes the
- * WIDEST row's box, so picking up a short row proves nothing - only the widest
- * one can push the list out. `dragging` is the worst of them.
+ * Each row is picked up in turn; `dragging` is the width furthest from rest, equal when a picked-up row keeps its box.
  *
  * The class is toggled directly rather than through a pointer gesture: what is
  * being measured is the STYLE's effect on layout, and a synthetic drag would

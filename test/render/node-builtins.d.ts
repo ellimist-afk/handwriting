@@ -25,6 +25,9 @@ declare module "node:fs" {
 	export function writeFileSync(path: string, data: string | Uint8Array): void;
 	export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
 	export function existsSync(path: string): boolean;
+	// `SmoothInkLift.test.ts` walks `src` to find every call of the fit.
+	export function readdirSync(path: string): string[];
+	export function statSync(path: string): { isDirectory(): boolean };
 }
 
 /** Optional exact-baseline control and trace output for scroll expansion. */

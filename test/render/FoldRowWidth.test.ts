@@ -1,25 +1,10 @@
 /**
- * HOW WIDE A REORDER ROW IS.
+ * HOW WIDE A REORDER ROW IS: every row runs the settings box's full width, at
+ * every pane width, with a floor so the drag target never becomes a sliver.
  *
- * "why is there so much space still on the right" (alan, 2026-09-06, on the
- * five rows of the Toolbar buttons control). The rows were full-bleed: the
- * grip, the icon and the label all sat at the left and the row's border ran on
- * to 400px whatever the label said, five rows deep, directly under a pill of
- * six icons that is exactly as wide as its own content. The ruling is that a
- * row is no wider than its content, with a floor so the drag target and the
- * drop zone stay big enough to hit.
- *
- * THE MEASUREMENT HAS TO BE COMPARATIVE, and against the row's own ink rather
- * than against the card: a row is "too wide" only relative to what is written
- * in it. So every assertion below is a distance between the label's last pixel
- * and the row's border - a number that only a real engine has, because the
- * name span is a flex child that stretches and its `offsetWidth` is the row's
- * leftover space, not the text's width. `rowWidths()` measures the text with a
- * Range for that reason.
- *
- * A REAL BROWSER for the usual reason as well: `FoldOrderControl` builds a
- * preview `MobileTools` whose fold is computed from measured widths, and the
- * unit suite measures zero for everything.
+ * Edge against edge in a real browser: each row against the list, the list
+ * against the box's content box. The unit suite measures zero for everything,
+ * and `FoldOrderControl` builds its preview fold from measured widths.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -34,18 +19,14 @@ afterAll(async () => {
 	await browser?.close();
 });
 
-/**
- * The row's own trailing chrome: 10px of padding-right and a 1px border. Two
- * more pixels of tolerance for sub-pixel text measurement, and no more - the
- * defect being pinned is a gap of a hundred and seventy.
- */
+/** A row's own trailing chrome (10px padding-right, 1px border) plus 2px for sub-pixel text. */
 const TRAILING = 13;
 
 /** The floor the ruling asks for, so the drop zone never becomes a sliver. */
 const FLOOR = 200;
 
-describe("a reorder row is no wider than its content", () => {
-	it("ends just after the longest label, not at the card's edge", async () => {
+describe("a reorder row runs the box's full width", () => {
+	it("runs the box's full width, from its inner left edge to its inner right edge", async () => {
 		const h = await openFoldOrder(browser, { realStrip: true, modalWidth: 700, viewport: 1400 });
 		try {
 			const p = await h.rowWidths();
@@ -59,19 +40,34 @@ describe("a reorder row is no wider than its content", () => {
 			expect(widths.size, `rows have different widths: ${[...widths].join(", ")}`).toBe(1);
 			expect(p.cardInnerWidth).toBeGreaterThanOrEqual(FLOOR);
 
-			// THE RULING. The row stops where its longest label stops, plus the
-			// padding and border that label sits inside.
+			const inner = await h.page.evaluate(() => {
+				const card = document.querySelector(".handwriting-fold-card")!;
+				const s = getComputedStyle(card);
+				const r = card.getBoundingClientRect();
+				return { left: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), right: r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight) };
+			});
 			const ink = Math.max(...p.rows.map((r) => r.textRight));
-			const slack = p.rows[0]!.right - ink;
-			expect(
-				slack,
-				`the widest row runs ${Math.round(slack)}px past its own text ` +
-					`(row ${Math.round(p.rows[0]!.width)}px, card ${Math.round(p.cardInnerWidth)}px)`
-			).toBeLessThanOrEqual(TRAILING);
+			expect(inner.right - ink, `longest label ends at ${ink}, box inner right ${inner.right}`).toBeGreaterThan(TRAILING);
 
-			// And the row is genuinely narrower than the room it was offered,
-			// which is the complaint in one number.
-			expect(p.cardInnerWidth - p.rows[0]!.width).toBeLessThan(48);
+			// THE RULING. The list spans the box's content box, and every row spans the list.
+			const listRight = p.listLeft + p.listWidth;
+			expect(Math.abs(p.listLeft - inner.left), `list left ${p.listLeft}, box inner left ${inner.left}`).toBeLessThanOrEqual(1);
+			expect(Math.abs(listRight - inner.right), `list right ${listRight}, box inner right ${inner.right}`).toBeLessThanOrEqual(1);
+			for (const row of p.rows) {
+				expect(Math.abs(row.left - p.listLeft), `${row.label} left ${row.left}, list left ${p.listLeft}`).toBeLessThanOrEqual(1);
+				expect(Math.abs(row.right - listRight), `${row.label} right ${row.right}, list right ${listRight}`).toBeLessThanOrEqual(1);
+			}
+
+			// And the box runs the settings row's own edges.
+			const edges = await h.page.evaluate(() => {
+				const row = document.querySelector(".handwriting-fold-order-row")!;
+				const s = getComputedStyle(row);
+				const r = row.getBoundingClientRect();
+				const card = document.querySelector(".handwriting-fold-card")!.getBoundingClientRect();
+				return { rowLeft: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), rowRight: r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight), cardLeft: card.left, cardRight: card.right };
+			});
+			expect(Math.abs(edges.cardLeft - edges.rowLeft), `box left ${edges.cardLeft}, settings row ${edges.rowLeft}`).toBeLessThanOrEqual(1);
+			expect(Math.abs(edges.cardRight - edges.rowRight), `box right ${edges.cardRight}, settings row ${edges.rowRight}`).toBeLessThanOrEqual(1);
 		} finally {
 			await h.close();
 		}

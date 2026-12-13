@@ -59,6 +59,9 @@ export function stylusOnlyTouches(touches: ArrayLike<TouchLike>): boolean {
  */
 export const PALM_RADIUS_KEYBOARD_PX = 40;
 
+/** A lone touch wider than the parole line, landing with the pen near, earns its pan only by its travel this many ms after its down. */
+export const PALM_PAROLE_WIDE_MS = 50;
+
 interface SizedTouch {
 	touchType?: string;
 	radiusX?: number;

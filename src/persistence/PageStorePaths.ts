@@ -8,6 +8,7 @@ import { isSafePageId, parsePage } from "../model/PageData";
 import { installMethods } from "../inline/InstallMethods";
 import { contentStamp, folderOf, type PageStore } from "./PageStore";
 import { tl } from "../i18n/tl";
+import { isPdfCopyId } from "./SyncToolCopies";
 
 declare module "./PageStore" {
 	interface PageStore {
@@ -183,6 +184,8 @@ declare module "./PageStore" {
 				if (cut && cutSuffix) cut.add(n.slice(0, -cutSuffix.length));
 				if (!isLiveSidecarName(n)) continue;
 				const id = n.slice(0, -".json".length);
+				// A OneDrive copy of a PDF's page, by its name alone, is not a page.
+				if (isPdfCopyId(id)) continue;
 				if (seen.has(id)) continue;
 				seen.add(id);
 				ids.push(id);

@@ -6,7 +6,7 @@ import { type SlidesActions } from "./SlidesActions";
 import { timerHost } from "../util/RuntimeScheduler";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
 import { SlidesDeck, type SlidesInkHost } from "./SlidesInkSurface";
-import { setSlidesLiveDeck } from "./SlidesPersistence";
+import { quitGoneLook, setSlidesLiveDeck, slidesHeldInkOwed } from "./SlidesPersistence";
 
 // ---- module-level controller ----------------------------------------------
 
@@ -174,8 +174,9 @@ export async function reloadSlidesExternal(sidecarId: string): Promise<boolean> 
  * starting a claim, and TRUE only when everything actually drained. A deck
  * disposed a moment ago is still in `drains` - its drain outlives the `deck`
  * binding, which `scanForSlides` nulls the instant the container goes.
+ * At quit (atQuit), a held deck with ink owed first takes its one look, under the same deadline.
  */
-export async function settleSlidesInk(maxWaitMs = 2000): Promise<boolean> {
+export async function settleSlidesInk(maxWaitMs = 2000, atQuit = false): Promise<boolean> {
 	let expire: (v: boolean) => void = () => {};
 	const deadline = new Promise<boolean>((r) => {
 		expire = r;
@@ -183,6 +184,8 @@ export async function settleSlidesInk(maxWaitMs = 2000): Promise<boolean> {
 	const scheduler = timerHost();
     const timer = scheduler.setTimeout(() => expire(true), maxWaitMs);
 	try {
+		const look = atQuit && deck ? quitGoneLook(deck) : null;
+		if (look && (await Promise.race([look.then(() => false, () => false), deadline]))) return false;
 		for (let pass = 0; pass < 4; pass++) {
 			const inFlight: Promise<unknown>[] = [...drains, ...(deck?.inFlightWork() ?? [])];
 			if (inFlight.length === 0) return true;
@@ -203,9 +206,10 @@ export async function settleSlidesInk(maxWaitMs = 2000): Promise<boolean> {
  * deck's page id claim (opened only by a stroke), or its sidecar read with a save parked behind it or ink not yet
  * written. The same states teardown counts as parked (SlidesBind.ts:351). A settle that gave up with none of these
  * left only a read open, and no ink rides on it; the unload notice asks this.
+ * At quit (atQuit), also a live deck held on a damaged reload with ink drawn under the hold.
  */
-export function slidesParkedInk(): boolean {
-	return drains.size > 0 || deck?.claimInFlight != null || (deck?.loadInFlight != null && (deck.saveAfterLoad || deck.dirty));
+export function slidesParkedInk(atQuit = false): boolean {
+	return drains.size > 0 || deck?.claimInFlight != null || (deck?.loadInFlight != null && (deck.saveAfterLoad || deck.dirty)) || (atQuit && deck != null && slidesHeldInkOwed(deck));
 }
 
 /**

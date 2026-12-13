@@ -2,7 +2,7 @@ import type { TFile } from "obsidian";
 import { diagnosticsEnabled } from "./DiagSwitch";
 import { tr } from "../inline/InlinePenRouterTrace";
 
-/** Pen-trace row types for a note opening, its camera restore, a page-id write, a duplicate sighting and repair, and an ink reload or dropped record. */
+/** Pen-trace row types for a note opening, its camera restore, a page-id write, a duplicate sighting and repair, an ink reload or dropped record, a held note read again, and a font reference taken. */
 export const NOTE_OPEN_ROW = "note-open";
 export const CAMERA_RESTORE_ROW = "camera-restore";
 export const PAGE_ID_WRITE_ROW = "page-id-write";
@@ -10,6 +10,8 @@ export const DUPLICATE_SEEN_ROW = "duplicate-seen";
 export const DUPLICATE_REPAIR_ROW = "duplicate-repair";
 export const INK_RELOAD_ROW = "ink-reload";
 export const INK_DROPPED_ROW = "ink-dropped";
+export const HELD_READ_ROW = "held-read";
+export const FONT_REF_TAKEN_ROW = "font-ref-taken";
 
 /** What one try to put a note's remembered camera back did. */
 export type CameraRestoreOutcome =
@@ -91,7 +93,11 @@ export type DuplicateRepairEnd =
 	| "locked: slides clone unreadable"
 	| "locked: flush or clone threw"
 	| "locked: clone exists"
-	| "locked: newer format";
+	| "locked: newer format"
+	| "locked: id not rewritten";
+
+/** The copy still reads the shared id in Obsidian and its id could not be rewritten. */
+export const DUPLICATE_ID_NOT_REWRITTEN: DuplicateRepairEnd = "locked: id not rewritten";
 
 /** A duplicate repair starting: whether the copy is the active note and whether it is duplicate-locked. */
 export function traceDuplicateRepairStart(
@@ -138,6 +144,32 @@ export function traceInkReload(strokesChanged: boolean): void {
 export function traceInkDropped(duplicateLocked: boolean): void {
 	if (!diagnosticsEnabled()) return;
 	row(INK_DROPPED_ROW, `ink record dropped (page id gone), duplicate locked=${yn(duplicateLocked)}`);
+}
+
+const refText = (px: number | null): string => (px === null || px === 0 ? "none" : String(px));
+
+/** A held note's file read again: whether it is still held, what changed, and what its panes were told. */
+export function traceHeldRead(
+	stillHeld: boolean,
+	strokesChanged: boolean,
+	refBefore: number | null,
+	refAfter: number | null,
+	told: { ink: boolean; reread: boolean }
+): void {
+	if (!diagnosticsEnabled()) return;
+	row(
+		HELD_READ_ROW,
+		`held note read again: still held=${yn(stillHeld)}, strokes changed=${yn(strokesChanged)}, reference ${refText(refBefore)} -> ${refText(refAfter)}, panes told ink=${yn(told.ink)} reread=${yn(told.reread)}`
+	);
+}
+
+/** What made an open pane take its note's stored font reference, outside the note's open. */
+export type FontRefTakenVia = "ink change" | "reread" | "lift";
+
+/** An open pane took its note's stored font reference, or held it for the contact in hand. */
+export function traceFontRefTaken(via: FontRefTakenVia, held: boolean, from: number, to: number | null): void {
+	if (!diagnosticsEnabled()) return;
+	row(FONT_REF_TAKEN_ROW, `${held ? "held for the contact" : "taken"} via ${via}, reference ${refText(from)} -> ${refText(to)}`);
 }
 
 /** The editor view parts the caret read uses; each is optional. */

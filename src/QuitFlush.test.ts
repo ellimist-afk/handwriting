@@ -260,6 +260,8 @@ function pdfDevice() {
 	const pdfStore = new PdfInkStore();
 	const reads: string[] = [];
 	const faults = new Map<string, Fault[]>();
+	const asks: string[] = [];
+	const askFaults = new Map<string, "throw"[]>();
 	pdfStore.attachHost({
 		load: async (id, options) => {
 			reads.push(id);
@@ -273,6 +275,12 @@ function pdfDevice() {
 		},
 		schedule: (id, data) => d.store.schedule(id, data),
 		notice: () => {},
+		penDown: () => (d.store.watchPens(), (d.store.pensDown?.size ?? 0) > 0),
+		inkFileThere: async (id) => {
+			asks.push(id);
+			if (askFaults.get(id)?.shift() === "throw") throw new Error(`the look at ${id}'s ink file failed`);
+			return d.store.app.vault.adapter.exists(d.store.pinnedPath(id));
+		},
 	});
 	Object.assign(d.plugin, { pdfStore });
 	return {
@@ -280,6 +288,8 @@ function pdfDevice() {
 		pdfStore,
 		reads,
 		faults,
+		asks,
+		askFaults,
 		put: (id: string, text: string): void => d.adapter.externalWrite(d.store.path(id), text),
 		bytes: (id: string): string | undefined => d.adapter.files.get(d.store.path(id)),
 		/** The stroke ids the file holds now; null with no file. */
@@ -407,5 +417,384 @@ describe("closing Obsidian with ink owed on a PDF whose ink file could not be re
 
 		expect(q.state.resolved, "the quit task did not finish").toBe(true);
 		expect(q.atEnd[second], "a read that threw on one PDF stopped another PDF's save").toEqual(["old", `drawn-${second}`]);
+	});
+});
+
+/** The PDF store's wait between a read that finds a damaged ink file gone and its one more look. */
+const GONE_LOOK_MS = 10_000;
+
+/** Every ink file of `id` on disk, the live one and any copy kept beside it, with the stroke ids each holds. */
+function inkFiles(d: PdfDevice, id: string): { path: string; strokes: string[] }[] {
+	const live = d.store.path(id);
+	const stem = live.replace(/\.json$/, "");
+	return [...d.adapter.files.entries()]
+		.filter(([path]) => path === live || (path.startsWith(`${stem}.conflict-`) && path.endsWith(".json")))
+		.map(([path, text]) => ({ path, strokes: parsePage(text, id).data.strokes.map((s) => s.id) }));
+}
+
+/**
+ * The ink file read damaged and a stroke was drawn (owed); then the file is gone, removed by the user or a sync. One
+ * read with no file keeps the lock, since a sync replacing the file writes it back; still gone at one more look after a
+ * wait, or at quit, there is nothing to write over: the lock lifts and the owed stroke is saved.
+ */
+describe("ink owed on a PDF whose damaged ink file is then gone", () => {
+	afterEach(async () => {
+		for (const finish of hung.splice(0)) finish();
+		await vi.advanceTimersByTimeAsync(100);
+	});
+
+	it("Q7 the poll's reread finds no file, and the look after the wait none: the lock lifts and the owed stroke is written", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		expect(d.inFile(OWED_PDF), "precondition: the file is gone").toBeNull();
+
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		expect(d.pdfStore.inkReady(OWED_PDF), "one read with no file lifted the lock").toBe(false);
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+
+		expect(d.reads.length, "precondition: the reread and the look ran").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the PDF stayed locked with its ink file gone").toBe(true);
+		expect(d.inFile(OWED_PDF), "the stroke drawn under the lock reached no file").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q8 the file is gone at quit: the quit task writes the owed stroke before it resolves", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+
+		const q = quitAndWatch(d, OWED_PDF);
+		expect(q.tasks.list.length, "owed ink on a PDF added no quit task").toBe(1);
+		await vi.advanceTimersByTimeAsync(CAP_MS - 1);
+
+		expect(q.state.resolved, "the quit task did not finish").toBe(true);
+		expect(q.atEnd[OWED_PDF], "the owed stroke was in no file when the window closed: the PDF opens blank").toEqual([
+			`drawn-${OWED_PDF}`,
+		]);
+	});
+
+	it("Q9 control: the damaged file is still there at the poll's reread: the lock stays and nothing is written", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		const before = d.bytes(OWED_PDF);
+
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await d.store.flush();
+
+		expect(d.asks.length, "precondition: one check asked after the file").toBe(1);
+		expect(d.reads.length, "precondition: the reread ran, and the check read nothing").toBe(2);
+		expect(d.pdfStore.inkReady(OWED_PDF), "a damaged file still there unlocked the PDF").toBe(false);
+		expect(d.bytes(OWED_PDF), "the damaged file was written over").toBe(before);
+		expect(d.pdfStore.lockedWithUnsavedInk(), "the stroke drawn under the lock is no longer owed").toContain(OWED_PDF);
+	});
+
+	it("Q10 the file is gone with nothing drawn, and still gone at the look: the lock lifts and nothing is written", async () => {
+		const d = pdfDevice();
+		d.put(OWED_PDF, DAMAGED_BYTES);
+		await d.pdfStore.ensureLoaded(OWED_PDF);
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: the damaged read locked the PDF").toBe(false);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+		await vi.advanceTimersByTimeAsync(CAP_MS);
+
+		expect(d.reads.length, "precondition: the reread and the look ran").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the PDF stayed locked with its ink file gone").toBe(true);
+		expect(d.inFile(OWED_PDF), "a file was written with nothing owed to it").toBeNull();
+	});
+
+	it("Q11 control: under the newer-version lock the file is gone: the lock stays and nothing is written at quit", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		d.put(OWED_PDF, pdfFile(OWED_PDF, NEWER_SCHEMA, "old"));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: the newer version's file keeps the PDF locked").toBe(false);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+
+		const q = quitAndWatch(d, OWED_PDF);
+		await vi.advanceTimersByTimeAsync(CAP_MS);
+
+		expect(q.state.resolved, "the quit task did not finish").toBe(true);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the newer-version lock lifted").toBe(false);
+		expect(q.atEnd[OWED_PDF], "ink was written under the newer-version lock").toBeNull();
+	});
+
+	it("Q12 the file is gone, then written back sound before the look: the reread merges it with the owed stroke, in one file", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: one read with no file keeps the lock").toBe(false);
+		d.put(OWED_PDF, pdfFile(OWED_PDF, undefined, "synced"));
+
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await d.store.flush();
+
+		expect(d.pdfStore.inkReady(OWED_PDF), "the sound file written back did not lift the lock").toBe(true);
+		expect(d.inFile(OWED_PDF), "the file's stroke and the owed one are not both in the file").toEqual(["synced", `drawn-${OWED_PDF}`]);
+		expect(inkFiles(d, OWED_PDF).map((f) => f.path), "a second ink file was made").toEqual([d.store.path(OWED_PDF)]);
+	});
+
+	it("Q13 the file still gone at the look, then written back before the save lands: both kept, in two files, one notice", async () => {
+		const d = pdfDevice();
+		const kept: string[] = [];
+		d.store.onConflict = (pageId, keptAs) => kept.push(`${pageId} ${keptAs}`);
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: the look lifted the lock").toBe(true);
+		expect(d.store.hasQueuedWrite(OWED_PDF), "precondition: the owed save is queued, not landed").toBe(true);
+		d.put(OWED_PDF, pdfFile(OWED_PDF, undefined, "synced"));
+
+		await d.store.flush();
+
+		const files = inkFiles(d, OWED_PDF);
+		expect(files.length, "the file written back and the owed save are not in two files").toBe(2);
+		expect(d.inFile(OWED_PDF), "the owed stroke is not in the live file").toEqual([`drawn-${OWED_PDF}`]);
+		expect(files.flatMap((f) => f.strokes).sort(), "a stroke was lost: both sets are not on disk").toEqual(["synced", `drawn-${OWED_PDF}`].sort());
+		expect(kept.length, "the copy kept was not told once").toBe(1);
+	});
+
+	it("Q14 the file gone, back damaged, then gone again: the wait starts over, one read with no file keeps the lock", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS / 2);
+		d.put(OWED_PDF, DAMAGED_BYTES);
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: the damaged file back keeps the lock").toBe(false);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS / 2);
+		await drain();
+		await d.store.flush();
+		expect(d.pdfStore.inkReady(OWED_PDF), "the lock lifted at the first wait's end: the earlier wait was counted").toBe(false);
+		expect(d.inFile(OWED_PDF), "the owed stroke was written before the wait").toBeNull();
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS / 2);
+		await drain();
+		await d.store.flush();
+		expect(d.pdfStore.inkReady(OWED_PDF), "the lock stayed after the wait that started over").toBe(true);
+		expect(d.inFile(OWED_PDF), "the stroke drawn under the lock reached no file").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q15 a pen is down when each look is due: no read and the lock stays; each look comes after the pen is up", async () => {
+		const pens = new EventTarget();
+		vi.stubGlobal("addEventListener", pens.addEventListener.bind(pens));
+		vi.stubGlobal("removeEventListener", pens.removeEventListener.bind(pens));
+		const pen = (type: string): void => {
+			pens.dispatchEvent(Object.assign(new Event(type), { pointerType: "pen", pointerId: 7 }));
+		};
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+
+		pen("pointerdown");
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS + 3000);
+		await drain();
+		expect(d.reads.length, "the first look read the ink file with a pen down").toBe(1);
+		pen("pointerup");
+		await vi.advanceTimersByTimeAsync(1000);
+		await drain();
+		expect(d.reads.length, "no first look after the pen was up").toBe(2);
+		expect(d.pdfStore.inkReady(OWED_PDF), "one look with no file lifted the lock").toBe(false);
+
+		pen("pointerdown");
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS + 3000);
+		await drain();
+		expect(d.reads.length, "the second look read the ink file with a pen down").toBe(2);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the lock lifted with a pen down").toBe(false);
+		pen("pointerup");
+		await vi.advanceTimersByTimeAsync(1000);
+		await drain();
+		await d.store.flush();
+
+		expect(d.reads.length, "no second look after the pen was up").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the lock stayed after the pen was up and the file still gone").toBe(true);
+		expect(d.inFile(OWED_PDF), "the stroke drawn under the lock reached no file").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q16 the plugin unloads with a look waiting: the look never runs, and a read after the unload waits for none", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+
+		d.pdfStore.cancelPendingDeletes();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		expect(d.reads.length, "the look ran after the unload").toBe(2);
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+
+		await d.store.flush();
+
+		expect(d.reads.length, "a read after the unload armed a look").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the lock lifted after the unload with no exit read").toBe(false);
+		expect(d.inFile(OWED_PDF), "ink was written after the unload").toBeNull();
+	});
+
+	it("Q17 the file is removed and nothing reads it: the looks find it gone, and after the waits the owed stroke is written", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		expect(d.asks.length, "precondition: the check asked after the file").toBe(1);
+		expect(d.reads.length, "no look read the ink file").toBe(2);
+		expect(d.pdfStore.inkReady(OWED_PDF), "one look with no file lifted the lock").toBe(false);
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+
+		expect(d.reads.length, "precondition: the two looks ran").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the PDF stayed locked with its ink file gone").toBe(true);
+		expect(d.inFile(OWED_PDF), "the stroke drawn under the lock reached no file").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q18 the damaged file is still there at the first look and removed later: a later look finds it gone, and the stroke is written", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		expect(d.asks.length, "precondition: the first check asked after the file").toBe(1);
+		expect(d.reads.length, "the first check read the damaged file that was still there").toBe(1);
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: the damaged file still there keeps the lock").toBe(false);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		expect(d.pdfStore.inkReady(OWED_PDF), "one look with no file lifted the lock").toBe(false);
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+
+		expect(d.reads.length, "precondition: the second check's read and the look after it ran").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the PDF stayed locked with its ink file gone").toBe(true);
+		expect(d.inFile(OWED_PDF), "the stroke drawn under the lock reached no file").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q19 a look's read throws: the looks go on, find the file gone, and the stroke is written", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		d.faults.set(OWED_PDF, ["throw"]);
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		expect(d.reads.length, "precondition: the first look ran and threw").toBe(2);
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+
+		expect(d.reads.length, "the looks stopped after a read threw").toBe(4);
+		expect(d.pdfStore.inkReady(OWED_PDF), "the PDF stayed locked with its ink file gone").toBe(true);
+		expect(d.inFile(OWED_PDF), "the stroke drawn under the lock reached no file").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q20 the damaged file stays through three checks: each asks after it and none reads it, the one whose ask throws too", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		const before = d.bytes(OWED_PDF);
+		const readsBefore = d.reads.length;
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		d.askFaults.set(OWED_PDF, ["throw"]);
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+
+		expect(d.asks.length, "precondition: three checks asked after the file").toBe(3);
+		expect(d.reads.length - readsBefore, "a check read the damaged file that was still there").toBe(0);
+		expect(d.pdfStore.inkReady(OWED_PDF), "a check unlocked the PDF").toBe(false);
+		expect(d.bytes(OWED_PDF), "the damaged file was written over").toBe(before);
+		expect(d.pdfStore.lockedWithUnsavedInk(), "the stroke drawn under the lock is no longer owed").toContain(OWED_PDF);
+	});
+});
+
+/** A second read with no file inside the wait does not lift the lock. */
+describe("a second read with no file inside the wait", () => {
+	afterEach(async () => {
+		for (const finish of hung.splice(0)) finish();
+		await vi.advanceTimersByTimeAsync(100);
+	});
+
+	it("Q21 the poll's reread and another read 2 s later both find no file: the lock stays till the look after the wait", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await vi.advanceTimersByTimeAsync(2000);
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await d.store.flush();
+
+		expect(d.reads.length, "precondition: both reads ran").toBe(3);
+		expect(d.pdfStore.inkReady(OWED_PDF), "a second read with no file inside the wait lifted the lock").toBe(false);
+		expect(d.inFile(OWED_PDF), "the owed stroke was written inside the wait").toBeNull();
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS - 2000);
+		await drain();
+		await d.store.flush();
+		expect(d.pdfStore.inkReady(OWED_PDF), "the look after the wait did not lift the lock").toBe(true);
+		expect(d.inFile(OWED_PDF), "the owed stroke reached no file after the wait").toEqual([`drawn-${OWED_PDF}`]);
+	});
+
+	it("Q22 the quit's read finds the damaged file and the close is stopped; the file is then removed: one read with no file keeps the lock till the look after the wait", async () => {
+		const d = pdfDevice();
+		await owe(d, OWED_PDF);
+		const readsBeforeQuit = d.reads.length;
+
+		const q = quitAndWatch(d, OWED_PDF);
+		await vi.advanceTimersByTimeAsync(CAP_MS - 1);
+		expect(q.state.resolved, "precondition: the quit task finished").toBe(true);
+		expect(d.reads.length, "precondition: the quit read the file").toBeGreaterThan(readsBeforeQuit);
+		expect(d.pdfStore.inkReady(OWED_PDF), "precondition: the quit's read found the damaged file and kept the lock").toBe(false);
+
+		await d.adapter.remove(d.store.path(OWED_PDF));
+		const readsBeforePoll = d.reads.length;
+		await d.pdfStore.reloadExternal(OWED_PDF);
+		await drain();
+		await d.store.flush();
+		expect(d.reads.length, "precondition: the poll's reread ran").toBe(readsBeforePoll + 1);
+		expect(d.pdfStore.inkReady(OWED_PDF), "after the stopped close, one read with no file lifted the lock").toBe(false);
+		expect(d.inFile(OWED_PDF), "the owed stroke was written inside the wait").toBeNull();
+
+		await vi.advanceTimersByTimeAsync(GONE_LOOK_MS);
+		await drain();
+		await d.store.flush();
+		expect(d.pdfStore.inkReady(OWED_PDF), "the look after the wait did not lift the lock").toBe(true);
+		expect(d.inFile(OWED_PDF), "the owed stroke reached no file after the wait").toEqual([`drawn-${OWED_PDF}`]);
 	});
 });

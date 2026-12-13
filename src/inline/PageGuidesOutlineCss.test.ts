@@ -1,12 +1,6 @@
 /**
  * The page guides' dashed outline as styles.css writes it on the box the overlay places (PageGuides.test.ts holds the
  * box's place and size; test/render/PageGuidesOutline.test.ts reads the same from the computed style and the screen).
- *
- * The line style is in one place on the box rule: the ink (the faint text token), the dash (4 px) and
- * the gap (4 px). Three background layers draw every line from those: the left and right side lines (a column the
- * paper's rule wide at each edge, dashed down from the top) and the page ends (a tile a dash and a gap wide and a page
- * tall, its dash in the bottom left corner). The cut class drops the right line only; a preview and the setting off
- * draw nothing.
  */
 import { describe, expect, it } from "vitest";
 import css from "../../styles.css?raw";
@@ -65,21 +59,28 @@ describe("the outline's three layers", () => {
 		expect(layers(d.get("background-repeat")).slice(0, 2)).toEqual(["no-repeat", "no-repeat"]);
 		expect(d.has("border-style") || d.has("border") || d.has("border-width"), "no border").toBe(false);
 	});
-	it("page ends: the third layer, a tile a dash and a gap wide and a page tall, its dash at the bottom left, across and down the box", () => {
+	it("the top and the page ends: the overlay's line list after the side lines, one layer a line, no tile, dashed from the left", () => {
 		const d = box();
-		expect(d.get("background-image"), "the dash: a rule tall at the page's foot, a dash long from the tile's left").toContain(", conic-gradient(from 180deg at var(--handwriting-page-guide-dash) calc(var(--handwriting-page-guide-pitch, 979.2px) - var(--handwriting-paper-rule, 1px)), var(--handwriting-page-guide-ink) 0deg 90deg, transparent 90deg)");
-		expect(layers(d.get("background-size"))[2]).toBe("calc(var(--handwriting-page-guide-dash) + var(--handwriting-page-guide-gap)) var(--handwriting-page-guide-pitch, 979.2px)");
-		expect(layers(d.get("background-position"))[2], "the first dash at the box's left").toBe("left top");
-		expect(layers(d.get("background-repeat"))[2]).toBe("repeat");
+		expect(layers(d.get("background-image")).slice(2), "the line list and nothing else: no tile").toEqual(["var(--handwriting-page-guide-lines-image, none)"]);
+		expect(layers(d.get("background-size")).slice(2), "each line its own size, from the list").toEqual(["var(--handwriting-page-guide-lines-size, auto)"]);
+		expect(layers(d.get("background-position")).slice(2), "each line's place, from the list").toEqual(["var(--handwriting-page-guide-lines-position, left top)"]);
+		expect(layers(d.get("background-repeat")).every(r => r === "no-repeat"), `each line once ${d.get("background-repeat")}`).toBe(true);
+		expect(rule(BOX), "no page-end tile").not.toContain("conic-gradient");
+		expect(d.get("--handwriting-page-guide-end"), "a line's dash: from the left, a dash then a gap, in the guides' ink").toBe("repeating-linear-gradient(to right, var(--handwriting-page-guide-ink) 0px, var(--handwriting-page-guide-ink) var(--handwriting-page-guide-dash), transparent var(--handwriting-page-guide-dash), transparent calc(var(--handwriting-page-guide-dash) + var(--handwriting-page-guide-gap)))");
 	});
 	it("the cut class drops the right line and nothing else", () => {
 		expect([...decls(rule(`${BOX}.handwriting-page-guides-open`)).entries()]).toEqual([["--handwriting-page-guide-right", "none"]]);
 	});
 });
 
-describe("pins: nothing drawn in a preview or with the setting off", () => {
-	it("a preview blanks every layer", () => {
-		expect([...decls(rule(`${BOX}.handwriting-page-guides-previewing`)).entries()]).toEqual([["background-image", "none !important"]]);
+describe("pins: a preview's own look, nothing with the setting off", () => {
+	it("a preview paints the overlay's lines, one layer each, no tile; nothing without them", () => {
+		expect([...decls(rule(`${BOX}.handwriting-page-guides-previewing`)).entries()]).toEqual([
+			["background-image", "var(--handwriting-page-guide-preview-image, none)"],
+			["background-size", "var(--handwriting-page-guide-preview-size, auto)"],
+			["background-position", "var(--handwriting-page-guide-preview-position, left top)"],
+			["background-repeat", "no-repeat"],
+		]);
 	});
 	it("the setting off hides the box", () => {
 		expect(decls(rule(`body.handwriting-page-guides-off ${BOX}`)).get("display")).toBe("none");

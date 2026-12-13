@@ -278,6 +278,7 @@ class MovedVersion implements InkStroke {
 	widthMode: InkStroke["widthMode"];
 	pressureProfile: InkStroke["pressureProfile"];
 	pressureSensitivity: InkStroke["pressureSensitivity"];
+	gen: InkStroke["gen"];
 	device: InkStroke["device"];
 	page: InkStroke["page"];
 	lineAnchor: InkStroke["lineAnchor"];
@@ -296,6 +297,7 @@ class MovedVersion implements InkStroke {
 		this.widthMode = s.widthMode;
 		this.pressureProfile = s.pressureProfile;
 		this.pressureSensitivity = s.pressureSensitivity;
+		this.gen = s.gen;
 		this.device = s.device;
 		this.page = s.page;
 		this.lineAnchor = s.lineAnchor;

@@ -520,7 +520,7 @@ describe("the ink follows its block across a page break", () => {
 		expect(svg.style.display, "and not by an inline style").toBeUndefined();
 		for (const b of [blocks[0]!, blocks[1]!]) {
 			expect(b.style.position, "strips are placed inside a positioned block").toBe("relative");
-			expect(b.style.breakInside, "its lines move whole to the next page").toBe("avoid");
+			expect(b.style.breakInside, "not held whole: its lines break across pages as with no ink").toBeUndefined();
 		}
 	});
 
@@ -549,21 +549,21 @@ describe("the ink follows its block across a page break", () => {
 		expect(stripsOf(blocks[0]!)[0]!.getAttribute("viewBox")!.split(" ")[3], "the first span ends at the held top").toBe(`${SCREEN_SPANS[1]! - embedInkBounds(ink).y}`);
 	});
 
-	it("gives a block whose span meets no ink no strip, though its lines still stay together", () => {
+	it("gives a block whose span meets no ink no strip, and does not hold its lines together", () => {
 		const { root, blocks } = blockContainer(doc, 816);
 		attachEmbedInk(root as unknown as HTMLElement, "a.md", ink);
 		exportCalls(root);
 		expect(stripsOf(blocks[2]!).length).toBe(0);
-		expect(blocks[2]!.style.breakInside, "every block moves whole, so the page count holds").toBe("avoid");
+		expect(blocks[2]!.style.breakInside, "no block is held whole, so the pages are the same note's with no ink").toBeUndefined();
 	});
 
-	it("keeps the lines of every block together from the screen call on, before the print media flips", () => {
+	it("makes every block a box for its strip from the screen call on, before the print media flips, holding none whole", () => {
 		const { root, blocks } = blockContainer(doc, 816);
 		attachEmbedInk(root as unknown as HTMLElement, "a.md", ink);
 		doc.printMedia = false;
 		doc.fire("beforeprint");
 		for (const b of blocks) {
-			expect(b.style.breakInside, "the print takes its page count from the layout made as the media flips").toBe("avoid");
+			expect(b.style.breakInside, "a block breaks across pages where the same note's with no ink does").toBeUndefined();
 			expect(b.style.position).toBe("relative");
 		}
 		expect(blocks.flatMap(stripsOf).length, "strips wait for the print media").toBe(0);
@@ -1921,6 +1921,19 @@ describe("a kept run's room prints as a box inside the block above it", () => {
 		expect(boxesIn(c.root).length, "no box after the release").toBe(0);
 		expect(c.blocks[0]!.style.getPropertyValue("margin-bottom"), "the run's own margin back").toBe(room);
 		expect(c.ps.map((p) => p.getAttribute("style")), "no style attribute on a paragraph").toEqual([null, null, null]);
+	});
+
+	it("the phone or tablet cut holds each block whole, as it did before; the release gives each block's own break-inside back", () => {
+		const c = attached(runInk());
+		const el = c.root as unknown as HTMLElement;
+		c.blocks[0]!.style.breakInside = "auto";
+		// As buildMobileExport builds: the old layer released, then the screen call with the cut.
+		printVectorFor(el, "a.md", false);
+		printVectorFor(el, "a.md", true, true);
+		expect(c.blocks.flatMap(stripsOf).length, "premise: the cut made strips").toBeGreaterThan(0);
+		expect(c.blocks.map((b) => b.style.breakInside), "each block held whole").toEqual(c.blocks.map(() => "avoid"));
+		printVectorFor(el, "a.md", false);
+		expect(c.blocks.map((b) => b.style.breakInside), "each block's own break-inside back").toEqual(c.blocks.map((_, k) => (k ? undefined : "auto")));
 	});
 
 	it("F7 cell 14: the plugin's teardown while the fold holds gives the box and every margin back", () => {

@@ -8,7 +8,7 @@
  * group that does not (one script gives it a member anchored on the line below its word, the line an Enter moves), members
  * whose anchors are taken again and free anchored ink. After each step every stroke's line anchor, each pane's vouch and
  * stamp for it, every count retakeMembers answered and how many anchors each call replaced or cleared are compared with a
- * record taken from the build before the change (test/fixtures/retake-members-64d938be.json). HW_RETAKE_RECORD=<file>
+ * record taken with kept anchors (test/fixtures/retake-members-kept-anchors.json). HW_RETAKE_RECORD=<file>
  * writes that record instead of comparing.
  *
  * The rig is a bare overlay over a fake view, as in AttachRangeTarget.test.ts: every character CW world px wide, rows LH
@@ -34,7 +34,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 const CW = 14, LH = 40, FH = 26, COLS = 30, NARROW = 20;
 const LINES = ["a first line at the top", "the quick brown fox jumps", "a second plain line", "third line here", "fifth line down here"];
-const RECORD = "test/fixtures/retake-members-64d938be.json";
+const RECORD = "test/fixtures/retake-members-kept-anchors.json";
 
 /** The rows of one line wrapped at `cols`: [start, end) offsets, a row's trailing spaces kept on it. */
 function rowsOf(text: string, cols: number): { start: number; end: number }[] {

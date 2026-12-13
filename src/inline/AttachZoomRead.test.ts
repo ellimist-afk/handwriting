@@ -4,7 +4,7 @@
  * shown after one measure. Each cell runs at 1 (the control) and at 1.5 (the zoomed case). The real followRefAt on a bare
  * overlay, a fake view whose coordsAtPos reports the words' place scaled by the zoom, as the zoomed editor shows it.
  */
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@codemirror/state";
 import { InkOverlayPlugin } from "./InkOverlay";
 import { inlineInk } from "./InkOverlayRegistry";
@@ -13,6 +13,10 @@ import { emptyPage } from "../model/PageData";
 import { computeBBox, type InkStroke } from "../ink/Stroke";
 import { SelectionModel } from "../objects/SelectionModel";
 import { targetAt, type AttachmentRecord } from "./InkAttachments";
+
+beforeEach(() => {
+	vi.stubGlobal("window", globalThis);
+});
 
 const SIG = { width: 892, fontPx: 26, charWidth: 14 };
 const LINES = 20;

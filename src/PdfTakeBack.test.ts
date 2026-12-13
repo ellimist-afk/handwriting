@@ -69,6 +69,18 @@ const GRACE = 10_000;
 const NOW = Date.parse("2026-11-26T12:00:00Z");
 const DAY = 86_400_000;
 
+// The PDF id's hash, crypto.subtle.digest (src/pdf/PdfIdentity.ts:111), runs on Node's thread pool, not on the fake clock.
+const realNow = performance.now.bind(performance);
+const REAL_WAIT_MS = 5_000;
+let digests = { out: 0 };
+
+// Until done(), up to REAL_WAIT_MS of real time; the fake clock runs what is due but does not move.
+async function untilReal(done: () => boolean): Promise<boolean> {
+	const end = realNow() + REAL_WAIT_MS;
+	while (!done() && realNow() < end) await vi.advanceTimersByTimeAsync(0);
+	return done();
+}
+
 // One call on the disk held at `path` until let go; `met` runs when the call reaches it.
 type Hold = { path: string; until: Promise<void>; met: () => void };
 
@@ -88,8 +100,28 @@ class DiskAdapter extends FakeAdapter {
 	listHold: Hold | undefined;
 	readHold: Hold | undefined;
 	renameHold: Hold | undefined;
+	// The next rename it names throws, once.
+	renameFailWhen: ((from: string, to: string) => boolean) | undefined;
 	statFails = new Map<string, Error>();
 	statThrown: string[] = [];
+	writeFails = new Set<string>();
+	// Every write of a path it names throws.
+	writeFailWhen: ((path: string) => boolean) | undefined;
+	// The next write of a path it names stops halfway: half its bytes land, then it throws.
+	cutWrite: ((path: string) => boolean) | undefined;
+	// Runs as each write starts.
+	onWrite: ((path: string) => void) | undefined;
+
+	async write(path: string, data: string): Promise<void> {
+		this.onWrite?.(path);
+		if (this.writeFails.has(path) || this.writeFailWhen?.(path)) throw Object.assign(new Error(`EIO injected write ${path}`), { code: "EIO" });
+		if (this.cutWrite?.(path)) {
+			this.cutWrite = undefined;
+			await super.write(path, data.slice(0, Math.floor(data.length / 2)));
+			throw Object.assign(new Error(`EIO injected cut write ${path}`), { code: "EIO" });
+		}
+		return super.write(path, data);
+	}
 
 	async rename(from: string, to: string): Promise<void> {
 		const hold = this.renameHold;
@@ -97,6 +129,10 @@ class DiskAdapter extends FakeAdapter {
 			this.renameHold = undefined;
 			hold.met();
 			await hold.until;
+		}
+		if (this.renameFailWhen?.(from, to)) {
+			this.renameFailWhen = undefined;
+			throw Object.assign(new Error(`EIO injected rename ${from}`), { code: "EIO" });
 		}
 		return super.rename(from, to);
 	}
@@ -483,7 +519,20 @@ async function inkRetired(s: Session, disk: DiskAdapter, v: Verdict) {
 	return { id: first.id, live, trash: trashed[0]!, bytes: bytes! };
 }
 
-beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(NOW)); });
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date(NOW));
+	const count = (digests = { out: 0 });
+	const subtle = window.crypto.subtle;
+	const digest = subtle.digest.bind(subtle);
+	vi.spyOn(subtle, "digest").mockImplementation((algorithm, data) => {
+		const out = digest(algorithm, data);
+		count.out++;
+		const landed = () => void count.out--;
+		out.then(landed, landed);
+		return out;
+	});
+});
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("late-same-path: the same bytes back at P after the wait open with every stroke, nothing of it left in trash/", async () => {
@@ -1030,9 +1079,14 @@ async function restoredTab(c: { disk: DiskAdapter; local: Map<string, unknown>; 
 	return { s2, tab, store };
 }
 
-// Up to 1 s for a held disk call to be reached; false when nothing reaches it.
+// Up to 1 s of fake time for a held disk call to be reached; false when nothing reaches it. Each step waits for the digests out.
 async function reachedWithin(at: { reached(): boolean }): Promise<boolean> {
-	for (let i = 0; i < 20 && !at.reached(); i++) await vi.advanceTimersByTimeAsync(50);
+	const landed = () => digests.out === 0 || at.reached();
+	for (let i = 0; i < 20 && !at.reached(); i++) {
+		await untilReal(landed);
+		if (!at.reached()) await vi.advanceTimersByTimeAsync(50);
+	}
+	await untilReal(landed);
 	return at.reached();
 }
 
@@ -1147,7 +1201,7 @@ for (const waiting of [true, false]) {
 			const renaming = await reachedWithin(at);
 			if (when === "drawn after the layout" && renaming) {
 				at.letGo();
-				for (let i = 0; i < 20 && !c.disk.files.has(`${INK}/${c.X2}.json`); i++) await vi.advanceTimersByTimeAsync(0);
+				await untilReal(() => c.disk.files.has(`${INK}/${c.X2}.json`));
 			}
 			if (when !== "undrawn") store.commit(tab.id, stroke("d1", 30));
 			at.letGo();
@@ -1383,7 +1437,7 @@ async function secondWait(how: "runs" | "ended-closed" | "ended-open"): Promise<
 		if (how === "ended-closed") s.close(rootA);
 		at.letGo();
 		await first;
-		for (let i = 0; i < 20 && s.plugin.pdfTakeBackWait?.(P) !== undefined; i++) await vi.advanceTimersByTimeAsync(0);
+		await untilReal(() => s.plugin.pdfTakeBackWait?.(P) === undefined);
 		const runLeft = s.plugin.pdfTakeBackWait?.(P) !== undefined;
 		v.steps.push(`first pane ${how === "ended-closed" ? "closed" : "left open"}; rename landed: ${disk.files.has(`${INK}/${X5}.json`)}; take-back over: ${!runLeft}; second pane done yet: ${secondDone}`);
 		if (runLeft) v.red.push("precondition: the first pane's take-back had not ended when the second pane's reads were let go, so this cell tests nothing");
@@ -1462,7 +1516,7 @@ for (const closeA of [true, false]) {
 		if (closeA) s.close(rootA);
 		at.letGo();
 		const a = await first;
-		for (let i = 0; i < 20 && s.plugin.pdfTakeBackWait?.(P) !== undefined; i++) await vi.advanceTimersByTimeAsync(0);
+		await untilReal(() => s.plugin.pdfTakeBackWait?.(P) === undefined);
 		const runLeft = s.plugin.pdfTakeBackWait?.(P) !== undefined;
 		c.v.steps.push(`first pane ${closeA ? "closed" : `on ${s.plugin.pdfIds.get(a.root) ?? "none"}`}; rename landed: ${c.disk.files.has(`${INK}/${c.X2}.json`)}; take-back over: ${!runLeft}; second pane done yet: ${secondDone}`);
 		if (runLeft) c.v.red.push("precondition: the first pane's take-back had not ended when the second pane went on, so this cell tests nothing");
@@ -1521,7 +1575,7 @@ async function heldAtList(cell: string, path: string) {
 		if (closeA) s.close(rootA);
 		at.letGo();
 		const a = await first;
-		for (let i = 0; i < 20 && s.plugin.pdfTakeBackWait?.(P) !== undefined; i++) await vi.advanceTimersByTimeAsync(0);
+		await untilReal(() => s.plugin.pdfTakeBackWait?.(P) === undefined);
 		const runLeft = s.plugin.pdfTakeBackWait?.(P) !== undefined;
 		const landed = c.disk.files.has(`${INK}/${c.X2}.json`);
 		c.v.steps.push(`second pane's ink list, made before the rename: [${listed}]; first pane ${closeA ? "closed" : `on ${s.plugin.pdfIds.get(a.root) ?? "none"}`}; rename landed: ${landed}; take-back over: ${!runLeft}; second pane done yet: ${secondDone}`);
@@ -1601,5 +1655,347 @@ it("PDF-TAKEBACK-END-OTHER-PATH: a pane opening Q, a copy of P's bytes, waits on
 	h.v.steps.push(`a stroke on Q's pane: live claiming P: ${say(onP)}; live claiming Q: ${say(onQ)}`);
 	if (onP.length !== 1 || onP[0]![0] !== `${INK}/${h.X2}.json` || onP[0]![1] !== INK_C.length) h.v.red.push(`live ink files claiming P are not ${INK}/${h.X2}.json alone with ${INK_C.length} strokes`);
 	if (onQ.length !== 1 || onQ[0]![0] === `${INK}/${h.X2}.json` || onQ[0]![1] !== 1) h.v.red.push(`live ink files claiming Q are not one file of its own with 1 stroke: ${say(onQ)}`);
+	await finish(h.v);
+});
+
+// Ink taken back from trash/ never brings a claim a live ink holds.
+const OWED_KEY = "handwriting-pdf-owed-leaves";
+
+type LeaveCalls = { pairedInkLeaves(id: string, path: string, from: string): Promise<void>; pdfLeftForTrash(id: string): boolean };
+type ClaimCalls = { claimedInstances(match: (id: string) => boolean): { id: string; paths: string[] }[] };
+
+// Trash copies of `id` itself, not of `id-2` or `id-3`.
+function ownTrash(disk: DiskAdapter, id: string): string[] {
+	const own = new RegExp(`^${id}-[0-9]{6,}`);
+	return [...disk.files.keys()].filter((k) => k.includes("/trash/") && own.test(k.split("/").pop() ?? "")).sort();
+}
+
+// A trash/ file of `id` itself, any tag.
+const ownTrashName = (path: string, id: string): boolean => path.includes("/trash/") && new RegExp(`^${id}-[0-9]{6,}`).test(path.split("/").pop() ?? "");
+
+// A trash file name's tag: "" for a plain copy.
+const tagOf = (path: string): string => /-([a-z]+)\.json$/.exec(path)?.[1] ?? "";
+
+// That file with no strokes, in the same writer's shape.
+function noStrokes(text: string): string {
+	const obj = JSON.parse(text) as Record<string, unknown>;
+	const shape = [(o: unknown) => JSON.stringify(o), (o: unknown) => JSON.stringify(o, null, 2), (o: unknown) => JSON.stringify(o, null, "\t")]
+		.find((f) => f(obj) === text);
+	if (!shape || !Array.isArray(obj.strokes)) throw new Error("precondition: the ink file round-trips through JSON with a strokes list");
+	return shape({ ...obj, strokes: [] });
+}
+
+// One byte-order mark, as a tool that saves the file with one writes it.
+const MARK = String.fromCharCode(0xfeff);
+
+// X only in trash/ claiming P and Q (2 strokes); F = X-2 live on P (4 strokes, or none); `owed`: the leave of F off P for X owed from the last quit;
+// `bom`: X's trash copy starts with one byte-order mark.
+async function twoClaims(cell: string, opts: { owed: boolean; fEmpty?: boolean; more?: string[]; bom?: boolean }) {
+	const c = cellState(cell);
+	const ink = await realInk([INK_B, INK_C]);
+	const X = ink.family;
+	const F = `${X}-2`;
+	const xTrash = trashName(INK, X, NOW - DAY);
+	const xText = `${opts.bom ? MARK : ""}${as(ink.texts[0]!, X, [P, Q])}`;
+	const fLive = `${INK}/${F}.json`;
+	const fText = as(opts.fEmpty ? noStrokes(ink.texts[1]!) : ink.texts[1]!, F, [P]);
+	c.disk.files.set(xTrash, xText);
+	c.disk.files.set(fLive, fText);
+	if (opts.owed) c.local.set(OWED_KEY, JSON.stringify([{ id: F, path: P, from: X, keptPaths: [P, Q], foundPaths: [P] }]));
+	c.v.steps.push(`disk after a restart: ${xTrash} (${INK_B.length} strokes, claims P and Q${opts.bom ? ", starts with a byte-order mark" : ""}), live ${fLive} (${opts.fEmpty ? 0 : INK_C.length}, claims P); ${opts.owed ? `owed leave ${F} off P for ${X}` : "no leave owed"}`);
+	const s = await start(c.disk, c.local, c.problems, [[P], [Q], ...(opts.more ?? []).map((p): [string] => [p])]);
+	await vi.advanceTimersByTimeAsync(5_000);
+	await s.plugin.store.flush();
+	return { ...c, s, X, F, xTrash, xText, fLive, fText };
+}
+type TwoClaims = Awaited<ReturnType<typeof twoClaims>>;
+
+const sayLive = (l: [string, number][]) => l.map(([k, n]) => `${k} (${n} strokes)`).join(", ") || "none";
+
+// The bound on disk and in the session: F live on P alone with its 4 strokes, X live on Q alone with its 2; no plain copy of
+// either in trash/, X's trash copy set aside there with its bytes; no leave owed.
+function twoClaimsBound(h: TwoClaims, s: Session, when: string): void {
+	const { disk, v, X, F } = h;
+	const onP = liveClaiming(disk, P);
+	const onQ = liveClaiming(disk, Q);
+	v.steps.push(`${when}: live claiming P, name order: ${sayLive(onP)}; live claiming Q: ${sayLive(onQ)}`);
+	if (onP.length !== 1 || onP[0]![0] !== `${INK}/${F}.json` || onP[0]![1] !== INK_C.length) v.red.push(`${when}: live ink claiming P is ${sayLive(onP)}, not ${F} alone with ${INK_C.length} strokes`);
+	if (onQ.length !== 1 || onQ[0]![0] !== `${INK}/${X}.json` || onQ[0]![1] !== INK_B.length) v.red.push(`${when}: live ink claiming Q is ${sayLive(onQ)}, not ${X} alone with ${INK_B.length} strokes`);
+	const held = (s.plugin.pdfStore as unknown as ClaimCalls).claimedInstances(() => true);
+	const wrong = held.filter((c) => (c.paths.includes(P) && c.id !== F) || (c.paths.includes(Q) && c.id !== X));
+	v.steps.push(`${when}: claims the session holds: ${held.map((c) => `${c.id} [${c.paths.map((p) => (p === P ? "P" : p === Q ? "Q" : p)).join(",")}]`).join("; ") || "none"}`);
+	if (wrong.length) v.red.push(`${when}: the session holds ${wrong.map((c) => c.id).join(", ")} claiming P or Q against the bound`);
+	const trash = [...ownTrash(disk, X), ...ownTrash(disk, F)];
+	v.steps.push(`${when}: ${X} or ${F} in trash/: ${trash.join(", ") || "none"}; owed key ${h.local.has(OWED_KEY) ? String(h.local.get(OWED_KEY)) : "gone"}`);
+	const plain = trash.filter((k) => tagOf(k) === "");
+	if (plain.length) v.red.push(`${when}: a plain copy in trash/: ${plain.join(", ")}`);
+	const aside = ownTrash(disk, X).filter((k) => tagOf(k) === "superseded");
+	if (aside.length !== 1 || disk.files.get(aside[0]!) !== h.xText) v.red.push(`${when}: ${X}'s trash copy is not set aside in trash/ with its bytes (set aside: ${aside.join(", ") || "none"})`);
+	if (h.local.has(OWED_KEY)) v.red.push(`${when}: a leave is still owed`);
+}
+
+// Q opens and X comes back from trash/ with all its strokes; Q's pane stays open, so the session holds X's claims.
+async function qTakesBack(h: TwoClaims, s: Session) {
+	const q = await s.look(Q, true);
+	h.v.steps.push(`open Q: id ${q.idAfter}, ${q.after} strokes after 11 min; live ${INK}/${h.X}.json ${h.disk.files.has(`${INK}/${h.X}.json`)}`);
+	if (q.idAfter !== h.X || q.after !== INK_B.length) h.v.red.push(`Q shows ${q.idAfter} with ${q.after} strokes, not ${h.X} with ${INK_B.length}`);
+	await s.plugin.store.flush();
+	return q;
+}
+
+// P opens on F with its 4 strokes.
+async function pShowsF(h: TwoClaims, s: Session, when: string): Promise<void> {
+	const p = await s.look(P);
+	h.v.steps.push(`${when}: open P: id ${p.idAfter}, ${p.after} strokes after 11 min (${h.F} holds ${INK_C.length}, ${h.X} holds ${INK_B.length})`);
+	if (p.idAfter !== h.F || p.after !== INK_C.length) h.v.red.push(`${when}: P shows ${p.idAfter} with ${p.after} strokes, not ${h.F} with ${INK_C.length}`);
+}
+
+it("PDF-TWO-CLAIMS C1 (red first): a leave of F off P for X owed at launch, X only in trash/ claiming P and Q; the leave runs, Q takes X back: F on P with 4, X on Q only with 2, nothing in trash/, no leave owed", async () => {
+	const h = await twoClaims("two-claims-c1", { owed: true });
+	h.v.steps.push(`leave run at launch: owed key ${h.local.has(OWED_KEY) ? "still there" : "gone"}; ${h.fLive} ${h.disk.files.get(h.fLive) === h.fText ? "same bytes" : "changed"}`);
+	await qTakesBack(h, h.s);
+	twoClaimsBound(h, h.s, "after Q");
+	await pShowsF(h, h.s, "after Q");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS C2 (the other order): X only in trash/ claiming P and Q, live F on P; Q takes X back, then the leave of F off P for X runs: the same end as C1", async () => {
+	const h = await twoClaims("two-claims-c2", { owed: false });
+	await qTakesBack(h, h.s);
+	await (h.s.plugin as unknown as LeaveCalls).pairedInkLeaves(h.F, P, h.X);
+	await h.s.plugin.store.flush();
+	h.v.steps.push(`leave of ${h.F} off P for ${h.X} run: ${h.fLive} ${h.disk.files.get(h.fLive) === h.fText ? "same bytes" : h.disk.files.has(h.fLive) ? "changed" : "gone"}`);
+	twoClaimsBound(h, h.s, "after the leave");
+	await pShowsF(h, h.s, "after the leave");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS relaunch: C1's end disk after a quit and a launch: F on P with 4, X on Q only with 2", async () => {
+	const h = await twoClaims("two-claims-relaunch", { owed: true });
+	await qTakesBack(h, h.s);
+	await h.s.quit();
+	const s2 = await start(h.disk, h.local, h.problems, [[P], [Q]]);
+	await vi.advanceTimersByTimeAsync(5_000);
+	await s2.plugin.store.flush();
+	await pShowsF(h, s2, "after the relaunch");
+	const q = await s2.look(Q);
+	h.v.steps.push(`after the relaunch: open Q: id ${q.idAfter}, ${q.after} strokes after 11 min`);
+	if (q.idAfter !== h.X || q.after !== INK_B.length) h.v.red.push(`after the relaunch: Q shows ${q.idAfter} with ${q.after} strokes, not ${h.X} with ${INK_B.length}`);
+	await s2.plugin.store.flush();
+	twoClaimsBound(h, s2, "after the relaunch");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS no contested claim (control): X only in trash/ claiming P and Q, no live ink on either; Q takes X back with its bytes untouched", async () => {
+	const c = cellState("two-claims-uncontested");
+	const ink = await realInk([INK_B]);
+	const X = ink.family;
+	const xTrash = trashName(INK, X, NOW - DAY);
+	const xText = as(ink.texts[0]!, X, [P, Q]);
+	c.disk.files.set(xTrash, xText);
+	c.v.steps.push(`disk after a restart: ${xTrash} (${INK_B.length} strokes, claims P and Q), no other ink`);
+	const s = await start(c.disk, c.local, c.problems, [[P], [Q]]);
+	await vi.advanceTimersByTimeAsync(5_000);
+	const q = await s.look(Q);
+	c.v.steps.push(`open Q: id ${q.idAfter}, ${q.after} strokes after 11 min`);
+	if (q.idAfter !== X || q.after !== INK_B.length) c.v.red.push(`Q shows ${q.idAfter} with ${q.after} strokes, not ${X} with ${INK_B.length}`);
+	await s.plugin.store.flush();
+	stays(c.v, `${INK}/${X}.json`, xText, "X taken back");
+	if (ownTrash(c.disk, X).length) c.v.red.push(`${X} still in trash/: ${ownTrash(c.disk, X).join(", ")}`);
+	await finish(c.v);
+});
+
+it("PDF-TWO-CLAIMS live claimant with no strokes (record): F live on P with none, X only in trash/ claiming P and Q; Q takes X back", async () => {
+	const h = await twoClaims("two-claims-empty-claimant", { owed: false, fEmpty: true });
+	h.v.report = true;
+	await qTakesBack(h, h.s);
+	h.v.steps.push(`live claiming P, name order: ${sayLive(liveClaiming(h.disk, P))}; live claiming Q: ${sayLive(liveClaiming(h.disk, Q))}`);
+	const p = await h.s.look(P);
+	h.v.steps.push(`open P: id ${p.idAfter}, ${p.after} strokes after 11 min`);
+	h.v.steps.push(`${h.X} or ${h.F} in trash/: ${[...ownTrash(h.disk, h.X), ...ownTrash(h.disk, h.F)].join(", ") || "none"}`);
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS C3 (control, unchanged): X leaves Q for trash/ by a leave in this session, its kept ink K gone since; Q opens blank, X's trash copy stays", async () => {
+	const { disk, local, problems, v } = cellState("two-claims-c3");
+	const ink = await realInk([INK_B, INK_C]);
+	const X = ink.family;
+	const K = `${X}-3`;
+	disk.files.set(`${INK}/${X}.json`, as(ink.texts[0]!, X, [Q]));
+	disk.files.set(`${INK}/${K}.json`, as(ink.texts[1]!, K, [Q]));
+	const s = await start(disk, local, problems, [[P], [Q]]);
+	await vi.advanceTimersByTimeAsync(5_000);
+	const leaves = s.plugin as unknown as LeaveCalls;
+	await leaves.pairedInkLeaves(X, Q, K);
+	await s.plugin.store.flush();
+	const left = ownTrash(disk, X);
+	expect(left.length, "precondition: the leave moved X into trash/").toBe(1);
+	expect(leaves.pdfLeftForTrash(X), "precondition: the session knows that leave").toBe(true);
+	const leftText = disk.files.get(left[0]!)!;
+	expect(parsePage(leftText, X).data.pdfPaths, "precondition: X's trash copy still claims Q").toContain(Q);
+	disk.files.delete(`${INK}/${K}.json`);
+	v.steps.push(`leave this session: ${X} (${INK_B.length} strokes) -> ${left[0]}, claims Q; kept ink ${INK}/${K}.json gone from disk since`);
+	const q = await s.look(Q);
+	v.steps.push(`open Q: id ${q.idAfter}, ${q.after} strokes after 11 min`);
+	if (q.after !== 0) v.red.push(`Q shows ${q.after} strokes, not 0: X came back`);
+	stays(v, left[0]!, leftText, "X's trash copy");
+	if (disk.files.has(`${INK}/${X}.json`)) v.red.push(`a live ${INK}/${X}.json appeared`);
+	await finish(v);
+});
+
+it("PDF-TWO-CLAIMS failed write: the trimmed copy of X cannot be written in trash/; Q opens blank, the trash copy keeps its bytes, F stays on P alone; Q opened again: C1's end", async () => {
+	const h = await twoClaims("two-claims-failed-write", { owed: false });
+	h.disk.writeFailWhen = (p) => ownTrashName(p, h.X);
+	const q = await h.s.look(Q);
+	h.v.steps.push(`open Q with writes of ${h.X} in trash/ failing: id ${q.idAfter}, ${q.after} strokes after 11 min`);
+	if (q.after !== 0) h.v.red.push(`Q shows ${q.idAfter} with ${q.after} strokes, not a blank`);
+	await h.s.plugin.store.flush();
+	stays(h.v, h.xTrash, h.xText, "X's trash copy");
+	const onP = liveClaiming(h.disk, P);
+	h.v.steps.push(`live claiming P: ${sayLive(onP)}; live ${INK}/${h.X}.json ${h.disk.files.has(`${INK}/${h.X}.json`)}`);
+	if (onP.length !== 1 || onP[0]![0] !== h.fLive || onP[0]![1] !== INK_C.length) h.v.red.push(`live ink claiming P is ${sayLive(onP)}, not ${h.F} alone`);
+	if (h.disk.files.has(`${INK}/${h.X}.json`)) h.v.red.push(`a live ${INK}/${h.X}.json appeared`);
+	await pShowsF(h, h.s, "after the failed write");
+	h.disk.writeFailWhen = undefined;
+	await qTakesBack(h, h.s);
+	twoClaimsBound(h, h.s, "Q opened again");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS cut-off write (red first): the trimmed copy's write stops halfway; Q opens blank, X's trash copy keeps its bytes; Q opened again: C1's end", async () => {
+	const h = await twoClaims("two-claims-cut-write", { owed: false });
+	h.disk.cutWrite = (p) => ownTrashName(p, h.X);
+	const q = await h.s.look(Q);
+	h.v.steps.push(`open Q, the write of ${h.X} in trash/ cut off halfway: id ${q.idAfter}, ${q.after} strokes after 11 min; ${h.X} in trash/: ${ownTrash(h.disk, h.X).join(", ")}`);
+	if (q.after !== 0) h.v.red.push(`Q shows ${q.idAfter} with ${q.after} strokes, not a blank`);
+	stays(h.v, h.xTrash, h.xText, "X's trash copy");
+	await qTakesBack(h, h.s);
+	twoClaimsBound(h, h.s, "Q opened again");
+	await pShowsF(h, h.s, "Q opened again");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS claim taken while it came back: X claims P, Q and S; another ink claims S as the trimmed copy is written; Q opens blank, the trash copy keeps its bytes; Q opened again takes X back without S", async () => {
+	const S = "Docs/Third.pdf";
+	const h = await twoClaims("two-claims-taken-mid-write", { owed: false, more: [S] });
+	// The taker: an ink of X's family that claims S, a file in the vault.
+	const G = `${h.X}-9`;
+	const xText = as(h.xText, h.X, [P, Q, S]);
+	h.disk.files.set(h.xTrash, xText);
+	const store = h.s.plugin.pdfStore as unknown as ClaimCalls;
+	const real = store.claimedInstances.bind(store);
+	let taken = false;
+	store.claimedInstances = (match) => [...real(match), ...(taken && match(G) ? [{ id: G, paths: [S] }] : [])];
+	h.disk.onWrite = (p) => {
+		if (ownTrashName(p, h.X)) taken = true;
+	};
+	h.v.steps.push(`${h.xTrash} set to claim P, Q and S; ${G} claims S from the first write of ${h.X} in trash/`);
+	expect(h.s.host.app.vault.getFileByPath(S), "precondition: S is a file in the vault at the first open").not.toBeNull();
+	const q = await h.s.look(Q);
+	h.v.steps.push(`open Q: id ${q.idAfter}, ${q.after} strokes after 11 min; claim taken ${taken}; ${h.X} in trash/: ${ownTrash(h.disk, h.X).join(", ")}`);
+	expect(taken, "precondition: the take-back wrote in trash/").toBe(true);
+	expect(q.idAfter, "precondition: Q's blank is not the taker's id").not.toBe(G);
+	if (q.after !== 0) h.v.red.push(`Q shows ${q.idAfter} with ${q.after} strokes, not a blank`);
+	stays(h.v, h.xTrash, xText, "X's trash copy");
+	h.disk.onWrite = undefined;
+	expect(h.s.host.app.vault.getFileByPath(S), "precondition: S is a file in the vault at the second open").not.toBeNull();
+	const q2 = await qTakesBack(h, h.s);
+	expect(q2.idAfter, "precondition: Q's id at the second open is not the taker's").not.toBe(G);
+	const claims = parsePage(h.disk.files.get(`${INK}/${h.X}.json`) ?? "", h.X).data.pdfPaths ?? [];
+	h.v.steps.push(`Q opened again: ${INK}/${h.X}.json claims ${claims.map((p) => (p === P ? "P" : p === Q ? "Q" : p === S ? "S" : p)).join(",") || "nothing"}`);
+	twoClaimsBound({ ...h, xText }, h.s, "Q opened again");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS quit between the disk steps: the disk as the take-back's rename starts, launched again: C1's end", async () => {
+	const h = await twoClaims("two-claims-quit-between", { owed: false });
+	// The rename of the copy the take-back wrote in trash/; at a take-back that writes nothing, of X's trash copy.
+	let hold = holdAt(h.xTrash);
+	h.disk.renameHold = hold.h;
+	h.disk.onWrite = (p) => {
+		if (!ownTrashName(p, h.X)) return;
+		hold = holdAt(p);
+		h.disk.renameHold = hold.h;
+	};
+	const opening = h.s.open(Q);
+	await vi.waitFor(() => expect(hold.reached(), "precondition: the take-back reached its rename").toBe(true), { timeout: REAL_WAIT_MS });
+	h.disk.onWrite = undefined;
+	const left = new DiskAdapter();
+	for (const [k, t] of h.disk.files) left.files.set(k, t);
+	for (const [k, m] of h.disk.mtimes) left.mtimes.set(k, m);
+	for (const d of h.disk.dirs) left.dirs.add(d);
+	const trashNow = left.files.get(h.xTrash);
+	h.v.steps.push(`at the rename: ${h.xTrash} ${trashNow === undefined ? "gone" : `claims ${(parsePage(trashNow, h.X).data.pdfPaths ?? []).map((p) => (p === P ? "P" : p === Q ? "Q" : p)).join(",")}`}`);
+	hold.letGo();
+	await opening;
+	await h.s.quit();
+	// The same steps and red lines, read against the disk the quit left.
+	const again = { ...h, disk: left, v: { ...h.v, disk: left } };
+	const s2 = await start(left, new Map(h.local), h.problems, [[P], [Q]]);
+	await vi.advanceTimersByTimeAsync(5_000);
+	await s2.plugin.store.flush();
+	await qTakesBack(again, s2);
+	twoClaimsBound(again, s2, "after the relaunch");
+	await pShowsF(again, s2, "after the relaunch");
+	await finish(again.v);
+});
+
+it("PDF-TWO-CLAIMS blocked before the write (red first): X only in trash/ claiming P and Q, X left Q in this session; Q opened three times: blank each time, no -tmp copy of X in trash/, X's trash copy keeps its bytes", async () => {
+	const h = await twoClaims("two-claims-blocked-thrice", { owed: false });
+	(h.s.plugin as unknown as LeaveCalls).pdfLeftForTrash = (id: string) => id === h.X;
+	for (let i = 1; i <= 3; i++) {
+		const q = await h.s.look(Q);
+		await h.s.plugin.store.flush();
+		const tmp = ownTrash(h.disk, h.X).filter((k) => tagOf(k) === "tmp");
+		h.v.steps.push(`open ${i} of Q: id ${q.idAfter}, ${q.after} strokes after 11 min; -tmp copies of ${h.X} in trash/: ${tmp.join(", ") || "none"}`);
+		if (q.after !== 0) h.v.red.push(`open ${i}: Q shows ${q.idAfter} with ${q.after} strokes, not a blank`);
+		if (tmp.length > 0) h.v.red.push(`open ${i}: ${tmp.length} -tmp copies of ${h.X} in trash/, not none`);
+	}
+	stays(h.v, h.xTrash, h.xText, "X's trash copy");
+	if (h.disk.files.has(`${INK}/${h.X}.json`)) h.v.red.push(`a live ${INK}/${h.X}.json appeared`);
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS byte-order mark (red first): X only in trash/ claiming P and Q, its file starting with one byte-order mark, live F on P; Q takes X back: X on Q only with 2, its live file with no mark, X's trash copy set aside with its bytes, mark and all", async () => {
+	const h = await twoClaims("two-claims-bom", { owed: false, bom: true });
+	await qTakesBack(h, h.s);
+	const live = h.disk.files.get(`${INK}/${h.X}.json`);
+	h.v.steps.push(`live ${INK}/${h.X}.json: ${live === undefined ? "none" : live.startsWith(MARK) ? "starts with a byte-order mark" : "no mark"}`);
+	if (live?.startsWith(MARK)) h.v.red.push(`the trimmed file ${INK}/${h.X}.json starts with a byte-order mark`);
+	twoClaimsBound(h, h.s, "after Q");
+	await pShowsF(h, h.s, "after Q");
+	await finish(h.v);
+});
+
+it("PDF-TWO-CLAIMS set aside fails once, launched again: X only in trash/ claiming P and Q, live F on P; Q takes X back and the set-aside's rename fails: X on Q only with 2, its plain copy whole in trash/ claiming P and Q; after a quit and a launch P and Q open as before and nothing is taken back", async () => {
+	const h = await twoClaims("two-claims-aside-fails-relaunch", { owed: false });
+	const xLive = `${INK}/${h.X}.json`;
+	h.disk.renameFailWhen = (from, to) => from === h.xTrash && tagOf(to) === "superseded";
+	await qTakesBack(h, h.s);
+	if (h.disk.renameFailWhen !== undefined) h.v.red.push("precondition: the set-aside's rename of X's trash copy was never tried");
+	await pShowsF(h, h.s, "after Q");
+	// F on P alone with 4, X on Q alone with 2, X's plain copy alone in trash/ with its bytes, nothing of F in trash/.
+	const endDisk = (when: string): void => {
+		const onP = liveClaiming(h.disk, P);
+		const onQ = liveClaiming(h.disk, Q);
+		const trash = [...ownTrash(h.disk, h.X), ...ownTrash(h.disk, h.F)];
+		h.v.steps.push(`${when}: live claiming P: ${sayLive(onP)}; live claiming Q: ${sayLive(onQ)}; ${h.X} or ${h.F} in trash/: ${trash.join(", ") || "none"}`);
+		if (onP.length !== 1 || onP[0]![0] !== h.fLive || onP[0]![1] !== INK_C.length) h.v.red.push(`${when}: live ink claiming P is ${sayLive(onP)}, not ${h.F} alone with ${INK_C.length} strokes`);
+		if (onQ.length !== 1 || onQ[0]![0] !== xLive || onQ[0]![1] !== INK_B.length) h.v.red.push(`${when}: live ink claiming Q is ${sayLive(onQ)}, not ${h.X} alone with ${INK_B.length} strokes`);
+		if (trash.length !== 1 || trash[0] !== h.xTrash) h.v.red.push(`${when}: ${h.X} or ${h.F} in trash/ is ${trash.join(", ") || "none"}, not ${h.xTrash} alone`);
+		stays(h.v, h.xTrash, h.xText, `${when}: X's plain copy, claiming P and Q,`);
+	};
+	endDisk("after Q");
+	const xBack = h.disk.files.get(xLive) ?? "";
+	await h.s.quit();
+	const s2 = await start(h.disk, h.local, h.problems, [[P], [Q]]);
+	await vi.advanceTimersByTimeAsync(5_000);
+	await s2.plugin.store.flush();
+	await pShowsF(h, s2, "after the relaunch");
+	h.v.steps.push("after the relaunch: Q opens");
+	await qTakesBack(h, s2);
+	endDisk("after the relaunch");
+	stays(h.v, xLive, xBack, "after the relaunch: X's live file, as Q took it back,");
+	stays(h.v, h.fLive, h.fText, "after the relaunch: F's live file");
 	await finish(h.v);
 });

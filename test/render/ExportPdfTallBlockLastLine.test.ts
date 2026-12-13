@@ -277,10 +277,10 @@ const ARMS: Arm[] = [
 	{ name: "TG", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_U, heldFrom: "TU", heldLess: 5 },
 	// Recorded, not asserted: TU's values with the ink's foot just past a page end, where the page count may not reach it.
 	{ name: "TP", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_U, past: "TU" },
-	// A short last block with the ink under its last line, its margin printed.
-	{ name: "TS", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_K, tail: 3 },
-	// TS with the lowest stroke's foot 4 px above a page end.
-	{ name: "TF", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_K, tail: 3, near: "TS", above: 4 },
+	// A short last block with the ink under its last line, its margin printed; one line added so no stroke falls on a page end (a stroke there prints cut, as at the base).
+	{ name: "TS", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_K, tail: 3, extra: 1 },
+	// TS with the lowest stroke's foot 4 px above a page end; strokes 4 px up after placing: at TF's line count the paged block prints 4 px lower than TS's.
+	{ name: "TF", fm: false, cached: false, fontPx: 12, inPdf: true, theme: THEME_K, tail: 3, near: "TS", above: 4, dy: -4 },
 ];
 
 function armArgs(a: Arm) {
@@ -310,15 +310,15 @@ function pastPageEnd(from: string): { extra: number; dy: number; step: number; t
 	const extra = Math.round(want / step);
 	return { extra, dy: r2(want - extra * step), step, third, want: r2(want) };
 }
-/** From arm `from`'s print call: the lines to add and the px to move the strokes so the lowest stroke's foot prints `above` px over a page end; null if none. */
+/** From arm `from`'s print call: the lines to add and the px to move the strokes so the lowest stroke's foot prints `above` px over a page end, counted from `from`'s own lines and move; null if none. */
 function footNearPageEnd(from: string, above: number): { extra: number; dy: number; step: number; foot: number; want: number } | null {
-	const u = results.get(from);
+	const u = results.get(from), own = ARMS.find(x => x.name === from);
 	const foot = u?.end.ends?.[1]?.foot as number | undefined, step = u?.mounted.lh as number | undefined;
 	if (foot === undefined || !Number.isFinite(foot) || step === undefined || !(step > 0)) return null;
 	let want = Math.ceil(foot / PAGE_PX) * PAGE_PX - above - foot;
 	if (want < 0) want += PAGE_PX;
 	const extra = Math.round(want / step);
-	return { extra, dy: r2(want - extra * step), step, foot, want: r2(want) };
+	return { extra: extra + (own?.extra ?? 0), dy: r2(want - extra * step + (own?.dy ?? 0)), step, foot, want: r2(want) };
 }
 
 let browser: Browser;
@@ -407,7 +407,7 @@ for (const a of ARMS) {
 		}
 		const printMin = a.heldFrom ? parseFloat(results.get(a.heldFrom)?.end.ends?.[1]?.minHeight ?? "") - (a.heldLess ?? 0) : undefined;
 		expect(printMin === undefined || Number.isFinite(printMin), `premise ${a.name}: arm ${a.heldFrom}'s print-call min-height read`).toBe(true);
-		const u = await runArm(at ? { ...a, extra: at.extra, dy: at.dy } : { ...a, printMin });
+		const u = await runArm(at ? { ...a, extra: at.extra, dy: r2(at.dy + (a.dy ?? 0)) } : { ...a, printMin });
 		results.set(a.name, u);
 		console.log("TB ARM", a.name, JSON.stringify({ pages: u.r.pages, inks: u.r.inks.map(k => [k.page, k.cx, k.y0, k.w, k.h]), reads: u.end.reads, events: u.end.events, back: u.end.back }));
 		if (a.theme) console.log("TB END", a.name, JSON.stringify(u.end.ends));

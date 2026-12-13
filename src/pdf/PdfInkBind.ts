@@ -177,7 +177,7 @@ declare module "./PdfInkController" {
 		// last stage where a native gesture can still be refused. Only where
 		// the radii are calibrated: see palmRadiusTrustworthy for the iPad
 		// that lost scrolling to it.
-		if (palmRadiusTrustworthy(this.win.navigator)) this.palmShield.attach(scroller, { penNear: () => this.router?.gate.blocksNewTouch(performance.now()) ?? false });
+		if (palmRadiusTrustworthy(this.win.navigator)) this.palmShield.attach(scroller, { penNear: () => this.router?.gate.blocksNewTouch(performance.now()) ?? false, pinchHolds: (id) => this.pinchBridge.holds(id) });
 		else this.palmShield.dispose();
 		// The pinch bridge shares the shield's platform gate for the same
 		// reason in mirror image: on the iPad the viewer's own pinch is the
@@ -225,6 +225,8 @@ declare module "./PdfInkController" {
 		// controller's and one the router's, and only the router's feeds
 		// `e.clientX - this.rect.left`.
 		this.ro = new ResizeObserver(() => {
+			// A pane resize takes the held shape off, as on a note.
+			this.clearSnapPreview();
 			this.invalidateProbe();
 			this.router?.refreshRect();
 			// A reticle already painted at a pre-resize content position is
@@ -413,6 +415,8 @@ declare module "./PdfInkController" {
 	function strokeAbandoned(this: PdfInkController): void {
 		stripPenUp(this.tools);
 		this.hideCursor();
+		// The contact is over with no lift: a pinch's settle it held runs now, as at a lift.
+		this.pinchBridge.penLifted();
 		// Before `resetGestureState()`, which zeroes `strokePageNumber`: the
 		// page the trail was painted on is what says which canvas to clear
 		// and at what size.
@@ -466,6 +470,9 @@ declare module "./PdfInkController" {
 	 * silently, and for as long as the view lives.
 	 */
 	function resetGestureState(this: PdfInkController): void {
+		// The held shape goes with the gesture, its canvas off the page.
+		this.clearSnapPreview();
+		this.snapSealed = false;
 		if (this.editFrame !== null) this.win.cancelAnimationFrame(this.editFrame);
 		this.editFrame = null;
 		this.editPaint = null;

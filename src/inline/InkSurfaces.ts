@@ -166,7 +166,7 @@ export const INK_SURFACES: readonly InkSurface[] = [
 	{
 		id: "pdf",
 		file: "/src/pdf/PdfInkController.ts",
-		parts: ["/src/pdf/PdfInkCursors.ts", "/src/pdf/PdfInkSelection.ts", "/src/pdf/PdfInkTools.ts", "/src/pdf/PdfInkTrace.ts", "/src/pdf/PdfInkBand.ts", "/src/pdf/PdfInkBind.ts", "/src/pdf/PdfInkPenPath.ts", "/src/pdf/PdfInkCommit.ts"],
+		parts: ["/src/pdf/PdfInkCursors.ts", "/src/pdf/PdfInkSelection.ts", "/src/pdf/PdfInkTools.ts", "/src/pdf/PdfInkTrace.ts", "/src/pdf/PdfInkBand.ts", "/src/pdf/PdfInkBind.ts", "/src/pdf/PdfInkPenPath.ts", "/src/pdf/PdfInkCommit.ts", "/src/pdf/PdfTextHighlight.ts"],
 		router: "InlinePenRouter",
 		userReachable: true,
 		mountsStrip: true,

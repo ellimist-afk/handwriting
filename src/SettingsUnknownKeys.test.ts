@@ -106,20 +106,24 @@ describe("settings control consistency preserves saved behavior", () => {
 		type Row = { name?: string; desc?: string; aliases?: string[]; items?: Row[]; control?: { type: string; key: string; options?: Record<string, string> } };
 		const flatten = (items: Row[]): Row[] => items.flatMap(item => item.items ? flatten(item.items) : [item]);
 		const rows = flatten(tab.getSettingDefinitions());
-		const exported = rows.find(row => row.name === "Ink color when exporting")!;
-		expect(exported, 'no settings row named "Ink color when exporting"').toBeDefined();
-		const pdf = rows.find(row => row.name === "Ink color on PDFs")!;
-		expect(pdf, 'no settings row named "Ink color on PDFs"').toBeDefined();
-		// The renamed row keeps its shipped title as a search term.
-		expect(pdf.aliases ?? [], 'the "Ink color on PDFs" row lost its old-title search alias').toContain("Ink color when flattening PDFs");
-		expect(exported.control).toEqual({ type: "dropdown", key: "inkReadableInExports", options: { auto: "Automatic readability", keep: "Keep original colors" } });
+		const exported = rows.find(row => row.name === "Ink color in exports")!;
+		expect(exported, 'no settings row named "Ink color in exports"').toBeDefined();
+		const pdf = rows.find(row => row.name === "Ink color in flattened PDFs")!;
+		expect(pdf, 'no settings row named "Ink color in flattened PDFs"').toBeDefined();
+		// The renamed row keeps its earlier title as a search term.
+		expect(pdf.aliases ?? [], 'the "Ink color in flattened PDFs" row lost its old-title search alias').toContain("Ink color on PDFs");
+		expect(exported.control).toEqual({ type: "dropdown", key: "inkReadableInExports", options: { auto: "Automatic", keep: "Keep original colors" } });
+		const screen = rows.find(row => row.name === "Ink color in notes and PDFs")!;
+		expect(screen, 'no settings row named "Ink color in notes and PDFs"').toBeDefined();
+		expect(screen.control).toEqual({ type: "dropdown", key: "inkReadableOnScreen", options: { auto: "Automatic", keep: "Keep original colors" } });
+		expect(screen.aliases ?? [], 'the "Ink color in notes and PDFs" row lost its old-title search alias').toContain("Readable ink on any theme");
 		expect(pdf.control?.type).toBe("dropdown");
-		expect(pdf.control?.options).toEqual({ darken: "Darken for light pages", lighten: "Lighten for dark pages", keep: "Keep original colors" });
+		expect(pdf.control?.options).toEqual({ darken: "Recolor white ink on white pages", lighten: "Recolor black ink on black pages", keep: "Keep original colors" });
 		expect(rows.find(row => row.name === "Paper background")?.desc).toBe("Choose lined, grid, or dotted paper. Global setting. Default none.");
 		// The zoom bar's option labels are copied verbatim from the Toolbar
 		// visibility row beside it - the two settings behave identically.
 		const toolbarVisibility = rows.find(row => row.name === "Toolbar visibility")!;
-		const zoomBar = rows.find(row => row.name === "Zoom bar")!;
+		const zoomBar = rows.find(row => row.name === "Zoom bar visibility")!;
 		// The row also carries a `disabled` predicate (SettingsCanvasRows.test.ts
 		// owns what it says); the shape asserted here is the dropdown itself.
 		expect(zoomBar.control?.type).toBe("dropdown");

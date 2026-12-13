@@ -59,6 +59,7 @@ function attach(path: string, doc: Text, blocks: Block[], box: Box, o: { scaleY?
 	const selection = new SelectionModel();
 	selection.selectExactly(["s1"]);
 	Object.assign(overlay, {
+		pinchRefScale: null, pinchPreview: false,
 		view, fontZoom: o.fontZoom ?? 1, lineAnchorState: anchors, selection, filePath: () => path, selectionBounds: () => box,
 		followRefAt: () => ({ x: 0, y: 0 }),
 	});

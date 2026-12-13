@@ -69,7 +69,7 @@ function buildRig(nav = WIN_NAV): Rig {
 		},
 		setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
 		clearTimeout: (id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>),
-		requestAnimationFrame: (fn: () => void) => setTimeout(fn, 16),
+		requestAnimationFrame: (fn: (t: number) => void) => setTimeout(() => fn(Date.now()), 16),
 		cancelAnimationFrame: (id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>),
 		getComputedStyle: () => ({
 			position: "relative",
@@ -364,11 +364,12 @@ describe("a swallowed palm must not count in the PDF pinch bridge", () => {
 			rig.fire("touchmove", [far], [a, far]);
 			const wheels = rig.wheels.length;
 			rig.fire(end, [a, far], []);
-			expect(rig.wheels.length).toBe(wheels + 1);
+			const landed = rig.wheels.length;
+			expect(landed).toBeGreaterThan(wheels);
 			rig.fire(end, [a, far], []);
 			vi.runAllTimers();
 			expect(rig.styles.transform).toBe("");
-			expect(rig.wheels.length).toBe(wheels + 1);
+			expect(rig.wheels.length).toBe(landed);
 		});
 	}
 

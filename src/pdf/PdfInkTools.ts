@@ -18,6 +18,7 @@ import { colorsFor } from "../ink/InkColor";
 import { applyInkPreset, forgetInkPreset, inkPresetsFor, starInkPreset } from "../ink/InkPresets";
 import { installMethods } from "../inline/InstallMethods";
 import type { PdfInkController } from "./PdfInkController";
+import { joinPdfViewList } from "./PdfViewList";
 
 declare module "./PdfInkController" {
 	interface PdfInkController {
@@ -245,6 +246,7 @@ declare module "./PdfInkController" {
 	function refreshStrip(this: PdfInkController): void {
 		this.tools?.setCorner(getToolbarCorner());
 		this.tools?.refresh();
+		this.textBar()?.toolMaybeChanged();
 		// Audit doc §5f: this is the fan-out that already runs on setting
 		// changes for PDFs (addStripSurface, main.ts). If "Pen reticle" (or
 		// Boox mode) turned off while the dot was showing - the pen held
@@ -268,6 +270,9 @@ declare module "./PdfInkController" {
 		// subscription.
 		this.unwatchPenTools?.();
 		this.unwatchPenTools = onPenToolsChanged(() => this.ensureTools());
+		// On the open-PDF list the tool, size, colour and Shape snap setters walk, so a change takes a shape held here
+		// off at once, as on a note (PdfViewList.ts). Left at unmount with the other disposers.
+		this.disposers.push(joinPdfViewList(this));
 		// And asked once now, so "show" - or "auto" on mobile, where the strip
 		// is the only path to the tools - has a strip on a pane nobody has
 		// inked yet. The note surface calls the same thing at its own mount.
@@ -341,6 +346,8 @@ declare module "./PdfInkController" {
 				const el = this.pageElement(frame.scroller, this.strokePageNumber);
 				const box = frame.boxes.find((b) => b.pageNumber === this.strokePageNumber);
 				if (turned || (el && box && Math.abs(el.clientWidth - box.widthPx) > 1)) {
+					// The held shape first, as a note's layout change takes it: the stroke lands as drawn.
+					this.clearSnapPreview();
 					this.penUp();
 				}
 			}
@@ -387,6 +394,8 @@ declare module "./PdfInkController" {
 		this.disposers.push(() =>
 			this.root.removeEventListener("paste", this.handlePaste, { capture: true })
 		);
+		// The Copy and Highlight bar over a text pick, unbound with the rest.
+		this.disposers.push(this.mountTextBar());
 
 		this.schedule();
 	}
@@ -511,6 +520,9 @@ declare module "./PdfInkController" {
 		// scroll handling in the middle of the motion. Whether a switch should
 		// end an assist pan at all is a question about the gesture, not about
 		// this teardown, and it is not answered here.
+		// A pinch's settle owed or held here names a page of the file let go of:
+		// dropped before the abandon below, so that abandon runs none of it.
+		this.pinchBridge.forgetSettle();
 		if (this.router?.abandonActiveStroke()) this.strokeAbandoned();
 		this.history.clear();
 		this.pageSize.clear();

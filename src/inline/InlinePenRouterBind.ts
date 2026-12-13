@@ -10,6 +10,8 @@ import { tr } from "./InlinePenRouterTrace";
 import { installMethods } from "./InstallMethods";
 import { contextMenuSuppressed, type InlinePenRouter } from "./InlinePenRouter";
 import { sideButtonAirInterrupt } from "./SideButtonAir";
+import { NativeHand } from "./HandReach";
+import { palmRadiusTrustworthy } from "../input/PalmShield";
 
 declare module "./InlinePenRouter" {
 	interface InlinePenRouter {
@@ -24,6 +26,31 @@ declare module "./InlinePenRouter" {
 		 */
 		followWindow(): void;
 	}
+}
+
+const oneDecimal = (v: number | undefined): string => (typeof v === "number" && Number.isFinite(v) ? String(Math.round(v * 10) / 10) : "?");
+
+/** An eaten touch row's place and size: each changed touch's id, client point and radii, after "; ". */
+function touchPlaces(touches: TouchList): string {
+	const parts: string[] = [];
+	for (let i = 0; i < touches.length; i++) {
+		const t = touches[i];
+		if (t) parts.push(`${t.identifier} at ${oneDecimal(t.clientX)},${oneDecimal(t.clientY)} r ${oneDecimal(t.radiusX)}x${oneDecimal(t.radiusY)}`);
+	}
+	return `; ${parts.join(", ")}`;
+}
+
+/** Each router's read of the hand in the browser's touch stream. */
+const nativeHands = new WeakMap<InlinePenRouter, NativeHand>();
+
+/** Is this touch event the hand's? Off where contact sizes are not honest, as the pointer side's palm size is. */
+function nativeHandEats(router: InlinePenRouter, te: TouchEvent): boolean {
+	// A note's router only: a PDF's keeps its own palm line.
+	if (!router.nativeTouchWindow) return false;
+	if (typeof navigator !== "undefined" && !palmRadiusTrustworthy(navigator)) return false;
+	let hand = nativeHands.get(router);
+	if (!hand) nativeHands.set(router, (hand = new NativeHand()));
+	return hand.read(te.type, te.changedTouches, te.touches ?? []);
 }
 
 /**
@@ -257,10 +284,16 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 		on("pointerleave", (e) => {
 			const isPen = e.pointerType === "pen";
 			if (!isPen && !this.mouseMayStartOrHover(e)) return;
-			if (isPen) tr("pointerleave", e, this.activePenId !== null ? "DURING STROKE" : "");
 			const next = e.relatedTarget as Node | null;
 			const stillInside =
 				next !== null && typeof next.nodeType === "number" && this.scrollEl.contains(next);
+			// Out of range between strokes, on a surface that opts in: the hover hold stops swallowing new touches.
+			const endsHold = isPen && next === null && this.activePenId === null && (this.cb.penLeaveEndsHoverHold?.() ?? false);
+			if (endsHold) this.gate.penLeftRange();
+			if (isPen) {
+				const went = next === null ? "no element (out of range)" : stillInside ? "inside the pane" : "another part of the app";
+				tr("pointerleave", e, `${this.activePenId !== null ? "DURING STROKE; " : ""}went: ${went}${endsHold ? "; hover hold ended" : ""}`);
+			}
 			// A pen leaving the pane in the middle of a side-button press in the air is the held touch Android takes: no
 			// switch. A leave onto an element the pane holds is not, and keeps the press and the device's one note.
 			const held = isPen && !stillInside ? sideButtonAirInterrupt(true) : null;
@@ -331,7 +364,11 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 				// belong to another realm, and the scroller is asked about its
 				// own descendants either way.
 				const target = te.target as Node | null;
-				if (!target || !this.scrollEl.contains(target)) return;
+				if (!target || !this.scrollEl.contains(target)) {
+					// Off the note: the hand still learns which ids landed or lifted there.
+					nativeHands.get(this)?.pass(te.type, te.changedTouches);
+					return;
+				}
 				const nativeGateBlocks = !this.penOff() && this.anyGateBlocksNewTouch(performance.now());
 				if (te.type === "touchstart" && nativeGateBlocks) {
 					for (let i = 0; i < te.changedTouches.length; i++) {
@@ -357,6 +394,7 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 					for (let i = 0; i < te.changedTouches.length; i++) {
 						const id = te.changedTouches[i]?.identifier;
 						if (typeof id === "number") this.liveTouchIds.add(id);
+						if (typeof id === "number") this.noteTouchLanded(id);
 					}
 				} else if (te.type === "touchend" || te.type === "touchcancel") {
 					for (let i = 0; i < te.changedTouches.length; i++) {
@@ -396,6 +434,8 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 					}
 					this.finishFingerInkPreparation();
 				}
+				// The hand, read on every event so its palms and touches stay whole; acted on below the pen-off line only.
+				const handEats = nativeHandEats(this, te);
 				// PEN OFF: nothing below this line may eat a touch. The three
 				// rules under it exist to keep the pen's SECOND event stream
 				// off the editor - the stylus touches WebKit synthesizes for a
@@ -427,7 +467,7 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 				if (stylusOnlyTouches(te.changedTouches)) {
 					te.preventDefault();
 					te.stopPropagation();
-					tr(te.type, null, "stylus touch eaten (webkit text layer)");
+					if (diagnosticsEnabled()) tr(te.type, null, "stylus touch eaten (webkit text layer)" + touchPlaces(te.changedTouches));
 					return;
 				}
 				// The pen's parallel TOUCH stream on engines with no stylus
@@ -446,7 +486,15 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 				if (blockedNativeContact) {
 					te.preventDefault();
 					te.stopPropagation();
-					tr(te.type, null, "touch eaten: native contact belongs to palm gate");
+					if (diagnosticsEnabled()) tr(te.type, null, "touch eaten: native contact belongs to palm gate" + touchPlaces(te.changedTouches));
+					return;
+				}
+				// The hand's touches are kept from the browser's scroll and the editor, while the browser still lets them be cancelled.
+				// Once its pan has begun (not cancelable) nothing is asked of it.
+				if (handEats) {
+					if (te.cancelable) te.preventDefault();
+					te.stopPropagation();
+					if (diagnosticsEnabled()) tr(te.type, null, "touch eaten: the hand, within reach of a palm" + touchPlaces(te.changedTouches));
 					return;
 				}
 				if (nativeGateBlocks) return;
@@ -477,7 +525,7 @@ function keyPlace(target: EventTarget | null): "password" | "field" | "surface" 
 				if (palmSizedTouches(te.changedTouches)) {
 					te.preventDefault();
 					te.stopPropagation();
-					tr(te.type, null, "palm-sized touch eaten (keyboard suppression)");
+					if (diagnosticsEnabled()) tr(te.type, null, "palm-sized touch eaten (keyboard suppression)" + touchPlaces(te.changedTouches));
 				}
 			};
 			// On the WINDOW, not the scroller. Capture descends from the

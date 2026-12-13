@@ -344,6 +344,13 @@ declare module "./InkOverlay" {
 	function updateExtent(this: InkOverlayPlugin, force = false, navigation?: { left: number; top: number }): void {
 		if (this.deferPinchRaster()) return;
 		if (!this.container || this.frame.locked) return;
+		extentPass.call(this, force, navigation);
+		// The guides follow the ink at rest: after every repaint, never under a stroke's lock or a pinch.
+		this.followPageGuideInk();
+	}
+
+	/** updateExtent's own pass, below its two guards. */
+	function extentPass(this: InkOverlayPlugin, force: boolean, navigation?: { left: number; top: number }): void {
 		const path = this.filePath();
 		if (!path) return;
 		// Repaint ends here, so this runs on every scrolled frame. Nothing

@@ -2,15 +2,18 @@
  * The embed ink print path: the swap to a vector layer while a print or an export runs, the fit of the printed
  * column, the strips and the export diagnostic line. EmbedInk.ts re-exports the names it exported before.
  */
-import { Platform } from "obsidian";
+import { Notice, Platform } from "obsidian";
 import { InkStroke } from "../ink/Stroke";
 import { EXPORT_PAGE_DARK, exportPageNow } from "../ink/InkPdf";
-import { isOpaqueInkColor } from "../ink/InkTheme";
+import { contrastRatio, inkExportReadabilityEnabled, isOpaqueInkColor, relativeLuminance } from "../ink/InkTheme";
+import { normalizeInkColor } from "../ink/InkColor";
+import { tl } from "../i18n/tl";
 import { inkSvgLayers, InkSvgRun } from "../ink/SvgExport";
 import { HIGHLIGHTER_ALPHA, shapeFor } from "../ink/PenStyle";
 import { anchorLayer, anchorSizer, columnWidthFor, diagnose, embedInkBounds, inkZoomOf, isNotColumn, layerOrigins, layers, MIN_HEIGHT_ATTR, placeStrokes, reserveLeft, strokesFor, SVG_NS, sweepDisconnected } from "./EmbedInk";
 import { armMobileExport, buildMobileExport, exportDivOf, mobileExportDiv } from "./EmbedInkMobileExport";
 import { blocksAboveRuns, leadRoomOf, releaseBlankRoom, ROOM_BOX_CLS } from "./EmbedInkMeasure";
+import { shiftedStroke } from "./LineAnchor";
 
 /** Windows whose print swap is already wired; popouts each get their own. */
 const printArmed = new WeakSet<Window>();
@@ -52,6 +55,44 @@ export function embedInkPrintSwaps(): number {
 export function countPrintSwap(): void {
 	printSwaps++;
 }
+
+/** Below this contrast against its page a pen stroke counts as unseen. */
+const UNSEEN_CONTRAST = 1.5;
+
+/** The r, g, b of a #rgb, #rrggbb or rgb()/rgba() colour, or null. */
+function rgbOf(css: string): [number, number, number] | null {
+	const s = css.trim().toLowerCase();
+	const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+	if (hex) {
+		const h = hex[1]!.length === 3 ? [...hex[1]!].map((c) => c + c).join("") : hex[1]!;
+		return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+	}
+	const fn = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(s);
+	return fn ? [Number(fn[1]), Number(fn[2]), Number(fn[3])] : null;
+}
+
+/** Whether, on Keep original colors, a pen stroke has contrast under 1.5 to 1 against page. */
+export function hasUnseenInk(strokes: readonly InkStroke[], page: string): boolean {
+	if (inkExportReadabilityEnabled()) return false;
+	const bg = rgbOf(page);
+	if (bg === null) return false;
+	const pageLum = relativeLuminance(...bg);
+	return strokes.some((s) => {
+		if (s.tool === "highlighter" || s.points.length === 0) return false;
+		const ink = rgbOf(normalizeInkColor(s.tool, s.color));
+		return ink !== null && contrastRatio(relativeLuminance(...ink), pageLum) < UNSEEN_CONTRAST;
+	});
+}
+
+/** The notice for a PDF export, print or snip that leaves pen ink unseen on its page; true when it showed. */
+export function noticeUnseenInk(strokes: readonly InkStroke[], page: string, x: "export" | "print" | "snip"): boolean {
+	if (!hasUnseenInk(strokes, page)) return false;
+	new Notice(tl("Handwriting: some ink can't be seen in this {x}. Ink color in exports is set to Keep original colors. Set it to Automatic and {x} again.", { x }));
+	return true;
+}
+
+/** Where the unseen ink notice has shown: a phone or tablet export's div, one per export; else the window, one per print. */
+const printNoticed = new WeakSet<Window | HTMLElement>();
 
 /**
  * What the print vector layer is landing on.
@@ -217,7 +258,10 @@ function usePrintVector(on: boolean, win?: Window): void {
 	if (on) printSwaps++;
 	if (win) {
 		if (on) printing.add(win);
-		else printing.delete(win);
+		else {
+			printing.delete(win);
+			printNoticed.delete(win);
+		}
 	}
 	sweepDisconnected();
 	for (const [root, path] of layers) printVectorFor(root, path, on);
@@ -380,6 +424,9 @@ export function printVectorFor(root: HTMLElement, path: string, on: boolean, mob
 		releaseBlankRoom(root);
 		return;
 	}
+	// One unseen ink notice per print, or per phone or tablet export however many builds it gets, on the page this root's ink lands on.
+	const noticed = mobileExportDiv(root) ?? root.ownerDocument?.defaultView;
+	if (noticed && !printNoticed.has(noticed) && noticeUnseenInk(all, printInkPage(root), "print")) printNoticed.add(noticed);
 	// This export has ink: its text prints in the note's font, set before anything below measures the text.
 	holdNoteFont(root);
 	// The ink at its text's size, as the canvas draws it (`inkZoomOf`): px per world unit. Read before the fit.
@@ -394,7 +441,7 @@ export function printVectorFor(root: HTMLElement, path: string, on: boolean, mob
 	// stroke are fitted together, as Fit shows them (`wantsOnePage`). The screen call lays the text out at the column width first,
 	// so its foot is read as it will print.
 	const onCanvas = canvasNoteFor?.(path) === true;
-	let spans: number | null | undefined = onCanvas ? holdPrintSpans(root, path) : undefined;
+	let spans: number | null | undefined = onCanvas ? holdPrintSpans(root, path, mobileCut) : undefined;
 	const foot = onCanvas ? textFoot(root) : null;
 	// The print-media call keeps the layout the screen call chose; a print with no screen call keeps the plain layout.
 	const chosen = onCanvas ? printFits.get(root)?.onePage === true : false;
@@ -403,13 +450,26 @@ export function printVectorFor(root: HTMLElement, path: string, on: boolean, mob
 	// Before the layer is anchored: the text re-wraps at the column width, so the first block is measured after.
 	// The ink's right edge is the placed one (a member's sideways move counted), drawn at the zoom.
 	const fit = fitPrintColumn(root, path, (acrossBox.x + acrossBox.w) * zoom, reachLeft);
-	spans = fit ? null : spans !== undefined ? spans : holdPrintSpans(root, path);
+	spans = fit ? null : spans !== undefined ? spans : holdPrintSpans(root, path, mobileCut);
 	holdReach(root, reachLeft, 0);
 	// Placed once the column width holds. The print-media call has paged the layout, and a block on a later page reads a
 	// top that includes the room left at the foot of the page before it: there the tops held before paging are used.
 	const held = fit ? printSpans.get(root) : undefined;
 	const blocks = held ? printBlocks(root) : [];
 	const strokes = placeStrokes(root, all, held && blocks.length === held.tops.length ? { blocks, tops: held.tops } : undefined, zoom, path).strokes;
+	// At the screen call, before paging: where each stroke stands, so the strips can tell how far paging moved it (`buildPrintStrips`).
+	// A desktop print places on the tops just held, the first block at 0: a stroke placed by its line reads `lead` higher.
+	if (!fit) {
+		const hold = !mobileCut && typeof spans === "number" && spans > 0 ? printSpans.get(root) : undefined;
+		const up = hold && hold.lead !== 0 && printBlocks(root).length === hold.tops.length ? hold.lead / zoom : 0;
+		const still = new Map<string, number>();
+		screenTops.set(root, new Map(strokes.map((s, k) => {
+			if (up !== 0 && s.lineAnchor && s === all[k]) still.set(s.id, s.bbox.y);
+			return [s.id, s.lineAnchor ? s.bbox.y - up : s.bbox.y];
+		})));
+		if (still.size > 0) screenStill.set(root, still);
+		else screenStill.delete(root);
+	}
 	// The placed ink's right edge and its reach left of the text, px at the zoom: what the screen call decides the layout on.
 	const placedBox = embedInkBounds(strokes);
 	const placedRight = (placedBox.x + placedBox.w) * zoom, placedReach = Math.max(0, -embedInkBounds(strokes, zoom).x);
@@ -507,6 +567,8 @@ interface PrintFit {
 	pad: number;
 	/** The left and top padding the theme gives, px, and the inline values the container had; a canvas note's reach pads on top of them. */
 	padLeft: number;
+	/** The right padding the theme gives, px. */
+	padRight: number;
 	padTop: number;
 	paddingLeft: string;
 	paddingTop: string;
@@ -541,12 +603,13 @@ const printFits = new WeakMap<HTMLElement, PrintFit>();
  */
 function holdPrintLayout(root: HTMLElement, column: number): PrintFit {
 	const style = root.ownerDocument?.defaultView?.getComputedStyle?.(root);
-	const pad = (parseFloat(style?.paddingLeft ?? "") || 0) + (parseFloat(style?.paddingRight ?? "") || 0);
+	const padLeft = parseFloat(style?.paddingLeft ?? "") || 0, padRight = parseFloat(style?.paddingRight ?? "") || 0;
+	const pad = padLeft + padRight;
 	const borderBox = style?.boxSizing !== "content-box";
 	const layoutWidth = column + (borderBox ? pad : 0);
 	const held: PrintFit = {
 		width: root.style.width, zoom: root.style.zoom, overflow: root.style.overflow, paper: 0, pad,
-		padLeft: parseFloat(style?.paddingLeft ?? "") || 0, padTop: parseFloat(style?.paddingTop ?? "") || 0,
+		padLeft, padRight, padTop: parseFloat(style?.paddingTop ?? "") || 0,
 		paddingLeft: root.style.paddingLeft, paddingTop: root.style.paddingTop, layoutWidth, borderBox, reachLeft: 0, reachTop: 0,
 	};
 	printFits.set(root, held);
@@ -604,9 +667,59 @@ function wantsOnePage(root: HTMLElement, path: string, ink: { x: number; y: numb
 	const paper = paperWidthFor(saved);
 	const page = paperHeightFor(saved);
 	if (paper === null || page === null) return false;
-	if (ink.x < -PRINT_INK_PAD || ink.y < -PRINT_INK_PAD) return true;
-	const widthZoom = Math.min(1, paper / wantedWidth(held, column, ink.right, 0));
-	return ink.bottom > foot + page / widthZoom;
+	return printOnePage({
+		column, padLeft: held.padLeft, padRight: held.padRight, textTop: 0, paper, page, inkRight: ink.right,
+		drawnLeft: ink.x, drawnTop: ink.y, placedLeft: 0, placedTop: 0, inkFoot: ink.bottom, textFoot: foot,
+	});
+}
+
+/** A canvas note's print, px: column, padding, page area, ink and text feet below the text's top, `textTop` below the page's top. */
+export interface PrintPageGeometry {
+	column: number;
+	padLeft: number;
+	padRight: number;
+	textTop: number;
+	paper: number;
+	/** The page area's height; null when unknown: never one page. */
+	page: number | null;
+	inkRight: number;
+	/** The drawn ink's reach left of and above the text (`inkReachOf`), and the placed boxes': 0 or less. */
+	drawnLeft: number;
+	drawnTop: number;
+	placedLeft: number;
+	placedTop: number;
+	inkFoot: number;
+	textFoot: number;
+	/** The ink's foot from the page's top where the one-page layout has measured it; else the text's top, the reach and `inkFoot`. */
+	inkBottom?: number;
+}
+
+/** Whether the print is one page: drawn ink past the pad left of or above the text, or below the text's pages at the width fit. */
+export function printOnePage(g: PrintPageGeometry): boolean {
+	if (g.page === null) return false;
+	if (g.drawnLeft < -PRINT_INK_PAD || g.drawnTop < -PRINT_INK_PAD) return true;
+	const widthZoom = Math.min(1, g.paper / printWidthOf(g.padLeft + g.padRight, g.column, g.inkRight, 0));
+	return g.inkFoot > g.textFoot + g.page / widthZoom;
+}
+
+/** The print's zoom: the width fit, the reach padded on one page, and there the one page's height (`tall`) fitted to the page. */
+export function printPageZoom(g: PrintPageGeometry, onePage: boolean): { widthZoom: number; zoom: number; tall: number; reachLeft: number; reachTop: number } {
+	const pad = g.padLeft + g.padRight;
+	const widthZoom = Math.min(1, g.paper / printWidthOf(pad, g.column, g.inkRight, 0));
+	const reachLeft = onePage ? Math.max(0, -g.placedLeft) : 0, reachTop = onePage ? Math.max(0, -g.placedTop) : 0;
+	let zoom = Math.min(1, g.paper / printWidthOf(pad, g.column, g.inkRight, reachLeft));
+	let tall = 0;
+	if (onePage) {
+		tall = Math.max(g.textTop + g.textFoot + reachTop, (g.inkBottom ?? g.textTop + reachTop + g.inkFoot) + PRINT_INK_PAD) + (reachTop > 0 ? PRINT_INK_PAD : 0);
+		if (g.page !== null && tall > 0) zoom = Math.min(zoom, g.page / tall);
+	}
+	return { widthZoom, zoom, tall, reachLeft, reachTop };
+}
+
+/** The export's whole fit for a canvas note: one page or not, the zooms, the one page's height and the reach it pads. */
+export function printPageFit(g: PrintPageGeometry): { onePage: boolean; widthZoom: number; zoom: number; tall: number; reachLeft: number; reachTop: number } {
+	const onePage = printOnePage(g);
+	return { onePage, ...printPageZoom(g, onePage) };
 }
 
 /**
@@ -615,7 +728,7 @@ function wantsOnePage(root: HTMLElement, path: string, ink: { x: number; y: numb
  * reach, so a highlight over a line's first word read as ink off the text's pages. Both bound the drawn ink, so each stroke
  * counts the tighter of the two. Only the one-page choice reads this; the layer and its padding keep the stored box.
  */
-function inkReachOf(strokes: readonly InkStroke[], zoom: number): { x: number; y: number } {
+export function inkReachOf(strokes: readonly InkStroke[], zoom: number): { x: number; y: number } {
 	let minX = 0, minY = 0;
 	for (const s of strokes) {
 		const half = drawnHalfOf(s);
@@ -651,7 +764,12 @@ function drawnRowsOf(s: InkStroke): { top: number; bottom: number } {
 
 /** The width a fit has to hold: the container's padding, the room left of the text, and the column or the ink past it. */
 function wantedWidth(held: PrintFit, column: number, inkRight: number, reachLeft: number): number {
-	return held.pad + reachLeft + (reachLeft > 0 ? PRINT_INK_PAD : 0) + Math.max(column, inkRight + PRINT_INK_PAD);
+	return printWidthOf(held.pad, column, inkRight, reachLeft);
+}
+
+/** `wantedWidth` from the padding's sum. */
+function printWidthOf(pad: number, column: number, inkRight: number, reachLeft: number): number {
+	return pad + reachLeft + (reachLeft > 0 ? PRINT_INK_PAD : 0) + Math.max(column, inkRight + PRINT_INK_PAD);
 }
 
 /**
@@ -770,6 +888,14 @@ export function paperWidthFor(raw: unknown): number | null {
 	return o ? ((o.landscape ? o.size[1] : o.size[0]) - 2 * o.margin) * 96 / o.scale : null;
 }
 
+/** The PDF page's height, css px: as `paperHeightFor`, but margin "2" prints with margins 0, so its page is the whole sheet tall. */
+export function printedPageHeightFor(raw: unknown): number | null {
+	const o = paperSettings(raw);
+	if (!o) return null;
+	const margin = (raw as Record<string, unknown>).margin === "2" ? 0 : o.margin;
+	return ((o.landscape ? o.size[0] : o.size[1]) - 2 * margin) * 96 / o.scale;
+}
+
 /** How far a measured paper may sit from a computed one and still be that page: the print layout's own rounding (742 for 739). */
 const PAPER_MATCH_PX = 8;
 
@@ -829,21 +955,21 @@ function holdScreenZoom(root: HTMLElement, path: string, inkRight: number, canva
 	const paper = paperWidthFor(saved);
 	if (paper === null) return null;
 	const held = printFits.get(root) ?? holdPrintLayout(root, column);
-	const wanted = wantedWidth(held, column, inkRight, canvas?.reachLeft ?? 0);
-	let zoom = Math.min(1, paper / wanted);
 	held.screenTall = undefined;
 	held.screenPage = undefined;
-	if (canvas) {
-		// A canvas note whose ink left the text's pages is one page: the height decides too. The box runs from the container's top to the lower of the text's foot
-		// (padded by the reach above it) and the ink's foot, which the container has just been grown to.
-		const page = paperHeightFor(saved);
-		const inkFoot = Number.parseFloat(root.style.minHeight ?? "");
-		const tall = Math.max(canvas.foot + canvas.reachTop, Number.isFinite(inkFoot) ? inkFoot + PRINT_INK_PAD : 0) + (canvas.reachTop > 0 ? PRINT_INK_PAD : 0);
-		if (page !== null && tall > 0) {
-			zoom = Math.min(zoom, page / tall);
-			held.screenTall = tall;
-			held.screenPage = page;
-		}
+	// A canvas note whose ink left the text's pages is one page: the height decides too. The box runs from the container's top to the lower of the text's foot
+	// (padded by the reach above it) and the ink's foot, which the container has just been grown to.
+	const page = canvas ? paperHeightFor(saved) : null;
+	const inkFoot = canvas ? Number.parseFloat(root.style.minHeight ?? "") : Number.NaN;
+	const fit = printPageZoom({
+		column, padLeft: held.padLeft, padRight: held.padRight, textTop: 0, paper, page, inkRight, drawnLeft: 0, drawnTop: 0,
+		placedLeft: -(canvas?.reachLeft ?? 0), placedTop: -(canvas?.reachTop ?? 0), inkFoot: 0, textFoot: canvas?.foot ?? 0,
+		inkBottom: Number.isFinite(inkFoot) ? inkFoot : Number.NEGATIVE_INFINITY,
+	}, canvas !== undefined);
+	const zoom = fit.zoom;
+	if (canvas && page !== null && fit.tall > 0) {
+		held.screenTall = fit.tall;
+		held.screenPage = page;
 	}
 	held.screenZoom = zoom;
 	held.screenPaper = paper;
@@ -893,9 +1019,9 @@ export const printSpans = new WeakMap<HTMLElement, { tops: number[]; lead: numbe
  * one tall column), sets the container to the column width (`holdPrintLayout`, which stays until the print ends) and
  * reads every block's offset from the first block. Nothing is zoomed: the paper is not known until the media flips.
  * Returns the block count held, or null when nothing was measured (not a print container, no column width, a print
- * already in media).
+ * already in media). `whole`: a phone or tablet export, each block held whole (`holdBlockBoxes`).
  */
-function holdPrintSpans(root: HTMLElement, path: string): number | null {
+function holdPrintSpans(root: HTMLElement, path: string, whole = false): number | null {
 	if (!isPrintContainer(root) || !root.offsetParent || !columnWidthFor || printMedia(root)) return null;
 	const column = printColumnFor(path);
 	if (column === null || !Number.isFinite(column) || column <= 0) return null;
@@ -909,24 +1035,33 @@ function holdPrintSpans(root: HTMLElement, path: string): number | null {
 		return 0;
 	}
 	printSpans.set(root, { tops, lead: leadRoomOf(root, blocks[0]!) });
-	holdWholeBlocks(root, blocks, tops);
+	holdBlockBoxes(root, blocks, tops, whole);
+	// Each block's rows before paging, read after its room is folded in, as the print-media call reads them (`pageCuts`).
+	for (const block of blocks) {
+		const rows = rowMarks(block);
+		if (rows) heldRows.set(block, rows);
+		else heldRows.delete(block);
+	}
 	return tops.length;
 }
 
 /**
- * Keep every block's lines together, and make each block the box its strip is placed in.
+ * Make each block the box its strip is placed in. A block that holds a table is held whole; any other block breaks across
+ * pages where the same note's with no ink does, and its strip is cut where the block is (`pageCuts`). A phone or tablet
+ * export (`whole`) holds every block whole: the strips are cut before the native side pages the layout, and no later call
+ * cuts them again.
  *
- * Set at the screen call, not at the print-media call: the print takes its page count from the layout it makes as the
- * media flips, before any later call can change it, so a block pushed to the next page by `break-inside: avoid` set
- * only after that left the pages it needed unprinted (text lost at the foot of the note). Both are inline, held and
- * given back at `releasePrintStrips`; neither changes the screen layout this call runs in. A kept run's room is held in
+ * Set at the screen call: the print takes its page count from the layout it makes as the media flips. Inline, held and
+ * given back at `releasePrintStrips`; it does not change the screen layout this call runs in. A kept run's room is held in
  * the block above it (`foldRoom`), at the same height, so the blocks below stay where they are. `tops` are the held tops.
  */
-function holdWholeBlocks(root: HTMLElement, blocks: HTMLElement[], tops: readonly number[]): void {
-	const held: PrintStrips = { blocks: [], strips: [], rooms: [], roomsBack: 0 };
+function holdBlockBoxes(root: HTMLElement, blocks: HTMLElement[], tops: readonly number[], whole = false): void {
+	const held: PrintStrips = { blocks: [], strips: [], rooms: [], roomsBack: 0, whole };
 	for (const block of blocks) {
 		held.blocks.push({ el: block, position: block.style.position, breakInside: block.style.breakInside });
-		block.setCssStyles({ position: "relative", breakInside: "avoid" });
+		// Held whole: every block of a phone or tablet export, and a block that holds a table.
+		const keep = whole || block.tagName === "TABLE" || block.querySelector("table") !== null;
+		block.setCssStyles(keep ? { position: "relative", breakInside: "avoid" } : { position: "relative" });
 	}
 	printStrips.set(root, held);
 	// A kept run's room goes into the block above it, so it moves and breaks with that block.
@@ -1029,6 +1164,8 @@ function giveBackRoom(fold: RoomFold): void {
 /** What strips took over on one container: each block's own position and break-inside, the strips added, the rooms held. */
 interface PrintStrips {
 	blocks: Array<{ el: HTMLElement; position: string; breakInside: string }>;
+	/** A phone or tablet export: every block is held whole and the print-media call cuts no strip. */
+	whole: boolean;
 	strips: Element[];
 	rooms: RoomFold[];
 	/** Rooms not held because holding them would have moved the block below. */
@@ -1099,15 +1236,254 @@ function appendInk(root: HTMLElement, svg: SVGSVGElement, strokes: readonly InkS
 	for (const run of layers.pen) svg.appendChild(inkPathEl(root, run));
 }
 
+/** A row of a block's text: its box's top and foot, px from the block's top. `box`: a picture's or a frame's row (`ROW_BOXES`), `el` its element. */
+interface RowMark {
+	top: number;
+	bottom: number;
+	box?: true;
+	el?: Element;
+}
+
+/** Each block's rows as the screen call read them, before paging (`holdPrintSpans`). */
+const heldRows = new WeakMap<HTMLElement, RowMark[]>();
+
+/** Boxes in a block's flow that hold no text of their own and take a row: a picture (an img, an inline svg, a canvas), a frame, a video. */
+const ROW_BOXES = new Set(["IMG", "SVG", "CANVAS", "VIDEO", "IFRAME", "OBJECT", "EMBED"]);
+
+/** Whether `el` is a `ROW_BOXES` box (an svg's tagName is lower case in an HTML document), not a host icon (svg.svg-icon). */
+function rowBox(el: Element): boolean {
+	return ROW_BOXES.has(el.tagName.toUpperCase()) && !el.classList?.contains("svg-icon");
+}
+
+/** Each stroke's top as the screen call placed it, world units, by id: what the print call's placement adds is the move its row took. */
+const screenTops = new WeakMap<HTMLElement, Map<string, number>>();
+
+/** Each anchored stroke's own top, world units, by id, where the screen call left it in place (`buildPrintStrips` placedBy). */
+const screenStill = new WeakMap<HTMLElement, Map<string, number>>();
+
+/** Whether `el`, or a box round it inside `block`, is out of the line flow: floated, or positioned absolute or fixed. */
+function outOfFlow(el: Element, block: HTMLElement): boolean {
+	const win = block.ownerDocument?.defaultView;
+	if (typeof win?.getComputedStyle !== "function") return false;
+	for (let n: Element | null = el; n && n !== block; n = n.parentElement) {
+		const s = win.getComputedStyle(n);
+		if ((s.cssFloat && s.cssFloat !== "none") || s.position === "absolute" || s.position === "fixed") return true;
+	}
+	return false;
+}
+
+/** Each text row of `block` and each picture or frame in its line flow (`ROW_BOXES`), in text order, layout px from its top; null where text cannot be measured. */
+function rowMarks(block: HTMLElement): RowMark[] | null {
+	const doc = block.ownerDocument;
+	if (typeof doc?.createRange !== "function" || typeof doc.createTreeWalker !== "function") return null;
+	const frame = block.getBoundingClientRect();
+	if (!(frame.height > 0) || !(block.offsetHeight > 0)) return null;
+	const diff = Math.abs(block.offsetHeight - frame.height);
+	const scale = diff <= 1 ? 1 : block.offsetHeight / frame.height;
+	const out: RowMark[] = [];
+	// Heights apart by 1 px or less but not equal: the two-heights ratio is kept as the rows' other reading (`pageCuts`).
+	if (diff > 0 && diff <= 1) rowsRatio.set(out, block.offsetHeight / frame.height);
+	// 0x5 is NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, written out: a document without a window has no NodeFilter.
+	const walker = doc.createTreeWalker(block, 0x5);
+	const range = doc.createRange();
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (node.nodeType !== 3) {
+			if (!rowBox(node as Element) || outOfFlow(node as Element, block)) continue;
+			const r = (node as Element).getBoundingClientRect();
+			if (r.height > 0) out.push({ top: (r.top - frame.top) * scale, bottom: (r.bottom - frame.top) * scale, box: true, el: node as Element });
+			continue;
+		}
+		range.selectNodeContents(node);
+		for (const r of Array.from(range.getClientRects())) {
+			if (r.height > 0) out.push({ top: (r.top - frame.top) * scale, bottom: (r.bottom - frame.top) * scale });
+		}
+	}
+	return out;
+}
+
+/** A block's rows read at scale 1 though its two heights differ: the factor that reads them at the two-heights ratio. */
+const rowsRatio = new WeakMap<RowMark[], number>();
+
+/**
+ * Where the paged layout broke `block` across pages: each place a row moved down from where the screen call held it, as
+ * the cut (px from the block's top before paging, between the last row that stayed and the first that moved) and how far
+ * the rows from there down moved. Empty when no row moved, or when the rows read now are not the rows held (a row moved
+ * up): the block's ink is then one strip, as before paging. Another count of rows is the text wrapped another way at print,
+ * read by its lines (`wrapCuts`). A held picture or frame that gives no row now
+ * (hidden at print) is passed over: the rows from it down may have moved up, and are cut there as well.
+ * Rows with another reading (`rowsRatio`) are compared each way, and the reading with the fewest cuts is used.
+ */
+function pageCuts(block: HTMLElement): Array<{ at: number; by: number }> {
+	const all = heldRows.get(block);
+	const now = all ? rowMarks(block) : null;
+	if (!all || !now) return [];
+	// The held pictures and frames read now: the rows compared.
+	let kept: (r: RowMark) => boolean = () => true;
+	if (now.length !== all.length) {
+		const read = new Set(now.map((r) => r.el));
+		kept = (r) => !r.el || read.has(r.el);
+		if (now.length !== all.filter(kept).length) return wrapCuts(all, now);
+	}
+	let best: Array<{ at: number; by: number }> | null = null;
+	for (const h of rowReadings(all)) {
+		for (const n of rowReadings(now)) {
+			const cuts = cutsBetween(h, n, kept);
+			if (cuts && (best === null || cuts.length < best.length)) best = cuts;
+		}
+	}
+	return best ?? [];
+}
+
+/** The rows as read, then at their other reading where `rowsRatio` holds one. */
+function rowReadings(rows: RowMark[]): RowMark[][] {
+	const f = rowsRatio.get(rows);
+	return f === undefined ? [rows] : [rows, rows.map((r) => ({ ...r, top: r.top * f, bottom: r.bottom * f }))];
+}
+
+/** `pageCuts` for one reading of the held rows `all` and the rows read now; null where a row moved up. */
+function cutsBetween(all: RowMark[], now: RowMark[], kept: (r: RowMark) => boolean): Array<{ at: number; by: number }> | null {
+	const held = all.filter(kept);
+	// `gone`: the top of the first held picture or frame that is not read now.
+	let gone = Infinity;
+	for (const r of all) if (!kept(r)) gone = Math.min(gone, r.top);
+	const cuts: Array<{ at: number; by: number }> = [];
+	let by = 0, foot = -Infinity, a = 0;
+	for (let j = 0; j < held.length; j++) {
+		const row = held[j]!, moved = now[j]!.top - row.top;
+		// A passed-over row above this one: its foot counts.
+		while (all[a] !== row) foot = Math.max(foot, all[a++]!.bottom);
+		a++;
+		// A row moved up: only one that reaches below the first passed-over row's top.
+		if (moved < by - 0.5 && row.bottom <= gone) return null;
+		if (Math.abs(moved - by) > 0.5) {
+			// The moved line's highest row: this one or a later one on the same line that moved as far.
+			let first = row;
+			for (let k = j + 1; k < held.length && held[k]!.top < row.bottom && Math.abs(now[k]!.top - held[k]!.top - moved) <= 0.5; k++) {
+				if (held[k]!.top < first.top) first = held[k]!;
+			}
+			// The cut: halfway into the gap above that row, or at its top where it is a picture or the rows meet; -Infinity at the first row.
+			cuts.push({ at: foot === -Infinity ? -Infinity : first.box || foot > first.top ? first.top : (foot + first.top) / 2, by: moved });
+			by = moved;
+		}
+		foot = Math.max(foot, row.bottom);
+	}
+	return cuts;
+}
+
+/** A line of a block's text: its rows' least top and greatest foot, and its first row's middle, px from the block's top. */
+interface TextLine {
+	top: number;
+	bottom: number;
+	mid: number;
+}
+
+/** The cut lists `wrapCuts` made: the block's text wrapped another way at print, so its rows are not the rows held. */
+const wrapRead = new WeakSet<object>();
+
+/**
+ * `pageCuts` for a block whose text wraps into another count of rows at print than at the screen call (a print font unlike
+ * the screen's), read by its lines and the gaps between them. The wrap adds or drops lines inside a paragraph, each a gap
+ * as wide as one beside it, and leaves the other gaps as they were; a page end widens a gap, and the lines from there
+ * down are cut there and moved by how much it widened. The cut is placed as the print lays the lines out before paging.
+ * The first line's move is read at its middle, which one line height holds in place in either font. Empty where the
+ * lines do not read so (a picture or a frame among the rows, a row above its line, a gap narrower at print, no pairing):
+ * the block's ink is then one strip, as before paging. Of the readings (`rowReadings`), the one with the fewest cuts is used.
+ */
+function wrapCuts(all: RowMark[], now: RowMark[]): Array<{ at: number; by: number }> {
+	let best: Array<{ at: number; by: number }> | null = null;
+	for (const h of rowReadings(all)) {
+		const held = textLines(h);
+		if (!held) return [];
+		for (const n of rowReadings(now)) {
+			const lines = textLines(n);
+			const cuts = lines ? linesCuts(held, lines) : null;
+			if (cuts && (best === null || cuts.length < best.length)) best = cuts;
+		}
+	}
+	if (!best || best.length === 0) return [];
+	wrapRead.add(best);
+	return best;
+}
+
+/** `rows` as lines, in order: a row at or below its line's first middle starts the next line. Null where a row is a picture's or a frame's, or lies above its line. */
+function textLines(rows: RowMark[]): TextLine[] | null {
+	const out: TextLine[] = [];
+	for (const r of rows) {
+		if (r.box) return null;
+		const line = out[out.length - 1];
+		if (!line || r.top >= line.mid) {
+			out.push({ top: r.top, bottom: r.bottom, mid: (r.top + r.bottom) / 2 });
+			continue;
+		}
+		if (r.bottom <= line.top) return null;
+		line.top = Math.min(line.top, r.top);
+		line.bottom = Math.max(line.bottom, r.bottom);
+	}
+	return out.length > 0 ? out : null;
+}
+
+/**
+ * The cuts `wrapCuts` reads from the held lines and the lines read now: the gaps between lines paired in order, each
+ * line the wrap added or dropped passed over as one gap that is as wide as a gap beside it. A gap wider now by more
+ * than half a px is a page end; narrower by more, or no pairing, is null. Of the pairings, the one with the fewest page
+ * ends is used, a pairing before a pass-over where two tie.
+ */
+function linesCuts(held: TextLine[], now: TextLine[]): Array<{ at: number; by: number }> | null {
+	const lead = now[0]!.mid - held[0]!.mid;
+	if (lead < -0.5) return null;
+	const gaps = (lines: TextLine[]): number[] => lines.slice(1).map((l, k) => l.top - lines[k]!.top);
+	const gh = gaps(held), gn = gaps(now);
+	const d = gn.length - gh.length, k = Math.abs(d);
+	// A gap inside a run of lines one height apart: a line the wrap may add or drop.
+	const inRun = (g: number[], i: number): boolean => Math.abs(g[i]! - (g[i - 1] ?? NaN)) <= 0.5 || Math.abs(g[i]! - (g[i + 1] ?? NaN)) <= 0.5;
+	// table[i][s]: the held gaps to i paired with the gaps read now to i - s (dropped lines) or i + s (added lines), s passed
+	// over: the widened gaps read now, as [index, how much wider].
+	type Pairing = Array<[number, number]>;
+	const table: Array<Array<Pairing | null>> = [];
+	for (let i = 0; i <= gh.length; i++) {
+		table.push([]);
+		for (let s = 0; s <= k; s++) {
+			const j = d < 0 ? i - s : i + s;
+			let best: Pairing | null = i === 0 && j === 0 ? [] : null;
+			const prev = i > 0 && j > 0 ? table[i - 1]![s] : null;
+			if (prev) {
+				const wider = gn[j - 1]! - gh[i - 1]!;
+				if (wider >= -0.5) {
+					const p: Pairing = wider > 0.5 ? [...prev, [j - 1, wider]] : prev;
+					best = p;
+				}
+			}
+			const over = s === 0 ? null : d < 0 ? (i > 0 && inRun(gh, i - 1) ? table[i - 1]![s - 1] : null) : j > 0 && inRun(gn, j - 1) ? table[i]![s - 1] : null;
+			if (over && (best === null || over.length < best.length)) best = over;
+			table[i]!.push(best);
+		}
+	}
+	const pairing = table[gh.length]![k];
+	if (!pairing) return null;
+	const cuts: Array<{ at: number; by: number }> = [];
+	let by = 0;
+	if (lead > 0.5) cuts.push({ at: -Infinity, by: (by = lead) });
+	for (const [j, wider] of pairing) {
+		// The gap's ends as the print lays the lines out before paging: the lines above moved `by`, those below `by + wider`.
+		const foot = now[j]!.bottom - by, top = now[j + 1]!.top - by - wider;
+		by += wider;
+		cuts.push({ at: foot < top ? (foot + top) / 2 : top, by });
+	}
+	return cuts;
+}
+
 /**
  * Phase 2 of a print: cut the ink layer into one strip per block, so a block that moves to the next page takes its
  * ink with it. Called with the print media on, after the layer is anchored.
  *
- * The blocks already hold `position: relative` (the strips are absolute in them) and `break-inside: avoid` (lines
- * move whole with their block), set at the screen call (see `holdWholeBlocks`). A block's span runs from its held top to the
+ * The blocks already hold `position: relative` (the strips are absolute in them), set at the screen call (see
+ * `holdBlockBoxes`). A block's span runs from its held top to the
  * next block's held top, the first from the top of the ink and the last to its foot; a block whose span meets no ink
- * gets no strip. The strip is an svg drawn from the strokes that meet the span, whose viewBox starts at the span and
+ * gets no strip. A block the print laid out taller runs on to the foot of its own placed ink.
+ * The strip is an svg drawn from the strokes that meet the span, whose viewBox starts at the span and
  * whose box is placed at the span's start inside the block, left at the layer's own left. The layer itself is hidden while strips stand.
+ * A block the pages break is cut where they break it (`pageCuts`): each piece's ink moves down as far as its rows did, so a
+ * stroke across the break prints its part above on the page before and its part below with the rows below.
  * With no spans held (the print media came first), or a different block count, the layer stays as one box.
  * `box` is the layer's in px; `zoom` is the px per world unit it draws at. `drawnOnly`: see `buildStrip`. Returns the strips made.
  */
@@ -1119,28 +1495,129 @@ function buildPrintStrips(root: HTMLElement, svg: SVGSVGElement, box: { x: numbe
 	// A block's top in the layer's frame: the layer's 0 is the opening room's top, `lead` above the first block.
 	const top = (i: number): number => tops[i]! + lead;
 	const held = printStrips.get(root);
+	const screened = screenTops.get(root), still = screenStill.get(root);
 	const blocks = printBlocks(root);
 	if (!held || blocks.length === 0 || blocks.length !== tops.length || held.blocks.some((b, i) => b.el !== blocks[i])) return 0;
 	const boxLeft = parseFloat(svg.style.left) || 0;
-	const foot = box.y + box.h;
+	// A stroke placed on a row below a cut is already as far down as that row (`placeStrokes`): what it moved since the screen call.
+	// An anchored stroke both calls left at its own top was never placed (its anchor fails a guard): it has not moved.
+	const placedBy = (s: InkStroke): number => {
+		const was = still?.get(s.id) === s.bbox.y ? s.bbox.y : screened?.get(s.id);
+		return was === undefined ? 0 : (s.bbox.y - was) * zoom;
+	};
+	// Every stroke where the screen call stood it: a cut block's spans are before paging, so it draws from these.
+	let unpagedStrokes: readonly InkStroke[] | null = null;
+	const screenStrokes = (): readonly InkStroke[] => (unpagedStrokes ??= strokes.map((s) => {
+		const dy = placedBy(s);
+		return Math.abs(dy) < 0.01 ? s : shiftedStroke(s, -dy / zoom);
+	}));
+	// The ink's top and foot as the screen call stood it, px: a cut block's ends are read here.
+	let screenInk: { y: number; foot: number } | null = null;
+	const unpaged = (): { y: number; foot: number } => {
+		if (!screenInk) {
+			const b = embedInkBounds(screenStrokes(), zoom);
+			screenInk = { y: b.y, foot: b.y + b.h };
+		}
+		return screenInk;
+	};
+	// Each stroke's block: the one whose span holds its top where the screen call stood it.
+	let owners: number[] | null = null;
+	const ownerOf = (k: number): number => (owners ??= screenStrokes().map((s) => {
+		let b = 0;
+		while (b + 1 < blocks.length && top(b + 1) <= s.bbox.y * zoom) b++;
+		return b;
+	}))[k]!;
+	const moved = strokes.some((s) => Math.abs(placedBy(s)) >= 0.01);
+	// What block i draws where no page cuts it, with its ink's ends: its own strokes where the print placed them, others where the screen call stood them.
+	const ownFor = (i: number): { strokes: readonly InkStroke[]; y: number; foot: number } => {
+		if (!moved) return { strokes, y: box.y, foot: box.y + box.h };
+		const back = screenStrokes();
+		const own = strokes.map((s, k) => (ownerOf(k) === i ? s : back[k]!));
+		const b = embedInkBounds(own, zoom);
+		return { strokes: own, y: b.y, foot: b.y + b.h };
+	};
 	let rooms = 0;
+	// Strokes a block above drew whole past its span (`far` below): no later block draws them again.
+	const taken = new Set<number>();
+	const notTaken = (list: readonly InkStroke[]): readonly InkStroke[] => (taken.size === 0 ? list : list.filter((_, k) => !taken.has(k)));
 	blocks.forEach((block, i) => {
+		// A phone or tablet export holds each block whole: nothing cuts it.
+		const cuts = held.whole ? [] : pageCuts(block);
 		// A room held in this block draws its own span; the block's strip stops at the room's top.
 		const room = held.rooms.find((r) => r.box.parentElement === block);
-		if (room && drawSpan(root, room.box, strokes, box, room.top + lead, room.top + lead + room.h, zoom, drawnOnly)) {
+		const mine = cuts.length === 0 ? ownFor(i) : null;
+		// Text the print wrapped another way (`wrapCuts`): a stroke of the block's own that the print placed is on its line,
+		// already paged; it is read back before paging by the move of the piece its middle prints in. Others draw unplaced.
+		let wrapped: { strokes: readonly InkStroke[]; y: number; foot: number } | null = null;
+		if (cuts.length > 0 && wrapRead.has(cuts)) {
+			const back = screenStrokes();
+			const list = strokes.map((s, k) => {
+				if (ownerOf(k) !== i || Math.abs(placedBy(s)) < 0.01) return back[k]!;
+				const mid = (s.bbox.y + s.bbox.height / 2) * zoom;
+				let m = 0;
+				for (const c of cuts) {
+					if (mid < top(i) + c.at + m) break;
+					m = c.by;
+				}
+				return Math.abs(m) < 0.01 ? s : shiftedStroke(s, -m / zoom);
+			});
+			const b = embedInkBounds(list, zoom);
+			wrapped = { strokes: list, y: b.y, foot: b.y + b.h };
+		}
+		const ink = cuts.length === 0 ? mine! : wrapped ?? unpaged();
+		const start = i === 0 ? ink.y : Math.max(top(i), ink.y);
+		const end = Math.min(i === blocks.length - 1 ? ink.foot : Math.min(top(i + 1), ink.foot), room ? room.top + lead : Infinity);
+		// Rows the print added to this block place its own ink past the next block's held top, or past its room's top: its strip runs on to that ink's foot.
+		const placed = cuts.length === 0 ? mine : wrapped;
+		const edge = room ? room.top + lead : i < blocks.length - 1 ? top(i + 1) : Infinity;
+		// With a room, only the text's own ink the print moved: the room's ink and unmoved ink draw as before.
+		const own = (k: number): boolean => ownerOf(k) === i && (!room || (screenStrokes()[k]!.bbox.y * zoom < edge && Math.abs(placedBy(strokes[k]!)) >= 0.01));
+		let far = end;
+		if (placed && (room || i < blocks.length - 1)) {
+			placed.strokes.forEach((s, k) => {
+				if (own(k) && !taken.has(k) && Math.abs(placedBy(strokes[k]!)) >= 0.01) far = Math.max(far, (s.bbox.y + s.bbox.height) * zoom);
+			});
+		}
+		// Past that edge the longer strip draws only this block's own ink; ink that crosses the edge stays in the old span.
+		let long: ((k: number) => boolean) | null = null;
+		if (far > end + 0.5) {
+			const whole = placed!.strokes.map((s, k) => !taken.has(k) && (s.bbox.y + s.bbox.height) * zoom <= (own(k) ? far : edge));
+			whole.forEach((w, k) => { if (w && ownerOf(k) === i) taken.add(k); });
+			long = (k) => whole[k]!;
+		}
+		// A cut block's room moves with its rows: it draws the ink where the screen call stood it.
+		if (room && drawSpan(root, room.box, notTaken(mine ? mine.strokes : screenStrokes()), box, room.top + lead, room.top + lead + room.h, zoom, drawnOnly)) {
 			room.box.setCssStyles({ position: "relative" });
 			room.box.style.left = `${boxLeft - block.offsetLeft}px`;
 			rooms++;
 		}
-		const start = i === 0 ? box.y : Math.max(top(i), box.y);
-		const end = Math.min(i === blocks.length - 1 ? foot : Math.min(top(i + 1), foot), room ? room.top + lead : Infinity);
-		if (end - start <= 0.5) return;
-		const strip = buildStrip(root, strokes, box, start, end, zoom, drawnOnly);
-		if (!strip) return;
-		strip.style.left = `${boxLeft - block.offsetLeft}px`;
-		strip.style.top = `${start - top(i)}px`;
-		block.appendChild(strip);
-		held.strips.push(strip);
+		const pieceAt = (by: number): readonly InkStroke[] => cuts.length === 0 ? mine!.strokes : wrapped ? (by === 0 ? wrapped.strokes : wrapped.strokes.map((s) => shiftedStroke(s, by / zoom))) : by === 0 ? screenStrokes() : strokes.map((s) => {
+			const dy = by - placedBy(s);
+			return Math.abs(dy) < 0.01 ? s : shiftedStroke(s, dy / zoom);
+		});
+		// Each piece: the span [from, to) before paging, drawn and placed `by` lower, as its rows print.
+		const lay = (keep: ((k: number) => boolean) | null, last: number): void => {
+			for (let n = 0, from = start; n <= cuts.length && from < last; n++) {
+				const by = n === 0 ? 0 : cuts[n - 1]!.by;
+				const to = n < cuts.length ? Math.min(last, Math.max(from, top(i) + cuts[n]!.at)) : last;
+				const all = pieceAt(by), piece = keep ? all.filter((_, k) => keep(k)) : notTaken(all);
+				const strip = to - from > 0.5 ? buildStrip(root, piece, box, from + by, to + by, zoom, drawnOnly) : null;
+				if (strip) {
+					strip.style.left = `${boxLeft - block.offsetLeft}px`;
+					strip.style.top = `${from + by - top(i)}px`;
+					block.appendChild(strip);
+					held.strips.push(strip);
+				}
+				from = to;
+			}
+		};
+		if (!long) {
+			if (end - start > 0.5) lay(null, end);
+			return;
+		}
+		const inLong = long;
+		lay(inLong, far);
+		if (end - start > 0.5) lay((k) => !inLong(k) && !taken.has(k), end);
 	});
 	if (held.strips.length + rooms === 0) return 0;
 	svg.classList.add(STRIPPED_CLS);
@@ -1158,8 +1635,10 @@ function dropStrips(root: HTMLElement): void {
 	root.querySelector<SVGSVGElement>(":scope > svg.handwriting-embed-ink")?.classList.remove(STRIPPED_CLS);
 }
 
-/** Take the strips and the rooms' boxes off, give the blocks their own margins, position and break-inside back, show the layer. Returns 0. */
+/** Take the strips and the rooms' boxes off, give the blocks their own margins and position back, show the layer. Returns 0. */
 export function releasePrintStrips(root: HTMLElement): number {
+	screenTops.delete(root);
+	screenStill.delete(root);
 	const held = printStrips.get(root);
 	if (!held) return 0;
 	printStrips.delete(root);
@@ -1168,8 +1647,10 @@ export function releasePrintStrips(root: HTMLElement): number {
 	if (held.endMargins) giveBackMargins(held.endMargins);
 	for (const room of held.rooms) giveBackRoom(room);
 	for (const b of held.blocks) {
+		heldRows.delete(b.el);
 		if (b.position) b.el.style.position = b.position;
 		else b.el.style.removeProperty("position");
+		// Each block's own break-inside back, whether or not it was held whole.
 		if (b.breakInside) b.el.style.breakInside = b.breakInside;
 		else b.el.style.removeProperty("break-inside");
 	}

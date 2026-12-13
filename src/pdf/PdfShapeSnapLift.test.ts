@@ -1,5 +1,7 @@
 /**
  * Shape snap on a PDF, at the lift: a pen held still at the end of a stroke lands the clean shape in place of the freehand.
+ * The shape shows at the hold and the lift lands it as shown, as on a note (PdfSnapPreview.test.ts holds the showing and
+ * the drag). The pane's timers run on the test's clock, and every lift lands at the pinned clock, so saved bytes compare.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InkOp } from "../inline/InkHistory";
@@ -24,8 +26,12 @@ vi.mock("../ink/ShapeSnap", async (importOriginal) => {
 });
 const probe = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("./PdfViewerProbe", () => ({ probeViewer: () => probe.current, viewerCanvasOf: () => null }));
-import { DWELL_MS } from "../ink/ShapeSnap";
+import { DWELL_MS, snapKindOf } from "../ink/ShapeSnap";
+import { SnapPreviewCanvas } from "../inline/SnapPreview";
 import { PdfInkController } from "./PdfInkController";
+import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
+import { snapRows } from "../diag/SnapTryRow.testutil";
+import { clearInlinePenTrace } from "../inline/InlinePenRouterTrace";
 
 /** Saved bytes of each non-snap road at base 1a02de19 (ids numbered, clock pinned). */
 const BASE_BYTES: Record<string, string> = {
@@ -38,6 +44,8 @@ const BASE_BYTES: Record<string, string> = {
 };
 
 const T0 = 100000;
+/** The wall clock every lift lands at. */
+const PIN = new Date("2026-12-01T18:00:00Z").getTime();
 const PAGE_W = 612;
 const PAGE_H = 792;
 
@@ -45,6 +53,10 @@ type Pen = {
 	boundScroller: unknown;
 	wetOn(page: number): unknown;
 	cameraFor(box: PageBox): unknown;
+	pageElement(scroller: unknown, page: number): unknown;
+	backingFor(pageEl: unknown, box: PageBox): unknown;
+	attachPair(pageEl: unknown, box: PageBox): void;
+	ensureOverlay(page: number): void;
 	showCursor(): unknown;
 	penDown(s: PenSample, ev?: PointerEvent): void;
 	penRaw(s: PenSample[], ev?: PointerEvent): void;
@@ -56,8 +68,8 @@ function sample(x: number, y: number, timestamp: number): PenSample {
 	return { x, y, pressure: 0.5, timestamp, tiltX: 0, tiltY: 0 };
 }
 
-/** A controller on two pages at `zoom` css px per page unit; `paneNow` is the pane window's clock. */
-function rig(zoom = 2, paneNow?: () => number) {
+/** A controller on two pages at `zoom` css px per page unit; the pane window's timers are the test's. */
+function rig(zoom = 2) {
 	let ink: InkStroke[] = [];
 	const log: string[] = [];
 	const ops: InkOp[] = [];
@@ -74,9 +86,11 @@ function rig(zoom = 2, paneNow?: () => number) {
 		clearRect() {}, save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, strokeRect() {},
 	};
 	const win = {
-		devicePixelRatio: 1, clearTimeout() {}, setTimeout: () => 0, getComputedStyle: () => ({ position: "relative" }),
+		devicePixelRatio: 1,
+		setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, ms),
+		clearTimeout: (id: number) => clearTimeout(id),
+		getComputedStyle: () => ({ position: "relative" }),
 		requestAnimationFrame: () => 0, cancelAnimationFrame() {},
-		...(paneNow ? { performance: { now: paneNow } } : {}),
 	};
 	const controller = new PdfInkController(
 		{} as HTMLElement,
@@ -104,10 +118,15 @@ function rig(zoom = 2, paneNow?: () => number) {
 			getContext: () => context,
 			setCssProps: (props: Record<string, string>) => log.push(`opacity:${props.opacity}`),
 		}),
-		wet: part({ clearStroke: () => log.push("wet-clear") }),
+		wet: part({ clearStroke: () => log.push("wet-clear"), pageDark: null }),
 	});
 	pen.wetOn = () => pair;
 	pen.cameraFor = () => ({ x: 0, y: 0, zoom });
+	pen.pageElement = (_scroller, page) => ({ page });
+	pen.backingFor = () => ({ backing: 1 });
+	// The wet pair is the stand-in above; nothing is put on these stand-in pages.
+	pen.attachPair = () => {};
+	pen.ensureOverlay = () => {};
 	/** Ink another pane added: in the store, not in this pane's undo. */
 	const other = (s: InkStroke): void => {
 		ink = [...ink, s];
@@ -128,19 +147,33 @@ type Draw = {
 	from?: [number, number];
 	/** The drawn body; a wobbly line when absent. */
 	body?: Array<[number, number]>;
+	/** False: the lift is stamped `heldMs` later, but the wall clock does not wait for it. */
+	wait?: boolean;
 };
 
-/** A wobbly line (or `body`), 16 ms a sample, then the hold samples and the lift. */
+/**
+ * A wobbly line (or `body`), 16 ms a sample, then the hold samples and the lift. The wall clock moves with the event
+ * clock from the line's end, and the lift lands at PIN.
+ */
 function draw(pen: Pen, d: Draw = {}): void {
 	const pointerType = d.pointerType ?? "pen";
 	const [x0, y0] = d.from ?? [40, 100];
 	const body = d.body ?? Array.from({ length: 20 }, (_, i) => [i * 12, i % 2 ? 3 : -3] as [number, number]);
+	const wait = d.wait ?? true;
+	const heldMs = d.heldMs ?? 0;
+	vi.setSystemTime(wait ? PIN - heldMs : PIN);
 	const down = { buttons: 1, button: 0, pointerType } as PointerEvent;
 	pen.penDown(sample(x0 + body[0]![0], y0 + body[0]![1], T0), down);
 	const rest = body.slice(1).map(([x, y], i) => sample(x0 + x, y0 + y, T0 + (i + 1) * 16));
 	pen.penRaw(rest, down);
 	const end = rest[rest.length - 1]!;
-	for (const [dx, dy, dt] of d.hold ?? []) pen.penRaw([sample(end.x + dx, end.y + dy, end.timestamp + dt)], down);
+	let waited = 0;
+	for (const [dx, dy, dt] of d.hold ?? []) {
+		if (wait) vi.advanceTimersByTime(dt - waited);
+		waited = dt;
+		pen.penRaw([sample(end.x + dx, end.y + dy, end.timestamp + dt)], down);
+	}
+	if (wait) vi.advanceTimersByTime(heldMs - waited);
 	const [lx, ly] = d.lift ?? [0, 0];
 	pen.penUp({
 		type: d.up ?? "pointerup", pointerType, clientX: end.x + lx, clientY: end.y + ly, timeStamp: end.timestamp + (d.heldMs ?? 0),
@@ -160,13 +193,15 @@ const isFreehand = (s: InkStroke | undefined): boolean => s !== undefined && wob
 
 /** The saved strokes with ids numbered, hashed: what the store would write. */
 async function bytes(ink: readonly InkStroke[]): Promise<string> {
-	const text = JSON.stringify(ink.map((s, i) => ({ ...s, id: `s${i}` })));
+	// The ink generation key is left out, so the pins stay the base's bytes for every other field.
+	const text = JSON.stringify(ink.map((s, i) => ({ ...s, id: `s${i}`, gen: undefined })));
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** The saved bytes match the base's for this road. */
 async function sameAsBase(ink: readonly InkStroke[], road: string): Promise<void> {
+	expect(ink.map((s) => s.gen), "every saved stroke carries ink generation 1").toEqual(ink.map(() => 1));
 	const got = await bytes(ink);
 	expect(got, `saved bytes ${got}`).toBe(BASE_BYTES[road]);
 }
@@ -181,18 +216,36 @@ const HELD = DWELL_MS + 50;
 
 describe("shape snap on a PDF, at the lift (issue 72)", () => {
 	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		vi.setSystemTime(new Date("2026-12-01T18:00:00Z"));
+		vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+		vi.setSystemTime(PIN);
 		resetTipModeForTest();
 		setShapeSnap(true);
 		setInlineTool("pen");
 		snap.calls = [];
+		vi.spyOn(SnapPreviewCanvas.prototype, "show").mockImplementation(() => true);
+		vi.spyOn(SnapPreviewCanvas.prototype, "clear").mockImplementation(() => {});
 	});
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.restoreAllMocks();
 		setInlineTool("pen");
 		setShapeSnap(true);
+	});
+
+	it("while recording, a pen held still writes one snap row naming the shape it landed and the PDF", () => {
+		clearInlinePenTrace();
+		setDiagnosticsEnabled(true);
+		try {
+			const r = rig();
+			draw(r.pen, { heldMs: HELD });
+			expect(isShape(r.ink()[0]), "premise: the held line snapped").toBe(true);
+			const rows = snapRows();
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toMatch(new RegExp(`^snap: ${snapKindOf(snap.calls[0]!)}; via pdf pen; drawn \\d+ points, box `));
+		} finally {
+			setDiagnosticsEnabled(false);
+			clearInlinePenTrace();
+		}
 	});
 
 	describe("a: every other road saves what the base saved", () => {
@@ -208,9 +261,9 @@ describe("shape snap on a PDF, at the lift (issue 72)", () => {
 			expect(isFreehand(r.ink()[0]), "premise: the stroke is wobbly").toBe(true);
 			await sameAsBase(r.ink(), "finger");
 		});
-		it("a pen held still and then cancelled lands its freehand", async () => {
+		it("a pen cancelled before the shape shows lands its freehand", async () => {
 			const r = rig();
-			draw(r.pen, { heldMs: HELD, up: "pointercancel" });
+			draw(r.pen, { heldMs: 16, up: "pointercancel" });
 			expect(isFreehand(r.ink()[0]), "premise: the stroke is wobbly").toBe(true);
 			await sameAsBase(r.ink(), "cancel");
 		});
@@ -251,25 +304,19 @@ describe("shape snap on a PDF, at the lift (issue 72)", () => {
 			draw(short.pen, { heldMs: DWELL_MS - 1 });
 			expect(isFreehand(short.ink()[0]), "one ms short of DWELL_MS").toBe(true);
 		});
-		it("the lift point counts: a pen that moves over 4 px as it leaves does not snap", () => {
+		it("once the shape shows, the lift point is not ink: lifted 10 px off, the shape still lands", () => {
 			const moved = rig();
 			draw(moved.pen, { heldMs: HELD, lift: [10, 0] });
-			expect(isFreehand(moved.ink()[0]), "moved 10 px at the lift").toBe(true);
-			const edge = rig();
-			draw(edge.pen, { heldMs: HELD, lift: [4, 0] });
-			expect(isShape(edge.ink()[0]), "4 px at the lift is still a hold").toBe(true);
+			expect(isShape(moved.ink()[0]), "lifted 10 px off the hold").toBe(true);
 		});
-		it("in a popout: read on the pane's own event clock, whatever the main window's clock says", () => {
-			const liftHeld = T0 + 19 * 16 + HELD;
-			const main = vi.spyOn(performance, "now").mockReturnValue(0);
-			const held = rig(2, () => liftHeld);
-			draw(held.pen, { heldMs: HELD });
-			expect(isShape(held.ink()[0]), "held, main clock far behind").toBe(true);
-			main.mockReturnValue(T0 * 1000);
-			const liftShort = T0 + 19 * 16 + 16;
-			const short = rig(2, () => liftShort);
-			draw(short.pen, { heldMs: 16 });
-			expect(isFreehand(short.ink()[0]), "not held, main clock far ahead").toBe(true);
+		it("the hold is the time the pen waited, not the lift's stamp: stamped DWELL_MS later with no wait, the freehand lands", () => {
+			const stamped = rig();
+			draw(stamped.pen, { heldMs: HELD, wait: false });
+			expect(isFreehand(stamped.ink()[0]), "the stamp says held, the pen never waited").toBe(true);
+			expect(snap.calls, "nothing unseen was fitted").toEqual([]);
+			const waited = rig();
+			draw(waited.pen, { heldMs: HELD });
+			expect(isShape(waited.ink()[0]), "the same stroke, waited").toBe(true);
 		});
 	});
 
@@ -338,6 +385,7 @@ describe("shape snap on a PDF, at the lift (issue 72)", () => {
 				const down = { buttons: 1, button: 0, pointerType: "pen" } as PointerEvent;
 				r.pen.penDown(sample(40 + body[0]![0], 100 + body[0]![1], T0), down);
 				r.pen.penRaw(body.slice(1).map(([x, y], i) => sample(40 + x, 100 + y, T0 + (i + 1) * 16)), down);
+				vi.advanceTimersByTime(HELD);
 				r.log.length = 0;
 				r.ops.length = 0;
 				const end = { x: 40 + body[19]![0], y: 100 + body[19]![1] };

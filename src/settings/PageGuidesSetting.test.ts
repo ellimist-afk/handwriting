@@ -1,15 +1,15 @@
 /**
- * PAGE GUIDES SETTING, default on.
+ * PAGE GUIDES SETTING, default off.
  *
- * The setting is the key `pageGuides`, read as `raw?.pageGuides !== false`, so a vault that never stored it keeps
- * its guides. Off puts the body class `handwriting-page-guides-off` on every window, and styles.css hides the guides'
+ * The setting is the key `pageGuides`, read as `raw?.pageGuides === true`, so a vault that never stored it has no
+ * guides, and a stored true or false is kept. Off puts the body class `handwriting-page-guides-off` on every window, and styles.css hides the guides'
  * box under it (the render half is test/render/PageGuidesSetting.test.ts). The class rides the paper class's roads:
  * load, a popout opening, a settings file synced in, the row's toggle; unload takes it off every window.
  *
  * WHAT RUNS FOR REAL: the plugin's onload, onunload, loadSettings, the settings tab's definitions and its
  * setControlValue, and onExternalSettingsChange. Harness from MainThreadProbeUnload.test.ts, with a real class list
  * on each body so a class that is set, left or never cleared shows. Cells:
- *   1. model: a missing key, true, or a value that is not a boolean reads on; false reads off.
+ *   1. model: true reads on; a missing key, false, or a value that is not a boolean reads off.
  *   2. tab: the row sits after "Paper background" with its toggle and its description; off then on is saved, and the
  *      class follows on every window, a popout opened later and a synced file included.
  *   4. unload: no window keeps the class.
@@ -182,21 +182,21 @@ function tabFor(plugin: Plugin) {
 }
 
 type Row = { name?: string; desc?: string; items?: Row[]; control?: { type: string; key: string } };
-const DESC = "Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on.";
+const DESC = "Show faint lines where each page ends on Infinite canvas notes. Doesn't appear in exports. Default off.";
 
 /** Lets the settings write the toggle schedules land in saveData: the save chain is promises only, no timer. */
 async function flushSaves(): Promise<void> {
 	for (let i = 0; i < 400; i++) await Promise.resolve();
 }
 
-describe("cell 1: the stored key reads on unless it is false", () => {
+describe("cell 1: the stored key reads off unless it is true", () => {
 	it.each([
-		["missing", {}, true],
-		["no settings file", undefined, true],
+		["missing", {}, false],
+		["no settings file", undefined, false],
 		["true", { pageGuides: true }, true],
-		["a string", { pageGuides: "off" }, true],
-		["a number", { pageGuides: 0 }, true],
-		["null", { pageGuides: null }, true],
+		["a string", { pageGuides: "on" }, false],
+		["a number", { pageGuides: 1 }, false],
+		["null", { pageGuides: null }, false],
 		["false", { pageGuides: false }, false],
 	] as const)("%s reads %s", async (_label, raw, on) => {
 		const { plugin } = await loadPlugin(raw);
@@ -219,17 +219,17 @@ describe("cell 2: the row, its save, and the class on every window", () => {
 		expect(row?.name, "the row after Paper background").toBe("Page guides");
 		expect(row?.control).toEqual({ type: "toggle", key: "pageGuides" });
 		expect(row?.desc).toBe(DESC);
-		expect(tabFor(plugin).getControlValue("pageGuides"), "the toggle reads the default").toBe(true);
+		expect(tabFor(plugin).getControlValue("pageGuides"), "the toggle reads the default").toBe(false);
 		plugin.onunload();
 	});
 
 	it("off then on: each is saved, and the class follows on the main window, an open popout and one opened later", async () => {
-		const rig = await loadPlugin({});
+		const rig = await loadPlugin({ pageGuides: true });
 		const { plugin } = rig;
 		const open = fakeDocument();
 		rig.addLeafIn(open);
 		const tab = tabFor(plugin);
-		expect(mainDoc.body.classList.contains(OFF), "premise: on at load, no class").toBe(false);
+		expect(mainDoc.body.classList.contains(OFF), "premise: stored on at load, no class").toBe(false);
 
 		tab.setControlValue("pageGuides", false);
 		await flushSaves();
@@ -252,7 +252,7 @@ describe("cell 2: the row, its save, and the class on every window", () => {
 	});
 
 	it("a settings file synced in with the guides off stamps every window, and back on clears them", async () => {
-		const rig = await loadPlugin({});
+		const rig = await loadPlugin({ pageGuides: true });
 		const open = fakeDocument();
 		rig.addLeafIn(open);
 		rig.setDisk({ pageGuides: false });

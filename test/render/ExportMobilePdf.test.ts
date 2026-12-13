@@ -1818,11 +1818,12 @@ async function printNative(html: string, s: Settings, media: "print" | "screen" 
  * its own (beforeprint, afterprint), so a reference taken between the export's beforeprint and its print ended the
  * export's print before it was printed, and the print that followed had only the media change.
  */
-async function desktopPrint(p: Page, o: Opts, screenRef = false, geomExpr: string | null = null) {
+async function desktopPrint(p: Page, o: Opts, screenRef = false, geomExpr: string | null = null, inPdf = false) {
 	const mounted = await p.evaluate((x) => (window as unknown as { desktopMount(o: unknown): Promise<DeskMounted> }).desktopMount(x), { column: TABLET.column, ...o });
 	const m = `${MARGIN_IN[o.settings.margin]}in`;
 	const options = { format: o.settings.pageSize, landscape: o.settings.landscape, margin: { top: m, right: m, bottom: m, left: m },
 		printBackground: true, scale: Math.min(2, Math.max(0.1, o.settings.downscalePercent / 100)) };
+	if (inPdf) return desktopPrintInPdf(p, mounted, options);
 	let screenPdf: Bytes | null = null;
 	await p.emulateMedia({ media: "print" });
 	await p.evaluate(() => (window as unknown as { twoFrames(): Promise<void> }).twoFrames());
@@ -1834,6 +1835,26 @@ async function desktopPrint(p: Page, o: Opts, screenRef = false, geomExpr: strin
 	if (screenRef) screenPdf = await p.pdf(options);
 	const ended = await p.evaluate(() => (window as unknown as { desktopEnd(): Promise<{ swaps: number; after: Inline; space: { centres: unknown[]; printMove: unknown[] } }> }).desktopEnd());
 	return { pdf, screenPdf, mounted, during, geom, ...ended };
+}
+
+/**
+ * The desktop print in the app's order: no media set before the PDF, so the print-media call runs inside the PDF print,
+ * after paging. `during` is read at that media change, after the plugin's own call; null if no change came.
+ */
+async function desktopPrintInPdf(p: Page, mounted: DeskMounted, options: Parameters<Page["pdf"]>[0]) {
+	await p.emulateMedia({ media: null });
+	await p.evaluate(() => {
+		const w = window as unknown as { deskRead(): { paras: string[]; inline: Inline }; __deskDuring: { paras: string[]; inline: Inline } | null };
+		w.__deskDuring = null;
+		const mq = matchMedia("print");
+		const read = () => { if (!mq.matches) return; w.__deskDuring = w.deskRead(); mq.removeEventListener("change", read); };
+		mq.addEventListener("change", read);
+	});
+	const pdf = await p.pdf(options);
+	const during = await p.evaluate(() => (window as unknown as { __deskDuring: { paras: string[]; inline: Inline } | null }).__deskDuring);
+	expect(during, "premise: a print-media change ran inside the PDF print").not.toBeNull();
+	const ended = await p.evaluate(() => (window as unknown as { desktopEnd(): Promise<{ swaps: number; after: Inline; space: { centres: unknown[]; printMove: unknown[] } }> }).desktopEnd());
+	return { pdf, screenPdf: null, mounted, during: during!, geom: null, ...ended };
 }
 
 const near1 = (v: number | null | undefined) => v !== null && v !== undefined && Math.abs(v) <= 1;
@@ -2241,8 +2262,10 @@ itA("NF2a desktop, a note with no ink: no font written, the PDF prints the app's
 // Unchanged: each marked word's cross minus word centre equals its base read, both paths, both sizes. The base reads
 // come from two runs of the cells with no source change, which read the same on every word. The band is the two reads'
 // spread widened by the reader's rounding step (0.01 px), and no spread may pass 0.2 px. The raw 1 px bar
-// (expectOnWords) stays at 26 px, green at base. At 16 px the cell does not bar the ink on its word: two base reads pass
-// 1 px (mobile Latemark17 1.32 down, desktop Block00 1.07 down), a separate question from this cell's.
+// (expectOnWords) stays at 26 px, green at base. At 16 px the cell does not bar the ink on its word: base reads pass
+// 1 px (mobile Latemark17 1.32 down; desktop Block00, Block26, Block35 1.07 down), a separate question from this cell's.
+// The desktop arm prints in the app's order (the print-media call inside the PDF print); its bands are two base runs in
+// that order (1.5.4/pdf-tall/e2/fix/base-band-nf2b-desktop-inpdf-run1-20261204T010225Z and run2-20261204T010231Z).
 const NF_CHOSEN: Array<["bahnschrift-16" | "bahnschrift-26"]> = [["bahnschrift-16"], ["bahnschrift-26"]];
 type BaseReads = Record<string, Array<[number, number]>>;
 const NF2B_BASE: Record<"bahnschrift-16" | "bahnschrift-26", { mobile: BaseReads; desktop: BaseReads }> = {
@@ -2250,7 +2273,7 @@ const NF2B_BASE: Record<"bahnschrift-16" | "bahnschrift-26", { mobile: BaseReads
 		mobile: { Block00: [[0.39, 0.85], [0.39, 0.85]], Block09: [[0.23, 0.87], [0.23, 0.87]], Block17: [[-0.13, 0.87], [-0.13, 0.87]],
 			Latemark17: [[0.3, 1.32], [0.3, 1.32]], Block26: [[0.22, 0.87], [0.22, 0.87]], Block35: [[0.28, 0.87], [0.28, 0.87]] },
 		desktop: { Block00: [[-0.22, 1.07], [-0.22, 1.07]], Block09: [[0.12, 0.11], [0.12, 0.11]], Block17: [[-0.16, 0.1], [-0.16, 0.1]],
-			Latemark17: [[0.03, 0.09], [0.03, 0.09]], Block26: [[0.12, 0.1], [0.12, 0.1]], Block35: [[0.16, 0.1], [0.16, 0.1]] },
+			Latemark17: [[0.03, 0.09], [0.03, 0.09]], Block26: [[0.13, 1.07], [0.13, 1.07]], Block35: [[0.28, 1.07], [0.28, 1.07]] },
 	},
 	"bahnschrift-26": {
 		mobile: { Block00: [[0.16, 0.34], [0.16, 0.34]], Block09: [[0.44, 0.33], [0.44, 0.33]], Block17: [[-0.03, 0.39], [-0.03, 0.39]],
@@ -2259,10 +2282,29 @@ const NF2B_BASE: Record<"bahnschrift-16" | "bahnschrift-26", { mobile: BaseReads
 			Latemark17: [[0.18, -0.38], [0.18, -0.38]], Block26: [[0.1, -0.13], [0.1, -0.13]], Block35: [[-0.04, -0.14], [-0.04, -0.14]] },
 	},
 };
+/**
+ * Desktop words whose block the pages break at the tip where the base pushed it whole to the next page: such a word leaves
+ * its base band and is held by the 1 px on-word bar. Page reads, 1-based: the word's page, its block's first word's page
+ * at the base and at the tip.
+ */
+type Broken = Record<string, { block: string; page: number; blockBase: number; blockTip: number }>;
+const NF2B_DESKTOP_BROKEN: Record<"bahnschrift-16" | "bahnschrift-26", Broken> = {
+	"bahnschrift-16": {},
+	"bahnschrift-26": { Latemark17: { block: "Block17", page: 6, blockBase: 6, blockTip: 5 } },
+};
 const READ_STEP = 0.01;
-/** Each marked word found, one ink blob in its window, its cross offset within its base reads' band; no ink outside. */
-function expectBaseOffsets(r: Read, tokens: string[], base: BaseReads, name: string, bar1px: boolean) {
+/** Each marked word found, one ink blob in its window, its cross offset within its base reads' band (a `broken` word: on its word within 1 px); no ink outside. */
+function expectBaseOffsets(r: Read, tokens: string[], base: BaseReads, name: string, bar1px: boolean, broken: Broken = {}) {
 	for (const t of tokens) {
+		const b = broken[t];
+		if (b) {
+			const w = r.words.find(x => x.token === t), blockAt = r.words.find(x => x.token === b.block);
+			const on = (v: number | null | undefined) => v !== null && v !== undefined && Math.abs(v) <= 1;
+			expect({ found: !!w, ink: w?.ink ?? 0, page: w ? w.page + 1 : null, blockPage: blockAt ? blockAt.page + 1 : null, x: on(w?.dx), y: on(w?.dy) },
+				`${name}: "${t}" in ${b.block}, which the pages break here (base: ${b.block} on page ${b.blockBase}, pushed whole): page ${w ? w.page + 1 : "-"}, ${b.block} page ${blockAt ? blockAt.page + 1 : "-"}; cross minus word centre x ${w?.dx}, y ${w?.dy}, on its word within 1 px`)
+				.toEqual({ found: true, ink: 1, page: b.page, blockPage: b.blockTip, x: true, y: true });
+			continue;
+		}
 		const reads = base[t]!;
 		const lo = (k: 0 | 1) => Math.min(...reads.map(v => v[k])), hi = (k: 0 | 1) => Math.max(...reads.map(v => v[k]));
 		expect(Math.max(hi(0) - lo(0), hi(1) - lo(1)), `${name}: "${t}" the base reads' spread is 0.2 px at most`).toBeLessThanOrEqual(0.2);
@@ -2279,7 +2321,8 @@ itA.each(NF_CHOSEN)("NF2b %s, a chosen text font, inked: no font written, Bahnsc
 	const held = await replay(p, { blocks: LONG, marks: LONG_MARKS, settings: BASE });
 	const n = await printNative(held.html, BASE);
 	const r = await readPdf(n.pdf, LONG_TOKENS, held.zf, `NF2b-mobile-${font}`);
-	const d = await desktopPrint(p, { blocks: LONG, marks: LONG_MARKS, settings: BASE });
+	// The desktop print in the app's order: the print-media call inside the PDF print, after paging.
+	const d = await desktopPrint(p, { blocks: LONG, marks: LONG_MARKS, settings: BASE }, false, null, true);
 	const rd = await readPdf(d.pdf, LONG_TOKENS, 1, `NF2b-desktop-${font}`);
 	log("NF2b", font, { ...held, space: undefined } as Partial<Held>, { styled: n.styled, during: d.during, after: d.after, mobileFont: firstFont(r, LONG_TOKENS), desktopFont: firstFont(rd, LONG_TOKENS),
 		mobileWords: r.words.map(w => [w.page, w.token, w.text, w.font, w.dx, w.dy]), desktopWords: rd.words.map(w => [w.page, w.token, w.text, w.font, w.dx, w.dy]) });
@@ -2288,7 +2331,7 @@ itA.each(NF_CHOSEN)("NF2b %s, a chosen text font, inked: no font written, Bahnsc
 		.toEqual({ mobile: [], during: [], after: [], mobilePdf: true, desktopPdf: true });
 	const bar1px = font === "bahnschrift-26";
 	expectBaseOffsets(r, LONG_TOKENS, NF2B_BASE[font].mobile, `NF2b mobile ${font}`, bar1px);
-	expectBaseOffsets(rd, LONG_TOKENS, NF2B_BASE[font].desktop, `NF2b desktop ${font}`, bar1px);
+	expectBaseOffsets(rd, LONG_TOKENS, NF2B_BASE[font].desktop, `NF2b desktop ${font}`, bar1px, NF2B_DESKTOP_BROKEN[font]);
 	if (bar1px) {
 		expectOnWords(r, LONG_TOKENS, `NF2b mobile ${font}`, { move: movesOf(held, LONG_TOKENS) });
 		expectOnWords(rd, LONG_TOKENS, `NF2b desktop ${font}`);

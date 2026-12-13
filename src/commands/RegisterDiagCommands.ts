@@ -17,6 +17,8 @@ import { pdfInkReport } from "../pdf/PdfInkReport";
 import { clearPdfPanTrace, formatPdfPanTrace } from "../pdf/PdfPanTrace";
 import { runDetached } from "../util/Detached";
 import { pageFlushCounts } from "../persistence/PageStoreWrite";
+import { noteScaleAtTarget, noteScaleZoom } from "../diag/NoteScaleReport";
+import { setTraceNoteScale } from "../diag/TraceNoteScale";
 import type { HandwritingPlugin } from "../main";
 import { tl } from "../i18n/tl";
 
@@ -34,6 +36,8 @@ interface RegisterDiagCommandsDeps {
 }
 
 	function registerDiagCommands(this: HandwritingPlugin, { TRACE_UPLOAD_URL, loadedBuild, platformOs }: RegisterDiagCommandsDeps): void {
+		// Each pen trace row carries the scale and zoom of the note under it.
+		setTraceNoteScale(noteScaleAtTarget);
 		// The pen lifecycle trace. To capture one failing stroke: turn
 		// diagnostics recording on, clear the trace, draw the stroke, show the
 		// trace, turn recording off.
@@ -108,6 +112,8 @@ interface RegisterDiagCommandsDeps {
 					os: platformOs(),
 					dpr: window.devicePixelRatio,
 					viewport: { w: window.innerWidth, h: window.innerHeight },
+					screen: { w: window.screen.width, h: window.screen.height },
+					notes: noteScaleZoom(),
 					settings: {
 						inkSmoothing: this.settings.inkSmoothing,
 						strokePrediction: this.settings.strokePrediction,

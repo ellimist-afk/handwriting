@@ -27,6 +27,7 @@ import {
 import { installMethods } from "../inline/InstallMethods";
 import { log, type SlidesDeck } from "./SlidesInkSurface";
 import { tl } from "../i18n/tl";
+import { timerHost } from "../util/RuntimeScheduler";
 
 declare module "./SlidesInkSurface" {
 	interface SlidesDeck {
@@ -117,6 +118,12 @@ const readTook = new WeakMap<SlidesDeck, Set<string>>();
 
 /** A deck whose close has read once for its lift: liftHeld then asks only for ink the file never had. */
 const closeReadTried = new WeakSet<SlidesDeck>();
+
+/** Decks whose last read was a live reload's (not a lift's) that threw: ink drawn under the hold is told of at 60 s and read for at the close. */
+const thrownReload = new WeakSet<SlidesDeck>();
+
+/** When a live reload's reads began throwing on a deck: kept across thrown retries, dropped by a read that does not throw. */
+const thrownSince = new WeakMap<SlidesDeck, number>();
 
 /** A character reference as a note can hold one: `&name;`, `&#n;` or `&#xh;`. */
 const SYMBOL_CODES = /&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]*);/g;
@@ -460,6 +467,130 @@ const TRANSIENT_GONE =
 const duplicateNotice = (otherPath: string): string =>
 	tl("Handwriting: this note and \"{otherPath}\" carry the same handwriting-page-id, so they point at the same ink file. Ink on both is read-only until that is resolved. Delete the handwriting-page-id line from the copy (its next stroke gets a fresh id), or delete one of the notes.", { otherPath });
 
+/** The wait between looks at a held deck's ink file. */
+const GONE_LOOK_MS = 10_000;
+
+/** A held deck's look at its ink file: the waiting timer, a look in progress, whether the last look found it gone, and whether a look's read kept the hold. */
+type GoneLook = { timer: number | null; busy: boolean; gone: boolean; readKeptHold: boolean };
+
+/** Held decks' looks at their ink file. */
+const goneLooks = new WeakMap<SlidesDeck, GoneLook>();
+
+/** Reads each deck has run on the reload road; a look counts its own. */
+const roadReads = new WeakMap<SlidesDeck, number>();
+
+/** Held on a live reload's damaged read, with ink drawn under the hold not saved yet. */
+function heldWithInkOwed(deck: SlidesDeck): boolean {
+	return deck.reloadDamaged && !deck.coldReadPending && deck.saveAfterLoad && !deck.futureLocked && deck.sidecarId !== null;
+}
+
+/** An open deck held on a thrown live reload for TRANSIENT_SILENCE_MS, with ink the file lacks, is told once. */
+function noticeThrownHold(deck: SlidesDeck): void {
+	const since = thrownSince.get(deck);
+	if (since === undefined || !thrownReload.has(deck) || !deck.reloadDamaged || deck.disposed) return;
+	if (Date.now() - since >= TRANSIENT_SILENCE_MS && holdsUnsaved(deck)) deck.noticeTransient();
+}
+
+/** Arms the next look at an open held deck's ink file, GONE_LOOK_MS out, while ink is owed; otherwise drops it. */
+function armGoneLook(deck: SlidesDeck): void {
+	if (deck.disposed || !heldWithInkOwed(deck)) {
+		dropGoneLook(deck);
+		return;
+	}
+	const look = goneLooks.get(deck) ?? { timer: null, busy: false, gone: false, readKeptHold: false };
+	if (look.timer !== null || look.busy) return;
+	goneLooks.set(deck, look);
+	look.timer = timerHost().setTimeout(() => {
+		look.timer = null;
+		look.busy = true;
+		void lookForGone(deck, look).finally(() => {
+			look.busy = false;
+			if (goneLooks.get(deck) === look) armGoneLook(deck);
+		});
+	}, GONE_LOOK_MS);
+}
+
+/** Whether a deck has a look at its ink file armed or in progress; for tests. */
+export function goneLookArmedForTest(deck: SlidesDeck): boolean {
+	return goneLooks.has(deck);
+}
+
+/** Drops a deck's look at its ink file: its timer is cleared and a look in progress arms no other. */
+export function dropGoneLook(deck: SlidesDeck): void {
+	const look = goneLooks.get(deck);
+	if (!look) return;
+	if (look.timer !== null) timerHost().clearTimeout(look.timer);
+	goneLooks.delete(deck);
+}
+
+/** The host's answer to "is the ink file there", reading no bytes; undefined when it throws or has no answer. */
+async function askThere(deck: SlidesDeck, id: string): Promise<boolean | undefined> {
+	try {
+		return await deck.host.sidecarThere?.(id);
+	} catch {
+		return undefined;
+	}
+}
+
+/** One look: the file gone at this look and the last, the deck's own reload reads it and its no-file rule lifts the hold. */
+async function lookForGone(deck: SlidesDeck, look: GoneLook): Promise<void> {
+	const id = deck.sidecarId;
+	if (id === null || deck.disposed || !heldWithInkOwed(deck)) return;
+	const gone = (await askThere(deck, id)) === false;
+	const wasGone = look.gone;
+	look.gone = gone;
+	if (!gone) look.readKeptHold = false;
+	if (!gone || !wasGone || look.readKeptHold || deck.disposed || !heldWithInkOwed(deck) || deck.sidecarId !== id) return;
+	const reads = roadReads.get(deck) ?? 0;
+	try {
+		await deck.reloadExternal(id);
+	} catch (err) {
+		log(`look for a gone ink file failed: ${String(err)}`);
+	}
+	// This look read and the hold stayed: no other look reads until an answer says the file is there.
+	if ((roadReads.get(deck) ?? 0) !== reads && deck.reloadDamaged) look.readKeptHold = true;
+}
+
+/** At a close, a deck held with ink owed reads once: on a thrown live reload always, else only with its file gone. */
+export function closeGoneLook(deck: SlidesDeck): Promise<void> | null {
+	const id = deck.sidecarId;
+	if (id === null || !heldWithInkOwed(deck)) return null;
+	const thrown = thrownReload.has(deck);
+	return (async () => {
+		if (!thrown && (await askThere(deck, id)) !== false) return;
+		if (deck.sidecarId !== id || !heldWithInkOwed(deck)) return;
+		try {
+			await readOnRoad.call(deck, id, undefined);
+		} catch (err) {
+			log(`could not read ${id} at the close: ${String(err)}`);
+		}
+	})();
+}
+
+/** An open deck held on a live reload's damaged read, with ink drawn under the hold not saved yet. */
+export function slidesHeldInkOwed(deck: SlidesDeck): boolean {
+	return !deck.disposed && heldWithInkOwed(deck);
+}
+
+/** Still held on a thrown live reload, with ink the file lacks. */
+export function thrownHoldOwed(deck: SlidesDeck): boolean {
+	return thrownReload.has(deck) && heldWithInkOwed(deck) && holdsUnsaved(deck);
+}
+
+/** At quit, an open held deck with ink owed looks once: its file gone, its own reload reads it so the hold lifts. */
+export async function quitGoneLook(deck: SlidesDeck): Promise<void> {
+	const id = deck.sidecarId;
+	if (id === null || !slidesHeldInkOwed(deck)) return;
+	await Promise.allSettled(deck.inFlightWork());
+	if (!slidesHeldInkOwed(deck) || deck.reloadCandidateSidecarId() !== id) return;
+	if ((await askThere(deck, id)) !== false || !slidesHeldInkOwed(deck) || deck.sidecarId !== id) return;
+	try {
+		await deck.reloadExternal(id);
+	} catch (err) {
+		log(`look for a gone ink file failed: ${String(err)}`);
+	}
+}
+
 	/** Track one initial-load attempt, retaining failures for a later public retry. */
 	function startInitialLoad(this: SlidesDeck): Promise<void> {
 		if (this.loadInFlight) return this.loadInFlight;
@@ -674,6 +805,8 @@ const duplicateNotice = (otherPath: string): string =>
 		keepErased = false, noFile?: () => void,
 		road?: ReloadRoad
 	): Promise<{ remapped: number; hashesChanged: number } | null> {
+		// Each read decides afresh whether a thrown live reload holds the deck.
+		const wasThrown = thrownReload.delete(this);
 		const trackErased = replaceAdopted || keepErased;
 		// Armed: a lock stood on the deck's note, standing now or lifted with no read landed since. Asked at the start: a
 		// read already running when the lock lifts is not the lift's, and does not end the mark.
@@ -731,9 +864,13 @@ const duplicateNotice = (otherPath: string): string =>
 		if (road && "pairAgain" in road && result && !result.damaged) {
 			// The file turned readable between the pair step's read and this one: the pair step again, on that file.
 			result = await road.pairAgain();
+			// No read judged: the thrown mark stands as it was before this read; its clock was never stopped.
+			if (!result && wasThrown) thrownReload.add(this);
 			if (this.stale() || !result) return null;
 			recountErased();
 		}
+		// A read that did not throw ends a thrown live reload's clock.
+		if (!(result?.damaged && result.transient)) thrownSince.delete(this);
 		if (!result) {
 			noFile?.();
 			// No file: nothing to merge, the deck's ink saves as it is, and the lift's read is done.
@@ -776,6 +913,11 @@ const duplicateNotice = (otherPath: string): string =>
 			} else if (liftOwed.has(this) && holdsUnsaved(this)) {
 				// A lift's read: the ink drawn while locked is held and was never saved. Told now, once.
 				this.noticeTransient();
+			}
+			if (replaceAdopted && !liftOwed.has(this)) {
+				// A live reload's thrown read, not a lift's: marks the hold and starts its clock at the first throw.
+				thrownReload.add(this);
+				if (!thrownSince.has(this)) thrownSince.set(this, Date.now());
 			}
 			log(`sidecar load deferred: ${sidecarId} could not be read yet`);
 			return null;
@@ -1057,9 +1199,13 @@ const duplicateNotice = (otherPath: string): string =>
 		// Ink drawn on a deck held on a thrown first read is not saved until a
 		// read succeeds: say so now, once, rather than let it go silently.
 		if (this.coldReadPending) this.noticeTransient();
+		// The same words, once per hold, at a stroke or a thrown read's finishLoad, once an open deck's thrown live reload is 60 s old.
+		else noticeThrownHold(this);
 		if (!this.loaded || this.reloadDamaged) {
 			this.saveAfterLoad = true;
 			if (this.initialLoadFailed && !this.loadInFlight && !this.disposed) void this.startInitialLoad();
+			// Held on a damaged reload with ink owed: look for the file going.
+			armGoneLook(this);
 			return;
 		}
 		const path = this.path;
@@ -1309,6 +1455,7 @@ const duplicateNotice = (otherPath: string): string =>
 
 	/** The reload's read, on the road the pair step chose (none: the read as at the base). */
 	async function readOnRoad(this: SlidesDeck, sidecarId: string, road: ReloadRoad | undefined): Promise<boolean> {
+		roadReads.set(this, (roadReads.get(this) ?? 0) + 1);
 		const before = this.strokeFingerprint();
 		this.loaded = false;
 		let changed = false;
@@ -1342,6 +1489,8 @@ const duplicateNotice = (otherPath: string): string =>
 			})
 			.finally(() => {
 				this.loadInFlight = null;
+				// The hold is over: no look at the ink file stays armed.
+				if (!this.reloadDamaged) dropGoneLook(this);
 				const deferredSave = this.saveAfterLoad;
 				if (!this.stale()) this.finishLoad();
 				if ((changed || lifted) && this.dirty && !deferredSave && !this.disposed && !this.reloadDamaged) this.save(false);

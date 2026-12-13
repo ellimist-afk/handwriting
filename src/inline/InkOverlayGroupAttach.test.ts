@@ -105,6 +105,7 @@ function pane(path: string, opts: RigOptions) {
 		return anchors.strokesFor(path, inlineInk.strokes(path));
 	};
 	Object.assign(overlay, {
+		pinchRefScale: null, pinchPreview: false,
 		lineAnchorState: anchors,
 		view,
 		fontZoom: 1,

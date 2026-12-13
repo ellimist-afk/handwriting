@@ -8,6 +8,7 @@
 import { App, ButtonComponent, ColorComponent, ExtraButtonComponent, Notice, Platform, PluginSettingTab, Setting, SettingDefinitionItem, type SettingGroup } from "obsidian";
 import { gatedCommands, type PaletteCommand } from "../CommandPaletteSplit";
 import { applyToolbarPlacement, refreshPenToolsAll, refreshAllStrips, repaintAllInkOverlays, setScribbleErase, setShapeSnap } from "../inline/InkOverlay";
+import { setAutoAttach } from "../inline/AutoAttach";
 import { refreshInkTheme, setInkExportReadability, setInkReadableOnScreen, setInkThemeAdaptation } from "../ink/InkTheme";
 import { colorsFor, defaultColorsFor, getInkColorHex, setInkColorHex, setInkPalette, setInkPaletteSlot } from "../ink/InkColor";
 import { paletteSlots } from "./SettingsModel";
@@ -24,11 +25,14 @@ import { FoldOrderControl, previewStripHost } from "../inline/FoldOrderControl";
 import { runDetached } from "../util/Detached";
 import { DEFAULT_INK_FOLDER, inkFolderSyncs, SYNCED_INK_FOLDER } from "../persistence/InkFolder";
 import { TOOLBAR_CORNER_LABELS, normalizeToolbarCorner } from "../inline/ToolbarCorner";
+import { choicesOf, inReadingOrder, renderPicture } from "./SettingsPictures";
 import { resetPressureCalibration } from "../ink/PressureGain";
 import { airSwitchEnabled, saveAirSwitch, saveSideButtonErases, sideButtonErasesEnabled } from "../inline/TipMode";
+import { penOnlyEnabled, setPenOnly } from "../inline/PenOnlyTouch";
 import type HandwritingPlugin from "../main";
 import type { HandwritingSettings } from "../main";
 import { tl } from "../i18n/tl";
+import { askAutoSvgCopy } from "./AutoSvgCopyAsk";
 
 /**
  * Scribble to erase does not ship in this release: the pen's scribble stays off and the settings tab builds no row
@@ -38,21 +42,33 @@ import { tl } from "../i18n/tl";
 export const SCRIBBLE_ERASE_SHIPS = false;
 
 /**
+ * Automatic ink attaching does not ship in this release, the same way: no row, and the feature stays off whatever a
+ * vault stored. The stored `autoAttach` key is kept, not read, so it comes back as it was when this is true again.
+ */
+export const AUTO_ATTACH_SHIPS = false;
+
+/**
+ * Auto-save ink as SVG does not ship in this release, the same way: no row, and the copy's switch reads off whatever
+ * a vault stored, so no svg file is written, changed or removed. The stored `autoSvgCopy` key is kept, not read.
+ */
+export const AUTO_SVG_COPY_SHIPS = false;
+
+/**
  * Ink is stored as .json files, and Obsidian Sync leaves .json out unless "Sync all other types" is on, so
  * moving the ink folder out of hiding is not enough there on its own. Said in the settings row and the move notice.
  */
 export const SYNC_ALL_TYPES_HINT =
-	tl("Obsidian Sync users: also turn on \"Sync all other types\" in Obsidian Sync's settings, or it leaves the ink files out.");
+	tl("Obsidian Sync users: you must also turn on \"Sync all other types\" in Obsidian Sync's settings.");
 
 /**
  * The export page row's words. One constant each, so a wording change is a
  * one-line swap.
  */
-export const EXPORT_PAGE_NAME = tl("Page color when exporting");
-export const EXPORT_PAGE_DESC = tl("Use a white or dark background for the drawing-only PDF export and note snips. Default white.");
+export const EXPORT_PAGE_NAME = tl("Color of page background in exports");
+export const EXPORT_PAGE_DESC = tl("Use a white or dark background for the handwriting-only PDF export and note snips. Default automatic.");
 export const EXPORT_PAGE_WHITE = tl("White");
 export const EXPORT_PAGE_DARK_LABEL = tl("Dark");
-export const EXPORT_PAGE_THEME = tl("Match theme");
+export const EXPORT_PAGE_THEME = tl("Automatic");
 
 type SettingKey = keyof HandwritingSettings;
 
@@ -63,8 +79,8 @@ type LegacySettingControl =
 	| { type: "text" | "textarea" | "number" | "file" | "folder" | "slider" | "color" };
 
 type LegacySettingItem =
-	| { type: "page" }
-	| { type: "group" | "list"; heading?: string; items?: readonly LegacySettingItem[] }
+	| { type: "page"; name: string; items?: readonly LegacySettingItem[] }
+	| { type: "group" | "list"; heading?: string; cls?: string; items?: readonly LegacySettingItem[] }
 	| {
 		name: string;
 		desc?: string | DocumentFragment;
@@ -72,7 +88,13 @@ type LegacySettingItem =
 		control?: LegacySettingControl;
 	};
 
-const SUPPORT_LINE = tl("Handwriting is free. i'm still working on it almost every night.");
+const SUPPORT_LINE = tl("Handwriting is free. i still work on it almost every night. if you want,");
+
+/** The page's big labels, top to bottom; the page's order lives here only. */
+const SETTINGS_DIVISIONS = ["toolbar", "colors", "page", "files", "storage", "modes", "ink", "pen", "commands", "developer"] as const;
+
+/** A big label's group class: a heading row drawn larger, with no control of its own. */
+export const SETTINGS_LABEL_CLS = "handwriting-settings-label";
 
 /** One line under "Extra commands for hotkeys": a label and its names. */
 export interface GatedCommandGroup {
@@ -249,52 +271,16 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	}
 
 	getSettingDefinitions(): SettingDefinitionItem<SettingKey>[] {
-		return [
-			{
-				name: tl("Version {version}", { version: this.plugin.manifest.version }),
-			},
-			{
-				type: "group",
-				heading: tl("Appearance"),
-				items: [
-					{
-						name: tl("Infinite canvas"),
-						desc: tl("Let the page grow as you write and scroll. Also turns on the zoom bar. Global setting. Default off."),
-						control: { type: "toggle", key: "extendCanvasWhileScrolling" },
-					},
-					{
-						name: tl("Hide status bar on handwriting notes"),
-						desc: tl("Hide Obsidian's status bar on notes with handwriting. Default off."),
-						control: { type: "toggle", key: "hideStatusBarOnInkedNotes" },
-					},
-					{
-						name: tl("Paper background"),
-						desc: tl("Choose lined, grid, or dotted paper. Global setting. Default none."),
-						control: {
-							type: "dropdown",
-							key: "paperStyle",
-							options: { none: tl("None"), lines: tl("Lines"), grid: tl("Grid"), dots: tl("Dots") },
-						},
-					},
-					{
-						name: tl("Page guides"),
-						desc: tl("Show faint lines where each page ends, on Infinite canvas notes. Won't appear in exports. Default on."),
-						control: { type: "toggle", key: "pageGuides" },
-					},
-					{
-						name: tl("Readable ink on any theme"),
-						desc: tl("On notes, show white, gray, and black ink in a color you can see on light and dark themes. Your saved colors stay the same. Default off."),
-						control: { type: "toggle", key: "inkReadableOnScreen" },
-					},
-				],
-			},
+		// A description says "Global setting." only where a note can change that setting (Alan, 2026-12-11).
+		const toolbar: SettingDefinitionItem<SettingKey>[] = [
 			{
 				type: "group",
 				heading: tl("Toolbar"),
+				cls: SETTINGS_LABEL_CLS,
 				items: [
 					{
 						name: tl("Toolbar visibility"),
-						desc: tl("Show or hide the pen toolbar. Auto hides it while you write. Default auto."),
+						desc: tl("Show or hide the toolbar while you write. Default auto."),
 						control: {
 							type: "dropdown",
 							key: "penTools",
@@ -302,10 +288,12 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						// Option labels match the Toolbar visibility row's above
+						// Option labels match the Toolbar visibility row's
 						// verbatim - the two settings behave identically.
-						name: tl("Zoom bar"),
-						desc: tl("Show or hide the zoom bar. Needs Infinite canvas on for the note. Auto hides it while you write. Default auto."),
+						name: tl("Zoom bar visibility"),
+						desc: tl("Zoom buttons on Infinite canvas notes. Auto hides the bar while you write. Default auto."),
+						// The row's earlier name, so settings search still finds it.
+						aliases: ["Zoom bar"],
 						control: {
 							type: "dropdown",
 							key: "noteZoomControls",
@@ -322,43 +310,14 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						// the old wording stop matching the row it belongs to. It is
 						// also no longer strictly true - two of the six placements
 						// are not corners - which is the whole reason for the rename.
-						aliases: ["toolbar corner", "corner", "middle", "anchor", "position"],
-						control: {
-							type: "dropdown",
-							key: "toolbarCorner",
-							options: Object.fromEntries(TOOLBAR_CORNER_LABELS.map(({ value, label }) => [value, label])),
-						},
-					},
-					// Android never forwards a pen touch made with the button held, so
-					// the contact choice below does nothing there; its row becomes the
-					// on/off switch for the click in the air (SideButtonAir.ts).
-					Platform.isAndroidApp ? {
-						name: tl("Pen side button"),
-						desc:
-							tl("Switch pen and eraser with a side button click while the pen hovers. Remembered on this device."),
-						// Returns nothing: Obsidian calls a render's return value when Settings closes.
-						render: (setting) => {
-							setting.addToggle((toggle) => {
-								toggle.setValue(airSwitchEnabled())
-									.setTooltip(tl("Click while hovering over the screen switches pen and eraser"))
-									.onChange((value) => saveAirSwitch(value));
-							});
-						},
-					} : {
-						name: tl("Pen side button"),
-						desc: tl("Choose what a held pen side button does on contact. The mouse right button follows this choice. Remembered on this device."),
-						render: (setting) => {
-							setting.addDropdown((dropdown) => {
-								dropdown.addOption("lasso", tl("Lasso select")).addOption("erase", tl("Hold to erase"))
-									.setValue(sideButtonErasesEnabled() ? "erase" : "lasso")
-									.onChange((value) => saveSideButtonErases(value === "erase"));
-							});
-						},
+						aliases: ["toolbar corner", "corner", "middle", "anchor", "position", "bottom", "left", "center"],
+						render: (setting) =>
+							this.drawPicture(setting, "toolbarCorner", Object.fromEntries(TOOLBAR_CORNER_LABELS.map(({ value, label }) => [value, label]))),
 					},
 					{
 						name: tl("Toolbar buttons"),
 						desc:
-							tl("Drag to order which buttons are shown. The bottom of the list disappears first."),
+							tl("Drag the dots to reorder. The bottom of the list disappears first."),
 						// `render` rather than a `control`: there is no toggle or
 						// dropdown shape for a reorderable list, and the two are
 						// mutually exclusive on one row (obsidian.d.ts's
@@ -368,64 +327,102 @@ export class HandwritingSettingTab extends PluginSettingTab {
 					},
 				],
 			},
+		];
+		const colors: SettingDefinitionItem<SettingKey>[] = [
 			{
 				type: "group",
-				heading: tl("PDFs"),
+				heading: tl("Colors"),
+				cls: SETTINGS_LABEL_CLS,
 				items: [
 					{
-						// APPROVED AS WRITTEN, 2026-09-08, then American
-						// "color", not British.
-						// AMERICAN SPELLING HERE ONLY: the ruling was on this row,
-						// not on the five other strings that still say
-						// "colour", including the row directly above. Two
-						// adjacent rows therefore disagree, deliberately, and
-						// tidying them is a separate copy question that has
-						// not been asked.
-						//
-						// FIVE earlier drafts died, and the first four failed
-						// the same way: they explained. Two were named "Keep
-						// flattened ink readable" - "wtf is this copy", then
-						// "not clear, why is flattened ink unreadable,
-						// question makes more questions then it answers". The
-						// NAME was the fault, not the length: it asked the
-						// reader a question it never answered, and "flattened"
-						// is our word, not theirs.
-						//
-						// This one is shaped on the "Paper background" row
-						// rather than invented - topic name, then a
-						// description that lists the options and names the
-						// default. Do not lengthen it; the option labels carry
-						// the rest, and the mechanism lives in InkPdfAppend.ts
-						// where it belongs.
-						name: tl("Ink color on PDFs"),
-						desc: tl("Darken, lighten, or leave ink color alone. Default darken."),
-						// Shipped in 1.4.18 as "Ink color when flattening PDFs".
-						// Search indexes name, desc and aliases only, so the old
-						// title stays findable here; see "Toolbar placement".
-						aliases: ["Ink color when flattening PDFs", "flatten"],
+						// Draft copy, not yet approved. `render`: a row of pickers has
+						// no toggle or dropdown shape.
+						name: tl("Pen colors"),
+						desc: tl("Customize any of your eight pen colors."),
+						aliases: ["pen", "palette", "custom color"],
+						render: (setting) => this.renderPalette(setting, "pen"),
+					},
+					{
+						name: tl("Highlighter colors"),
+						desc: tl("Customize any of your five highlighter colors."),
+						aliases: ["pen", "palette", "custom color"],
+						render: (setting) => this.renderPalette(setting, "highlighter"),
+					},
+					{
+						name: tl("Ink color in notes and PDFs"),
+						desc: tl("In notes and PDFs, show all black ink as white on dark backgrounds, and all white ink as black on light backgrounds. Default keep original colors."),
+						aliases: ["Readable ink on any theme", "Ink color on screen"],
+						control: {
+							type: "dropdown", key: "inkReadableOnScreen",
+							options: { auto: tl("Automatic"), keep: tl("Keep original colors") },
+						},
+					},
+					{
+						// Row words fixed byte for byte; what flattening does lives in InkPdfAppend.ts.
+						name: tl("Ink color in flattened PDFs"),
+						desc: tl("In flattened PDFs, recolor white ink on white pages, or black ink on black pages. Default recolor white ink on white pages."),
+						// Search matches name, desc and aliases only; the row's earlier names stay findable.
+						aliases: ["Ink color when flattening PDFs", "flatten", "Ink color on PDFs"],
 						control: {
 							type: "dropdown",
 							key: "inkPdfColorMode",
 							options: {
-								darken: tl("Darken for light pages"),
-								lighten: tl("Lighten for dark pages"),
+								darken: tl("Recolor white ink on white pages"),
+								lighten: tl("Recolor black ink on black pages"),
 								keep: tl("Keep original colors"),
 							},
 						},
 					},
 				],
 			},
+		];
+		const page: SettingDefinitionItem<SettingKey>[] = [
 			{
 				type: "group",
-				heading: tl("Export"),
+				heading: tl("Page"),
+				cls: SETTINGS_LABEL_CLS,
 				items: [
 					{
-						name: tl("Ink color when exporting"),
-						desc: tl("Keep pen ink readable in exports, prints, and snips. Default automatic readability."),
-						aliases: ["print", "snip", "highlighter"],
+						name: tl("Infinite canvas"),
+						desc: tl("The note turns into an infinite canvas. You can zoom in and out. Global setting. Default off."),
+						control: { type: "toggle", key: "extendCanvasWhileScrolling" },
+					},
+					{
+						name: tl("Paper background"),
+						desc: tl("Choose lined, grid, or dotted paper. Global setting. Default none."),
+						// The picture's option words were the dropdown's, and search reads name, desc and aliases only.
+						aliases: ["lines", "dots", "grid"],
+						render: (setting) =>
+							this.drawPicture(setting, "paperStyle", { none: tl("None"), lines: tl("Lines"), grid: tl("Grid"), dots: tl("Dots") }),
+					},
+					{
+						name: tl("Page guides"),
+						desc: tl("Show faint lines where each page ends on Infinite canvas notes. Doesn't appear in exports. Default off."),
+						control: { type: "toggle", key: "pageGuides" },
+					},
+					{
+						name: tl("Hide status bar"),
+						desc: tl("Hide Obsidian's status bar on notes with handwriting. Default off."),
+						// The row's earlier name, so settings search still finds it.
+						aliases: ["Hide status bar on handwriting notes"],
+						control: { type: "toggle", key: "hideStatusBarOnInkedNotes" },
+					},
+				],
+			},
+		];
+		const files: SettingDefinitionItem<SettingKey>[] = [
+			{
+				type: "group",
+				heading: tl("Files"),
+				cls: SETTINGS_LABEL_CLS,
+				items: [
+					{
+						name: tl("Ink color in exports"),
+						desc: tl("In exports, prints, and snips, show all white ink as black on light pages, and all black ink as white on dark pages. Default automatic."),
+						aliases: ["print", "snip", "highlighter", "Ink color when exporting"],
 						control: {
 							type: "dropdown", key: "inkReadableInExports",
-							options: { auto: tl("Automatic readability"), keep: tl("Keep original colors") },
+							options: { auto: tl("Automatic"), keep: tl("Keep original colors") },
 						},
 					},
 					{
@@ -433,6 +430,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 						// their own; the row's words are the constants above.
 						name: EXPORT_PAGE_NAME,
 						desc: EXPORT_PAGE_DESC,
+						// The row's earlier name, so settings search still finds it.
+						aliases: ["Page color when exporting"],
 						control: {
 							type: "dropdown", key: "exportPage",
 							options: { white: EXPORT_PAGE_WHITE, dark: EXPORT_PAGE_DARK_LABEL, theme: EXPORT_PAGE_THEME },
@@ -440,10 +439,64 @@ export class HandwritingSettingTab extends PluginSettingTab {
 					},
 				],
 			},
+		];
+		const storage: SettingDefinitionItem<SettingKey>[] = [
 			{
 				type: "group",
-				heading: tl("Latency"),
+				heading: tl("Storage"),
+				cls: SETTINGS_LABEL_CLS,
 				items: [
+					{
+						name: tl("Compatibility with Obsidian Sync, iCloud and Dropbox"),
+						desc: SYNC_ALL_TYPES_HINT,
+						aliases: ["ink folder", "hidden folder", "sync", "obsidian sync", "icloud", "dropbox", "storage"],
+						render: (setting) => this.renderSyncButton(setting),
+					},
+				],
+			},
+		];
+		const modes: SettingDefinitionItem<SettingKey>[] = [
+			{
+				type: "group",
+				heading: tl("Modes"),
+				cls: SETTINGS_LABEL_CLS,
+				items: [
+					...(AUTO_SVG_COPY_SHIPS ? [{
+						name: tl("Auto-save ink as SVG (handwriting only)"),
+						desc: tl("Save each note's ink as an SVG file next to the note. Default off."),
+						control: { type: "toggle" as const, key: "autoSvgCopy" as const },
+					}] : []),
+					...(AUTO_ATTACH_SHIPS ? [{
+						name: tl("Automatic ink attaching mode"),
+						desc: tl("Automatically attach ink to nearest text as you write so that ink will move with that text. Won't attach ink already on page before you toggle this setting. Default off."),
+						// Its old box's heading, which search no longer sees.
+						aliases: ["auto attach"],
+						control: { type: "toggle" as const, key: "autoAttach" as const },
+					}] : []),
+					{
+						name: tl("Pen only mode (touch off)"),
+						desc: tl("Touch input blocked in notes. Use pen in margin or edge strip with Infinite canvas on, to scroll. This device only. Default off."),
+						// Returns nothing.
+						render: (setting) => {
+							setting.addToggle((toggle) => {
+								toggle.setValue(penOnlyEnabled()).onChange((value) => setPenOnly(value));
+							});
+						},
+					},
+				],
+			},
+		];
+		const ink: SettingDefinitionItem<SettingKey>[] = [
+			{
+				type: "group",
+				heading: tl("Ink"),
+				cls: SETTINGS_LABEL_CLS,
+				items: [
+					{
+						name: tl("Shape snap"),
+						desc: tl("Hold at the end of a stroke to snap it into a shape. Default on."),
+						control: { type: "toggle", key: "shapeSnap" },
+					},
 					{
 						name: tl("Ink prediction"),
 						desc: tl("Reduce visible pen lag. Default on."),
@@ -453,22 +506,6 @@ export class HandwritingSettingTab extends PluginSettingTab {
 							key: "strokePrediction",
 							disabled: () => this.plugin.settings.booxMode,
 						},
-					},
-				],
-			},
-			{
-				type: "group",
-				heading: tl("Pen"),
-				items: [
-					{
-						name: tl("Pressure sensitivity"),
-						desc: tl("Vary stroke width with pen pressure. Off draws every stroke at a constant width. Default on."),
-						// The ordinary control path, not 1.4.19's `render` one. That
-						// row carried a Recalibrate button beside the toggle, and a
-						// button can only reach a row through `render`; Recalibrate
-						// has had its own Developer row since 1.4.20, so this row is
-						// the toggle and nothing else.
-						control: { type: "toggle", key: "pressureSensitivity" },
 					},
 					{
 						// The smoothing users can actually feel. setInkShaping has been
@@ -497,41 +534,84 @@ export class HandwritingSettingTab extends PluginSettingTab {
 							disabled: () => this.plugin.settings.booxMode,
 						},
 					},
-					{
-						name: tl("Shape snap"),
-						desc: tl("Hold at the end of a stroke to snap it into a shape. Default on."),
-						control: { type: "toggle", key: "shapeSnap" },
+				],
+			},
+		];
+		const pen: SettingDefinitionItem<SettingKey>[] = [
+			{
+				type: "group",
+				heading: tl("Pen"),
+				cls: SETTINGS_LABEL_CLS,
+				items: [
+					// Android never forwards a pen touch made with the button held, so
+					// the contact choice below does nothing there; its row becomes the
+					// on/off switch for the click in the air (SideButtonAir.ts).
+					Platform.isAndroidApp ? {
+						name: tl("Pen side button"),
+						desc:
+							tl("Quickly toggle pen and eraser with a side button click while the pen hovers. This device only."),
+						// Returns nothing: Obsidian calls a render's return value when Settings closes.
+						render: (setting) => {
+							setting.addToggle((toggle) => {
+								toggle.setValue(airSwitchEnabled())
+									.setTooltip(tl("Click while hovering over the screen switches pen and eraser"))
+									.onChange((value) => saveAirSwitch(value));
+							});
+						},
+					} : {
+						name: tl("Pen side button"),
+						desc: tl("Choose what a held pen side button does on screen contact. This device only."),
+						render: (setting) => {
+							setting.addDropdown((dropdown) => {
+								dropdown.addOption("lasso", tl("Lasso select")).addOption("erase", tl("Hold to erase"))
+									.setValue(sideButtonErasesEnabled() ? "erase" : "lasso")
+									.onChange((value) => saveSideButtonErases(value === "erase"));
+							});
+						},
 					},
 					...(SCRIBBLE_ERASE_SHIPS ? [{
 						name: tl("Scribble to erase"),
 						desc: tl("Scribble back and forth over ink to erase it. Default off."),
 						control: { type: "toggle" as const, key: "scribbleErase" as const },
 					}] : []),
-				],
-			},
-			{
-				type: "group",
-				heading: tl("Colors"),
-				items: [
 					{
-						// Draft copy, not yet approved. `render`: a row of pickers has
-						// no toggle or dropdown shape.
-						name: tl("Pen colors"),
-						desc: tl("Customize any of your eight pen colors."),
-						aliases: ["pen", "palette", "custom color"],
-						render: (setting) => this.renderPalette(setting, "pen"),
+						name: tl("Pressure sensitivity"),
+						desc: tl("On applies pressure sensitivity for strokes if your pen has pressure levels. Off draws every stroke at a constant width. Default on."),
+						// The ordinary control path, not 1.4.19's `render` one. That
+						// row carried a Recalibrate button beside the toggle, and a
+						// button can only reach a row through `render`; Recalibrate
+						// has had its own row since 1.4.20, so this row is
+						// the toggle and nothing else.
+						control: { type: "toggle", key: "pressureSensitivity" },
 					},
 					{
-						name: tl("Highlighter colors"),
-						desc: tl("Customize any of your five highlighter colors."),
-						aliases: ["pen", "palette", "custom color"],
-						render: (setting) => this.renderPalette(setting, "highlighter"),
+						// What is left of the Pen group's "Pressure sensitivity" row
+						// (1.4.20, A3). The switch is gone - pressure is always
+						// on, see `loadSettings` - but the button is a different
+						// feature and still the only road to it: the palette's
+						// "Pen pressure: recalibrate" was ruled out on 2026-09-05 in
+						// favour of this button. The old row's name stays an alias
+						// so settings search still lands somewhere.
+						name: tl("Recalibrate pen pressure"),
+						desc: tl("Reset pressure range if strokes feel off. This device only."),
+						aliases: ["pressure sensitivity", "recalibrate", "calibration"],
+						render: (setting) => this.renderPressureRecalibrate(setting),
+					},
+					{
+						// The rows it overrides keep their `disabled` read of it
+						// wherever they sit.
+						name: tl("Boox mode"),
+						desc: tl("Tune pen input and animations for e-ink screens like Boox. Default off."),
+						control: { type: "toggle", key: "booxMode" },
 					},
 				],
 			},
+		];
+		const commands: SettingDefinitionItem<SettingKey>[] = [
 			{
 				type: "group",
 				heading: tl("Commands"),
+				cls: SETTINGS_LABEL_CLS,
 				items: [
 					{
 						name: tl("Extra commands for hotkeys"),
@@ -586,50 +666,33 @@ export class HandwritingSettingTab extends PluginSettingTab {
 					},
 				],
 			},
-			{
-				type: "group",
-				heading: tl("Storage"),
-				items: [
-					{
-						name: tl("Compatibility with Obsidian Sync, iCloud and Dropbox"),
-						desc: SYNC_ALL_TYPES_HINT,
-						aliases: ["ink folder", "hidden folder", "sync", "obsidian sync", "icloud", "dropbox"],
-						render: (setting) => this.renderSyncButton(setting),
-					},
-				],
-			},
+		];
+		const developer: SettingDefinitionItem<SettingKey>[] = [
 			{
 				type: "group",
 				heading: tl("Developer"),
+				cls: SETTINGS_LABEL_CLS,
 				items: [
 					{
 						name: tl("Developer diagnostics"),
 						desc:
-							tl("Show diagnostic commands after reloading the plugin. Default off."),
+							tl("Show diagnostic commands. Reload after toggling on. Default off."),
 						control: { type: "toggle", key: "devDiagnostics" },
 					},
-					{
-						// Moved here from Latency, unchanged (1.4.20 settings
-						// simplification). The rows it overrides keep their
-						// `disabled` read of it wherever they sit.
-						name: tl("Boox mode"),
-						desc: tl("Adjust pen input and animations for e-ink screens. Default off."),
-						control: { type: "toggle", key: "booxMode" },
-					},
-					{
-						// What is left of the Pen group's "Pressure sensitivity" row
-						// (1.4.20, A3). The switch is gone - pressure is always
-						// on, see `loadSettings` - but the button is a different
-						// feature and still the only road to it: the palette's
-						// "Pen pressure: recalibrate" was ruled out on 2026-09-05 in
-						// favour of this button. The old row's name stays an alias
-						// so settings search still lands somewhere.
-						name: tl("Recalibrate pen pressure"),
-						desc: tl("Forget the pressure range learned on this device and relearn it from your next strokes. This device only."),
-						aliases: ["pressure sensitivity", "recalibrate", "calibration"],
-						render: (setting) => this.renderPressureRecalibrate(setting),
-					},
 				],
+			},
+		];
+		const divisions = { toolbar, colors, page, files, storage, modes, ink, pen, commands, developer };
+		return [
+			{
+				name: tl("Version {version}", { version: this.plugin.manifest.version }),
+			},
+			...SETTINGS_DIVISIONS.flatMap((division) => divisions[division]),
+			{
+				// The support line and coffee link, last on the first screen, after Developer, so both painters agree.
+				name: SUPPORT_LINE,
+				searchable: false,
+				render: (setting) => this.renderSupport(setting),
 			},
 		];
 	}
@@ -663,8 +726,9 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	}
 
 	getControlValue(key: string): unknown {
+		if (key === "inkReadableOnScreen") return this.plugin.settings.inkReadableOnScreen ? "auto" : "keep";
 		if (key === "inkReadableInExports") return this.plugin.settings.inkReadableInExports ? "auto" : "keep";
-		// Shown as the export reads it: a missing or unknown stored value is white.
+		// Shown as the export reads it: a missing or unknown stored value is Automatic.
 		if (key === "exportPage") return normalizeExportPage(this.plugin.settings.exportPage);
 		if (this.overriddenByBoox(key)) return this.BOOX_OVERRIDES[key as SettingKey];
 		return key in this.plugin.settings ? this.plugin.settings[key as SettingKey] : undefined;
@@ -761,8 +825,8 @@ export class HandwritingSettingTab extends PluginSettingTab {
 				break;
 			case "inkReadableOnScreen":
 				// Paint time only: redraw every surface as a theme switch does.
-				s.inkReadableOnScreen = on;
-				setInkReadableOnScreen(on);
+				s.inkReadableOnScreen = on || str === "auto";
+				setInkReadableOnScreen(s.inkReadableOnScreen);
 				refreshInkTheme(document);
 				repaintAllInkOverlays();
 				embedInkRepaintAll();
@@ -801,6 +865,12 @@ export class HandwritingSettingTab extends PluginSettingTab {
 				s.scribbleErase = on;
 				setScribbleErase(on);
 				break;
+			case "autoAttach":
+				s.autoAttach = on;
+				// Held off while it does not ship; the stored choice is kept, not read here.
+				setAutoAttach(AUTO_ATTACH_SHIPS && on);
+				repaintAllInkOverlays();
+				break;
 			case "colorSizeCommands":
 				s.colorSizeCommands = on;
 				// Live, not "after the plugin reloads": the gated commands go into
@@ -828,6 +898,25 @@ export class HandwritingSettingTab extends PluginSettingTab {
 				// road, so an open note loses or gets its lines at once.
 				this.plugin.applyPaper(s.paperStyle);
 				break;
+			case "autoSvgCopy":
+				// Turning it on asks first: yes applies it as below, and either answer redraws the toggle from the setting.
+				if (on && !s.autoSvgCopy) {
+					askAutoSvgCopy(this.plugin.app, (yes) => {
+						if (!yes) {
+							this.rerender();
+							return;
+						}
+						this.plugin.settings.autoSvgCopy = true;
+						this.plugin.svgCopy?.turnedOff();
+						this.plugin.saveSettingsNow();
+						this.rerender();
+					});
+					return;
+				}
+				s.autoSvgCopy = on;
+				// Either way nothing owed carries over: on makes no files, off stops the updates.
+				this.plugin.svgCopy?.turnedOff();
+				break;
 			case "penTools": {
 				const m = normalizePenToolsMode(str);
 				s.penTools = m;
@@ -851,7 +940,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 				// `setToolbarCorner` - and a strip dragged to a new anchor
 				// owes exactly the same two. `applyToolbarPlacement`
 				// (InkOverlay.ts) is that pair, and both strip hosts call it,
-				// so the dropdown and the drag cannot end up doing different
+				// so the picture and the drag cannot end up doing different
 				// things to the same setting.
 				//
 				// RETURNS rather than breaks: the persist hook registered in
@@ -887,15 +976,31 @@ export class HandwritingSettingTab extends PluginSettingTab {
 	}
 
 	/** Draw definitions with the classic Setting builder, one row each. */
-	private paint(el: HTMLElement, items: readonly LegacySettingItem[]): void {
+	private paint(el: HTMLElement, items: readonly LegacySettingItem[], nested = false): void {
+		let boxed = false;
 		for (const item of items) {
 			if ("type" in item) {
-				if (item.type === "page") continue;
-				if (item.heading !== undefined) new Setting(el).setName(item.heading).setHeading();
-				this.paint(el, item.items ?? []);
+				boxed = true;
+				if (item.type === "page") {
+					// 1.12 has no page to tap into: its name becomes a big label and everything in it is drawn open below.
+					new Setting(el).setName(item.name).setHeading().settingEl.addClass(SETTINGS_LABEL_CLS);
+					this.paint(el, item.items ?? [], true);
+					continue;
+				}
+				if (item.heading !== undefined) {
+					const head = new Setting(el).setName(item.heading).setHeading();
+					// 1.13 puts `cls` on the group element; this painter has none, so the heading row carries it.
+					if (item.cls) head.settingEl.addClass(...item.cls.split(" ").filter(Boolean));
+				}
+				this.paint(el, item.items ?? [], true);
 				continue;
 			}
-			const setting = new Setting(el).setName(item.name);
+			// A loose top-level row after the boxes (the support line) gets a box of its own, built the way 1.13 builds
+			// one, so it is not drawn as one more row of the last box above it. The row above that box is a plain row,
+			// not a box, so the box brings its own gap above it (styles.css, handwriting-loose-box).
+			const host =
+				!nested && boxed ? el.createDiv({ cls: "setting-group handwriting-loose-box" }).createDiv("setting-items") : el;
+			const setting = new Setting(host).setName(item.name);
 			if (item.desc !== undefined) setting.setDesc(item.desc);
 			if (item.render) {
 				// The rows rendered here never read the second argument the
@@ -936,8 +1041,20 @@ export class HandwritingSettingTab extends PluginSettingTab {
 		}
 	}
 
+	/** A menu row drawn as a picture: its options as buttons, shown and saved through the menu's own read and save. */
+	private drawPicture(setting: Setting, key: "paperStyle" | "toolbarCorner", options: Readonly<Record<string, string>>): void {
+		const placement = key === "toolbarCorner";
+		renderPicture(setting, {
+			kind: placement ? "placement" : "paper",
+			choices: placement ? inReadingOrder(choicesOf(options)) : choicesOf(options),
+			columns: placement ? 3 : 4,
+			read: () => this.getControlValue(key),
+			save: (value) => this.setControlValue(key, value),
+		});
+	}
+
 	/**
-	 * The Recalibrate button, on its own row in Developer since 1.4.20 took
+	 * The Recalibrate button, on its own row since 1.4.20 took
 	 * the pressure switch it used to sit beside out of the tab.
 	 *
 	 * It runs exactly what the removed `pressure-recalibrate` command ran,
@@ -1130,7 +1247,7 @@ export class HandwritingSettingTab extends PluginSettingTab {
 			createFragment((f) => {
 				f.appendText(`${SUPPORT_LINE} `);
 				f.createEl("a", {
-					text: tl("Buy me a coffee :)"),
+					text: tl("buy me a coffee :)"),
 					href: "https://ko-fi.com/ellimistafk",
 				});
 			})

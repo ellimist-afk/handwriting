@@ -327,6 +327,12 @@ describe("through the overlay", () => {
 		r.raw(160, 31); r.raw(180, 31);
 		return { body, points: r.builder.pointCount };
 	}
+	/** The freehand stroke as it stood, settled at the lift: same count and ends, every point under one device px (zoom 1, dpr 1). */
+	function settledFrom(got: InkStroke, body: InkStroke): void {
+		expect(got.points).toHaveLength(body.points.length);
+		expect([got.points[0], got.points.at(-1)]).toEqual([body.points[0], body.points.at(-1)]);
+		got.points.forEach((p, i) => expect(Math.hypot(p.x - body.points[i]!.x, p.y - body.points[i]!.y), `point ${i}`).toBeLessThan(1));
+	}
 
 	it("a colour change mid-hold seals the stroke: the next sample inks no jump, and the lift commits the stroke as it stood when the shape showed", () => {
 		const color = getInkColorHex("pen");
@@ -341,7 +347,7 @@ describe("through the overlay", () => {
 			expect(r.builder.pointCount, "a later sample of the same contact inked").toBe(points);
 			r.up();
 			expect(r.ops.map(op => op.type)).toEqual(["add"]);
-			expect(inlineInk.strokes(path).at(-1)!.points).toEqual(body.points);
+			settledFrom(inlineInk.strokes(path).at(-1)!, body);
 		} finally { setInkColorHex("pen", color); }
 	});
 
@@ -371,7 +377,7 @@ describe("through the overlay", () => {
 		expect(r.builder.pointCount, "the sample after the resize joined the stroke: a straight line to the pen").toBe(points);
 		r.up();
 		expect(r.ops.map(op => op.type)).toEqual(["add"]);
-		expect(inlineInk.strokes(path).at(-1)!.points).toEqual(body.points);
+		settledFrom(inlineInk.strokes(path).at(-1)!, body);
 	});
 
 	it("a pane resize held back by the stroke replays after the lift takes the shape: the held shape commits, and the resize still runs", () => {

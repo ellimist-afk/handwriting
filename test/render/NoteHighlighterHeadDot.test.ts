@@ -52,7 +52,7 @@ declare const process: { env: Record<string, string | undefined> };
 const PAGE = `
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { inlineInk, inkOverlayExtension, overlayForPath, setInlineTool, setInkSizeMult, setScrollExpansionEnabled } from "../../src/inline/InkOverlay";
+import { inlineInk, inkOverlayExtension, overlayForPath, setInlineTool, setInkSizeMult, setScrollExpansionEnabled, setShapeSnap } from "../../src/inline/InkOverlay";
 import { setInkColorHex } from "../../src/ink/InkColor";
 import { setPenInk } from "../../src/inline/PenInk";
 import { setPrediction } from "../../src/inline/StrokePrediction";
@@ -96,6 +96,8 @@ window.d3Head = {
 		ids.set(PATH, "d3-head-dot");
 		surfaceExtents.grow(PATH, { x: 2000, y: 2000 });
 		setPenInk(true);
+		// Shape snap off: a held pen shows no shape preview over the trail in any shot.
+		setShapeSnap(false);
 		if (opts.canvas) setScrollExpansionEnabled(true);
 		if (opts.prediction) setPrediction(true);
 		const pane = document.body.appendChild(document.createElement("div"));
@@ -436,6 +438,11 @@ const levelPaper = (box: Box): Pt => ({ x: Math.round(box.left + 300), y: Math.r
 
 it("D3 note, head: a highlighter held, level, 20 px a sample: across the tip's start the bound holds (no darker dot)", async () => {
 	await heldCell({ name: "note-held", path: (box) => levelPath(box), dir: LEVEL, paper: levelPaper,
+		// The pen stands still one second before the read, as on a slow runner.
+		afterHold: async (page) => {
+			await page.waitForTimeout(1000);
+			return { stillMs: 1000 };
+		},
 		// The read this cell first made (583b42ff), kept in the record: one point every 4 px behind the last pen sample.
 		afterPlace: async (page, _placed, box) => {
 			const png = await page.screenshot({ scale: "css" });

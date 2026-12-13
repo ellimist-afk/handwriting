@@ -1,6 +1,6 @@
 /**
- * A touch is a tap only if the palm gate is open when it lands, open when it lifts, and no pen went down in any pane
- * in between. Through real routers; stubbed: callbacks, window, performance.now. onTapLift is where a tap drops a
+ * A touch is a tap only if the palm gate is open when it lands, open when it lifts, and no pen hovered or went down in
+ * any pane in between. Through real routers; stubbed: callbacks, window, performance.now. onTapLift is where a tap drops a
  * selection or toggles Attach, so a palm that never reaches it does neither.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,8 @@ afterEach(() => {
 const PEN = 9;
 const PALM = 21;
 
-function pane() {
+/** `leaveEntry`: the note's callback that lets a pen leaving range end the hover hold. */
+function pane(opts: { leaveEntry?: boolean } = {}) {
 	const el = fakeEl() as ReturnType<typeof fakeEl> & Record<string, unknown>;
 	Object.assign(el, {
 		clientWidth: 800, clientHeight: 600, scrollWidth: 100_000, scrollHeight: 100_000,
@@ -34,7 +35,8 @@ function pane() {
 	const rec = recorder();
 	let taps = 0;
 	const router = new InlinePenRouter(el as unknown as HTMLElement, el as unknown as HTMLElement,
-		{ ...rec.cb, fingerInk: () => false, penOff: () => false, onTapLift: () => { taps++; return true; } } as never, () => 1);
+		{ ...rec.cb, fingerInk: () => false, penOff: () => false, onTapLift: () => { taps++; return true; },
+			...(opts.leaveEntry ? { penLeaveEndsHoverHold: () => true } : {}) } as never, () => 1);
 	routers.push(router);
 	router.setCanvasMomentumDisabled(true);
 	/** One event `dt` ms after the last one, on any pane. */
@@ -54,7 +56,15 @@ function pane() {
 	const hover = (n: number, dt = 30) => {
 		for (let i = 0; i < n; i++) fire("pointermove", "pen", PEN, 200 + i, 200, 0, i === 0 ? dt : 16);
 	};
-	return { router, rec, fire, palmDown, palmUp, stroke, hover, taps: () => taps };
+	/** The pen goes out of range: a leave to no element, `dt` ms after the last event. */
+	const leave = (dt = 16) => {
+		clock += dt;
+		el.handlers.get("pointerleave")!({
+			...penEvent("pointerleave", clock, { pointerId: PEN, pointerType: "pen", x: 210, y: 200, pressure: 0, buttons: 0 }),
+			relatedTarget: null,
+		} as unknown as PointerEvent);
+	};
+	return { router, rec, fire, palmDown, palmUp, stroke, hover, leave, taps: () => taps };
 }
 
 describe("a palm that lands with no pen near, then the pen comes: never a tap", () => {
@@ -104,7 +114,53 @@ describe("a palm that lands with no pen near, then the pen comes: never a tap", 
 	});
 });
 
+describe("a pen hover between landing and lift, in any pane, is no tap", () => {
+	it("the pen hovers, leaves range, and the palm lifts 16 ms later", () => {
+		const p = pane({ leaveEntry: true });
+		p.palmDown();
+		p.hover(5);
+		p.leave();
+		p.palmUp(16);
+		expect(p.taps(), "the palm is no tap").toBe(0);
+	});
+
+	it("one short hover, the palm lifts after the hover tail, inside the tap time", () => {
+		const p = pane();
+		p.palmDown();
+		p.hover(1);
+		p.palmUp(320);
+		expect({ downs: p.rec.downs, taps: p.taps() }, "the palm is no tap").toEqual({ downs: 0, taps: 0 });
+	});
+
+	it("two panes, the hover pane made first, one short hover over it, the palm lifts after the hover tail", () => {
+		const a = pane();
+		const b = pane();
+		b.palmDown();
+		a.hover(1);
+		b.palmUp(320);
+		expect(b.taps(), "the palm is no tap").toBe(0);
+	});
+
+	it("two panes, the palm pane made first, one short hover over the other pane, the palm lifts after the hover tail", () => {
+		const b = pane();
+		const a = pane();
+		b.palmDown();
+		a.hover(1);
+		b.palmUp(320);
+		expect(b.taps(), "the palm is no tap").toBe(0);
+	});
+});
+
 describe("a finger with no pen near is still a tap", () => {
+	it("control: the pen hovered and left range before the finger landed", () => {
+		const p = pane({ leaveEntry: true });
+		p.hover(5);
+		p.leave();
+		p.palmDown(16);
+		p.palmUp(16);
+		expect(p.taps(), "no pen signal between landing and lift: a tap").toBe(1);
+	});
+
 	it("cell 4: a lone finger tap", () => {
 		const p = pane();
 		p.palmDown();

@@ -111,27 +111,29 @@ function paletteControl(tool: "pen" | "highlighter"): { root: InstanceType<typeo
 }
 
 describe("the Colors group", () => {
-	it("sits after Pen and before Commands and holds the two palette rows", () => {
+	it("sits after Toolbar and before Page and holds the two palette rows, then the two ink color rows for notes and flattened PDFs", () => {
 		const defs = tab().getSettingDefinitions() as Def[];
 		const headings = defs.filter((d) => d.type === "group").map((d) => d.heading);
 		const at = headings.indexOf("Colors");
-		expect(at).toBe(headings.indexOf("Pen") + 1);
-		expect(headings[at + 1]).toBe("Commands");
+		expect(at).toBe(headings.indexOf("Toolbar") + 1);
+		expect(headings[at + 1]).toBe("Page");
 		const colors = defs.find((d) => d.heading === "Colors");
-		expect(colors?.items?.map((i) => i.name)).toEqual(["Pen colors", "Highlighter colors"]);
+		expect(colors?.items?.map((i) => i.name)).toEqual(["Pen colors", "Highlighter colors", "Ink color in notes and PDFs", "Ink color in flattened PDFs"]);
 	});
 
 	it("Pen no longer holds the palette rows", () => {
 		const defs = tab().getSettingDefinitions() as Def[];
-		const pen = defs.find((d) => d.heading === "Pen");
-		const names = pen?.items?.map((i) => i.name) ?? [];
+		const all = (ds: Def[]): Def[] => ds.flatMap((d) => [d, ...all(d.items ?? [])]);
+		const pen = all(defs).filter((d) => d.heading === "Pen");
+		expect(pen, "one Pen heading").toHaveLength(1);
+		const names = pen[0]!.items?.map((i) => i.name) ?? [];
 		expect(names).not.toContain("Pen colors");
 		expect(names).not.toContain("Highlighter colors");
 	});
 
 	it("both rows keep the pen alias, and their descriptions drop the written-ink sentence", () => {
 		const defs = tab().getSettingDefinitions() as Def[];
-		const rows = defs.find((d) => d.heading === "Colors")?.items ?? [];
+		const rows = (defs.find((d) => d.heading === "Colors")?.items ?? []).slice(0, 2);
 		for (const row of rows) expect(row.aliases).toContain("pen");
 		expect(rows[0]?.desc).toBe("Customize any of your eight pen colors.");
 		expect(rows[1]?.desc).toBe("Customize any of your five highlighter colors.");

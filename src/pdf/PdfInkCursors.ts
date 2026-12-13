@@ -308,13 +308,13 @@ function releasePaintedCursorEls(): void {
 		}
 		this.cursorTraceHidden = false;
 		// Clip paint at the scrollport without moving the actual pointer center.
-		// The wrapper contributes no overflow beyond the existing visible area.
+		// 100% is the scroller's exact padding box, so a fractional pane never overflows.
 		this.cursorEl.parentElement!.setCssStyles({
 			display: "block",
 			left: `${probed.scroller.scrollLeft}px`,
 			top: `${probed.scroller.scrollTop}px`,
-			width: `${probed.scroller.clientWidth}px`,
-			height: `${probed.scroller.clientHeight}px`,
+			width: "100%",
+			height: "100%",
 		});
 		const cx = sample.x;
 		const cy = sample.y;

@@ -17,7 +17,7 @@ import { clipboardSize } from "./InkClipboard";
 import { getPenToolsMode, penSeenThisSession, penToolsVisible } from "./PenToolsMode";
 import { deviceHasTouch } from "./DeviceInput";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
-import { traceCameraRestore, traceNoteOpen, type CameraRestoreOutcome } from "../diag/NoteTraceRows";
+import { traceCameraRestore, traceFontRefTaken, traceNoteOpen, type CameraRestoreOutcome, type FontRefTakenVia } from "../diag/NoteTraceRows";
 import { noteHandInput, scrollJumpCheck } from "../diag/ScrollJumpTrace";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
@@ -28,9 +28,10 @@ import { TailRenderer } from "../ink/TailRenderer";
 import { WetInkRenderer } from "../ink/WetInkRenderer";
 import { runDetached } from "../util/Detached";
 import { lassoDeleteNotice } from "./InlineSelectionDelete";
+import { InkLayerHitTest } from "./InkLayerHitTest";
 import { clearMetadataVisibility, isMetadataMutation, updateMetadataVisibility } from "./MetadataVisibility";
 import { inkChangeRearmsNotice } from "./EmptyPageNotice";
-import { setKeyboardFocus } from "./InlineFocus";
+import { setKeyboardFocus, syncPenKeyboardHold } from "./InlineFocus";
 import { onInkChanged } from "./InkEvents";
 import { discardUndoTrace } from "../diag/UndoHistoryTrace";
 import { MIN_PINCH_SCALE } from "./PinchScale";
@@ -39,6 +40,7 @@ import { fontZoomFactor, visualToNote } from "./ZoomScale";
 import { InlinePenRouter, bandEraserIntent } from "./InlinePenRouter";
 import { mouseInkEnabled, toolPickedHere } from "./MouseInk";
 import { penInkEnabled } from "./PenInk";
+import { followPenOnlyGate, mountPenOnlyGate, refreshPenOnlyGate, unmountPenOnlyGate } from "./PenOnlyTouch";
 import { fingerInkEligible } from "./FingerInk";
 import { setHitProbeContext } from "./PenHitProbe";
 import { surfaceExtents, ZERO_EXTENT } from "./SurfaceExtent";
@@ -51,12 +53,13 @@ declare module "./InkOverlay" {
 	interface InkOverlayPlugin {
 		mount(): void;
 		loadInk(path: string | null): void;
-		adoptStoredFontRef(path: string): void;
+		adoptStoredFontRef(path: string, via?: FontRefTakenVia | "open"): void;
 		releaseHeldFontRef(): number;
 		updateHandwritingPageClass(): void;
 		ensurePenTools(): void;
 		prepareFingerInk(): void;
 		ensurePenToolsInner(): void;
+		penToolsWanted(): boolean;
 		releaseBackings(): void;
 		watchBackingRestore(): void;
 		askRestorePass(): void;
@@ -274,11 +277,15 @@ declare module "./InkOverlay" {
 			console.error("[handwriting] pen tools strip failed to mount", err);
 		}
 
+		const layerHit = new InkLayerHitTest(layer, { win: () => this.winRef, anyPenDown: () => this.router?.anyPenClaimed() ?? false });
 		this.router = new InlinePenRouter(
 			this.view.scrollDOM,
 			container,
 			{
-				onPenDown: (s, ev) => this.penDown(s, ev),
+				// The down runs with the ink layer off, so its hit tests find the note under a hovering pen.
+				onPenDown: (s, ev) => layerHit.offDuring(() => this.penDown(s, ev)),
+				// The ink layer takes the hit test while a claimed pen stroke is live or a pen hovers.
+				onPenClaim: (live) => layerHit.claimed(live),
 				// Every contact (pen, finger or mouse) lands here first, a pen-down included: a preview paper riding a bounce comes down.
 				// A give still easing back to the cap is NOT finished here - a two-finger contact takes the
 				// zoom over from the scale on screen (pinch "start"), which is what keeps the page from jumping.
@@ -297,6 +304,7 @@ declare module "./InkOverlay" {
 				// one of the two writers that made nibIsLit's flag a constant
 				// for a mouse-only user (2026-09-02).
 				onPenHover: (s, pt) => {
+					layerHit.hovered(pt);
 					this.showPenCursor(s, pt);
 					this.attachHover(s, pt);
 				},
@@ -306,13 +314,19 @@ declare module "./InkOverlay" {
 				// that is safe: it is outside the pane, and a pointer coming back
 				// in gets a ring or its pointer by its first row
 				// (`onForeignPointer` below, the refusals in `showPenCursor`).
-				onPenLeave: () => this.hidePenRing(),
+				onPenLeave: () => {
+					layerHit.ended();
+					this.hidePenRing();
+				},
 				// A pointer over the note that this surface paints no ring for:
 				// a plain mouse moving (not the move a pen sends for a mouse), a
 				// pen with the tool off. Ring and class both go, so the pointer
 				// is not left under `cursor: none` - the full teardown a pen's
 				// leave was before.
-				onForeignPointer: () => this.hidePenCursor(),
+				onForeignPointer: () => {
+					layerHit.ended();
+					this.hidePenCursor();
+				},
 				// A finger just landed with nothing else on the glass, so a
 				// mouse's hover ring is the one it means - and it is not wanted
 				// while the hand writes (1.4.12: the mouse reticle hides while
@@ -378,12 +392,14 @@ declare module "./InkOverlay" {
 				onFingerInkCancelled: () => this.cancelFingerInkForPinch(),
 				// A lone finger on the selection, its handles, the Attach button or a pin: the router holds it to the tap
 				// limit, then hands it here as a selection contact. The same hit test as a pen-down's.
-				claimTouch: (s) => this.selectionContactAt(this.camera.screenToWorld(s.x, s.y), "touch") !== null,
+				claimTouch: (s) => this.selectionTouchClaim(s),
 				// A two-finger gesture is only ours while the Infinite Canvas is on. With it off the
 				// overlay already ignores every pinch phase, and this is what stops the router
 				// claiming the contacts in the first place, so the host's own pinch is what the note gets.
 				// PDF supplies no callback and keeps the router's existing behaviour.
 				pinchZoom: () => this.canvasMode,
+				// The note ends the hover hold when the pen leaves range; PDF leaves this unset.
+				penLeaveEndsHoverHold: () => true,
 			// PEN OFF (PenInk.ts, design §5): the note surface is the only
 			// one that answers this. Off means the router claims nothing, so
 			// the pen is a native pointer here - taps place the caret and
@@ -425,6 +441,7 @@ declare module "./InkOverlay" {
 				return this.rasterInputPan;
 			}
 		);
+		mountPenOnlyGate(this, this.view.scrollDOM, this.winRef, () => this.router?.penOff() ?? false, { host: () => this.chromeHost(), canvasOn: () => this.canvasMode });
 
 		this.router.setCanvasMomentumDisabled(this.canvasMode);
 		this.watchBackingRestore();
@@ -590,11 +607,17 @@ declare module "./InkOverlay" {
 		// This note's own canvas answer, and a re-apply whenever its frontmatter choice moves.
 		this.canvasMode = canvasForNote(this.filePath(), scrollExpansionEnabled);
 		this.router?.setCanvasMomentumDisabled(this.canvasMode);
+		refreshPenOnlyGate(this);
 		this.offCanvasOverride = onCanvasOverrideChanged((p) => { if (p === this.filePath()) this.applyCanvasMode(); });
 		this.offInkChanged = onInkChanged((p) => {
 			this.frontierCache.invalidate(p);
-			// A new note's first anchored stroke gives it its column width.
-			if (p === this.filePath()) this.applyColumnHold();
+			if (p === this.filePath()) {
+				// A read of the note's file may bring another stored font size: taken
+				// before the column hold, which is in its frame; a contact holds it to the lift.
+				if (inlineInk.fontRefPx(p) !== null) this.adoptStoredFontRef(p, "ink change");
+				// A new note's first anchored stroke gives it its column width.
+				this.applyColumnHold();
+			}
 			// ...but ONLY when ink ARRIVED. The sentence above said "or the
 			// last of it leaving", and that half was wrong on a user's screen:
 			// an eraser scrub re-lands the nib every few hundred ms, each
@@ -628,7 +651,7 @@ declare module "./InkOverlay" {
 		// yet reaches the store (setFontRefPx). Ink drawn before the read lands
 		// is in that frame, and the store moves it into the stored one when
 		// the file arrives.
-		const loaded = inlineInk.ensureLoaded(path);
+		const loaded = inlineInk.ensureLoaded(path, true);
 		this.adoptStoredFontRef(path);
 		this.applyColumnHold();
 		runDetached(
@@ -668,17 +691,21 @@ declare module "./InkOverlay" {
 	 * never carried over from the note open before: the re-measure latches
 	 * this note's own size, and the store takes it once to ride its next save.
 	 */
-	function adoptStoredFontRef(this: InkOverlayPlugin, path: string): void {
+	function adoptStoredFontRef(this: InkOverlayPlugin, path: string, via: FontRefTakenVia | "open" = "open"): void {
 		const stored = inlineInk.fontRefPx(path);
 		if (stored !== null && stored === this.refFontPx) return;
+		// A capture names a reference taken outside the note's open, when it moves.
+		const moves = via !== "open" && (stored ?? 0) !== this.refFontPx;
 		// A contact owns its coordinate frame (see `frame`): the stroke in
 		// flight is in the old one. Held to the lift, where the finished
 		// strokes are moved into the new frame before they are stored or
 		// painted (`releaseHeldFontRef`).
 		if (this.frame.locked) {
 			this.heldFontRef = path;
+			if (moves) traceFontRefTaken(via, true, this.refFontPx, stored);
 			return;
 		}
+		if (moves) traceFontRefTaken(via, false, this.refFontPx, stored);
 		this.refFontPx = stored ?? 0;
 		// syncCamera recomputes fontZoom only on a font change it has not seen.
 		this.lastSyncFontStr = "";
@@ -715,7 +742,7 @@ declare module "./InkOverlay" {
 			return k;
 		}
 		const before = this.refFontPx;
-		this.adoptStoredFontRef(path);
+		this.adoptStoredFontRef(path, "lift");
 		const after = this.refFontPx;
 		return before > 0 && after > 0 ? after / before : 1;
 	}
@@ -770,9 +797,19 @@ declare module "./InkOverlay" {
 	 */
 	function ensurePenTools(this: InkOverlayPlugin): void {
 		try {
+			refreshPenOnlyGate(this);
+		} catch (err) {
+			console.error("[handwriting] pen only strips failed", err);
+		}
+		try {
 			this.ensurePenToolsInner();
 		} catch (err) {
 			console.error("[handwriting] pen tools strip failed", err);
+		}
+		try {
+			syncPenKeyboardHold(this.view.contentDOM);
+		} catch (err) {
+			console.error("[handwriting] pen keyboard hold failed", err);
 		}
 	}
 
@@ -791,6 +828,11 @@ declare module "./InkOverlay" {
 		this.router?.prepareFingerInk();
 	}
 
+	/** The pen strip is wanted on this editor now: mounted, and the toolbar setting shows it. */
+	function penToolsWanted(this: InkOverlayPlugin): boolean {
+		return this.container !== null && penToolsVisible(getPenToolsMode(), Platform.isMobileApp, penSeenThisSession());
+	}
+
 	function ensurePenToolsInner(this: InkOverlayPlugin): void {
 		// Note zoom belongs to the editor, even when the pen strip is hidden.
 		this.noteZoomControls = ensureNoteZoomControls(this.noteZoomControls, this.container, () => this.chromeHost(), {
@@ -802,9 +844,7 @@ declare module "./InkOverlay" {
 				},
 				notePath: () => this.filePath(),
 		});
-		const want =
-			this.container !== null &&
-			penToolsVisible(getPenToolsMode(), Platform.isMobileApp, penSeenThisSession());
+		const want = this.penToolsWanted();
 		// A strip whose BUILD-TIME answers have moved is rebuilt, not left
 		// standing. `ButtonSpec.shownOn` is read once per strip, and one of
 		// the facts it reads has an edge - the first real pen contact latches
@@ -1083,6 +1123,8 @@ declare module "./InkOverlay" {
 	}
 
 	function unmount(this: InkOverlayPlugin): void {
+		// First: a later step that throws cannot leave the pen only gate on the window.
+		unmountPenOnlyGate(this);
 		// Before anything below moves the camera: the zoom and scroll the note leaves with come back when it reopens.
 		this.saveNoteCamera();
 		this.noteCameraRestore = null;
@@ -1128,6 +1170,7 @@ declare module "./InkOverlay" {
 			this.winRef.clearTimeout(this.lineAnchorPassTimer);
 			this.lineAnchorPassTimer = 0;
 		}
+		this.forgetHeldReads();
 		this.lineAnchorPassWaits = false;
 		// Edits made while unmounted never reach the anchors: what they logged is applied, and no height on record is trusted.
 		this.lineAnchorState?.detached();
@@ -1193,6 +1236,7 @@ declare module "./InkOverlay" {
 		if (this.container) this.releaseBackings();
 		this.container?.remove();
 		this.container = null;
+		syncPenKeyboardHold(this.view.contentDOM);
 		this.inkLayer = null;
 		this.band = null;
 		// A give easing past teardown would drive pinch frames against a dead overlay.
@@ -1279,6 +1323,7 @@ declare module "./InkOverlay" {
 	/** See the declaration above. A stroke live at the move stays live: the router's blur in the new window ends it. */
 	function windowMoved(this: InkOverlayPlugin, win: Window): void {
 		this.router?.followWindow();
+		followPenOnlyGate(this, win);
 		if (this.penCursorPinned && this.penCursorEl) win.document.body.appendChild(this.penCursorEl);
 	}
 
@@ -1390,6 +1435,7 @@ export function installLifecycle(proto: InkOverlayPlugin): void {
 		ensurePenTools,
 		prepareFingerInk,
 		ensurePenToolsInner,
+		penToolsWanted,
 		releaseBackings,
 		watchBackingRestore,
 		askRestorePass,

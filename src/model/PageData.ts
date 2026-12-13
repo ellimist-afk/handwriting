@@ -1,4 +1,4 @@
-import { InkPoint, InkStroke, LineAnchor, settleLineAnchors } from "../ink/Stroke";
+import { InkPoint, InkStroke, KEPT_ANCHORS_MAX, KeptAnchor, LineAnchor, isStrokeGen, settleLineAnchors } from "../ink/Stroke";
 import { strokeRev } from "../ink/StrokeRev";
 import { validColumnRef } from "../ink/ColumnRef";
 import { isOpaqueAttachment, type AttachmentData } from "../inline/InkAttachments";
@@ -342,7 +342,7 @@ export const KNOWN_TOP = new Set([
 export const KNOWN_BOX = new Set(["id", "x", "y", "width", "z"]);
 export const KNOWN_IMAGE = new Set(["id", "x", "y", "width", "height", "z"]);
 export const KNOWN_STROKE = new Set(["id", "tool", "color", "width", "createdAt", "device", "widthMode", "pts",
-	"ptsd", "points", "page", "pressureProfile", "pressureSensitivity", "lineAnchor"]);
+	"ptsd", "points", "page", "pressureProfile", "pressureSensitivity", "gen", "lineAnchor"]);
 
 /** Everything in `raw` that is not a key we claim to own. */
 export function unknownKeys(raw: Record<string, unknown>, known: Set<string>): Record<string, unknown> {
@@ -621,6 +621,7 @@ function strokeRecord(page: PageData, s: InkStroke, version: number): Record<str
 			...(s.pressureSensitivity === "on" || s.pressureSensitivity === "off"
 				? { pressureSensitivity: s.pressureSensitivity }
 				: {}),
+			...(isStrokeGen(s.gen) ? { gen: s.gen } : {}),
 			...(typeof s.page === "number" ? { page: s.page } : {}),
 			...(s.lineAnchor ? { lineAnchor: lineAnchorRecord(s.lineAnchor) } : {}),
 			...(version >= 2
@@ -645,9 +646,24 @@ const LINE_ANCHOR_KEYS = new Set(["line", "top", "y", "key", "width", "fontPx"])
 function lineAnchorRecord(a: LineAnchor): Record<string, unknown> {
 	const record: Record<string, unknown> = { line: a.line, top: round(a.top, 3), y: round(a.y, 2), key: a.key, width: a.width, fontPx: round(a.fontPx, 3) };
 	if (a.above !== undefined) record.above = a.above;
+	if (a.kept && a.kept.length > 0) record.kept = a.kept.map((e) => ({ line: e.line, top: round(e.top, 3), y: round(e.y, 2), key: e.key, width: e.width, fontPx: round(e.fontPx, 3), above: e.above }));
 	const extra = lineAnchorExtras.get(a);
-	if (extra) for (const k in extra) if (!LINE_ANCHOR_KEYS.has(k) && !(k === "above" && a.above !== undefined)) record[k] = extra[k];
+	if (extra) for (const k in extra) if (!LINE_ANCHOR_KEYS.has(k) && !(k === "above" && a.above !== undefined) && !(k === "kept" && record.kept !== undefined)) record[k] = extra[k];
 	return record;
+}
+
+/** A file's kept anchors when every entry is one this build reads in full (own parts, the hash, nothing else); else undefined. */
+function readKeptAnchors(v: unknown): KeptAnchor[] | undefined {
+	if (!Array.isArray(v) || v.length === 0 || v.length > KEPT_ANCHORS_MAX) return undefined;
+	const out: KeptAnchor[] = [];
+	for (const o of v) {
+		// An entry with kept anchors of its own is refused before it is read: no read nests.
+		if (o && typeof o === "object" && (o as Record<string, unknown>).kept !== undefined) return undefined;
+		const e = readLineAnchor(o);
+		if (!e || e.above === undefined || e.kept !== undefined || lineAnchorExtras.has(e)) return undefined;
+		out.push({ line: e.line, top: e.top, y: e.y, key: e.key, width: e.width, fontPx: e.fontPx, above: e.above });
+	}
+	return out;
 }
 
 /**
@@ -666,8 +682,11 @@ export function readLineAnchor(v: unknown): LineAnchor | undefined {
 	// The lines-above hash when it is one; any other value is kept as found and the anchor reads as one without it.
 	const above = num(o.above);
 	if (above !== undefined && Number.isInteger(above) && above >= 0 && above <= 0xffffffff) anchor.above = above;
+	// Kept anchors when every entry reads; any other value is kept as found and the anchor reads with none.
+	const kept = o.kept === undefined ? undefined : readKeptAnchors(o.kept);
+	if (kept) anchor.kept = kept;
 	let extra: Record<string, unknown> | null = null;
-	for (const k in o) if (!LINE_ANCHOR_KEYS.has(k) && !(k === "above" && anchor.above !== undefined)) (extra ??= {})[k] = o[k];
+	for (const k in o) if (!LINE_ANCHOR_KEYS.has(k) && !(k === "above" && anchor.above !== undefined) && !(k === "kept" && anchor.kept !== undefined)) (extra ??= {})[k] = o[k];
 	if (extra) lineAnchorExtras.set(anchor, extra);
 	return anchor;
 }

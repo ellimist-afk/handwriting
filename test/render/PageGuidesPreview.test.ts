@@ -1,23 +1,11 @@
+// Page guides during a pinch preview: painted the whole time; on paper none the box adds at most 0.25 ms a preview step and a plant reads over that, on lined paper it adds at most 0.25 ms a step to the mean of the two no-box arms.
 /**
- * PAGE GUIDES DURING A PINCH PREVIEW: not painted while the preview lives, painted again at the settle.
- *
- * The guides' box (InkOverlayPaperPinch.ts syncPageGuideBox) is the overlay's own, on the real note rig
- * (noteViewportCameraPage.ts, Infinite Canvas on). Measured before it was built: a painted guide box more than doubled
- * a held preview's raster at 10 to 15 percent; blanked under the previewing class it cost what no box costs. So:
- *
- * 1. PRESENCE (ordinary suite), on lined paper and on paper none: the box is up at rest; during a held pinch preview
- *    (read from the overlay, not from any class) its computed background is none and it carries its own previewing
- *    class; after the fingers lift and the note settles, it is the guides' gradient again. Under print media it is not
- *    shown. Paper none is the case the box's own class is for: the scroller's previewing class never comes on there.
- *
  * 2. COST (HW_PAPER_COST=1, a timing run, alone on the machine): on the held pinch preview of PaperPaintCost.test.ts
  *    (page deviceScaleFactor 2, lined paper, 30 steps, never lifted), main-thread Paint plus the renderer's RasterTask
  *    from the first mark to the end of the trace, median of N rounds per arm:
  *      absent   the box hidden by a test style (no box painted at all);
  *      present  the overlay's box, as shipped;
  *      painted  THE PLANT: a test style paints the box whatever class it carries (on lined paper, edge to edge).
- *    present / absent within 1.10 per gesture and paper; on paper none the plant must read over 1.10, or the rig
- *    cannot see the box and the run is void (on lined paper the plant's added ms is logged only, see the cost cells). A drift control (absent again, last) must agree with absent within 10 percent.
  *
  * Run: npx vitest run --config vitest.render.mts test/render/PageGuidesPreview.test.ts
  *      HW_PAPER_COST=1 for the cost cells; HW_GUIDES_N=<rounds> (default 5); HW_GUIDES_OUT=<file> writes every row.
@@ -34,6 +22,8 @@ let browser: Browser, viewportScript: string;
 
 const ROUNDS = Number(process.env.HW_GUIDES_N ?? 5);
 const STEPS = 30;
+/** The most the box may add to a held preview, ms per preview step, on both papers. */
+const STEP_MS = 0.25;
 const OUT = process.env.HW_GUIDES_OUT ?? "";
 const TRACE_CATEGORIES = "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.stack,disabled-by-default-devtools.timeline.frame,blink.user_timing,blink".split(",");
 const GESTURES = [{ name: "down", from: 0.15, to: 0.1 }, { name: "up", from: 0.1, to: 0.15 }] as const;
@@ -43,11 +33,13 @@ const PAPERS = [{ name: "lines", bodyClass: "handwriting-paper-lines" }, { name:
 type Paper = typeof PAPERS[number];
 type Arm = typeof ARMS[number];
 const ABSENT_CSS = ".handwriting-page-guides { display: none !important; }";
+/** The plant's one layer over the whole box, whatever lists the box's rules carry. */
+const WHOLE_BOX = "background-size: auto !important; background-position: 0 0 !important; background-repeat: repeat !important;";
 /** The plant: the guides' own gradient, painted whatever class the box carries (more specific than the quiet rule). */
-const PAINTED_CSS = "body .markdown-source-view .cm-scroller > .handwriting-page-guides { background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent calc(var(--handwriting-page-guide-pitch) - 1px), #777 calc(var(--handwriting-page-guide-pitch) - 1px), #777 var(--handwriting-page-guide-pitch)) !important; }";
+const PAINTED_CSS = `body .markdown-source-view .cm-scroller > .handwriting-page-guides { background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent calc(var(--handwriting-page-guide-pitch) - 1px), #777 calc(var(--handwriting-page-guide-pitch) - 1px), #777 var(--handwriting-page-guide-pitch)) !important; ${WHOLE_BOX} }`;
 /** The plant on lined paper: a gradient filling the whole box, the most a box can paint there. Its added ms is
  *  logged, not judged (see the cost cells): the paper's tile raster leaves it about 1 ms over a 26 ms preview. */
-const PAINTED_FULL_CSS = "body .markdown-source-view .cm-scroller > .handwriting-page-guides { background-image: linear-gradient(to bottom, rgba(119, 119, 119, 0.5), rgba(153, 153, 153, 0.5)) !important; }";
+const PAINTED_FULL_CSS = `body .markdown-source-view .cm-scroller > .handwriting-page-guides { background-image: linear-gradient(to bottom, rgba(119, 119, 119, 0.5), rgba(153, 153, 153, 0.5)) !important; ${WHOLE_BOX} }`;
 
 beforeAll(async () => {
 	const bv = await build({
@@ -86,10 +78,24 @@ const boxState = (page: Page, id: string) => page.evaluate(i => {
 	const s = document.querySelector(".cm-scroller") as HTMLElement;
 	const previewing = (window as any).viewportFixture.preview(i) as boolean;
 	const scrollerClass = s.classList.contains("handwriting-paper-previewing");
-	if (!b) return { present: false, image: "", display: "", pitch: "", previewing, scrollerClass, ownClass: false, scrollW: s.scrollWidth, scrollH: s.scrollHeight };
+	if (!b) return { present: false, image: "", display: "", pitch: "", lines: "", previewing, scrollerClass, ownClass: false, scrollW: s.scrollWidth, scrollH: s.scrollHeight };
 	const cs = getComputedStyle(b);
-	return { present: true, image: cs.backgroundImage, display: cs.display, pitch: b.style.getPropertyValue("--handwriting-page-guide-pitch"), previewing, scrollerClass, ownClass: b.classList.contains("handwriting-page-guides-previewing"), scrollW: s.scrollWidth, scrollH: s.scrollHeight };
+	return { present: true, image: cs.backgroundImage, display: cs.display, pitch: b.style.getPropertyValue("--handwriting-page-guide-pitch"), lines: b.style.getPropertyValue("--handwriting-page-guide-lines-position"), previewing, scrollerClass, ownClass: b.classList.contains("handwriting-page-guides-previewing"), scrollW: s.scrollWidth, scrollH: s.scrollHeight };
 }, id);
+/** Layers in a list: top-level commas plus one; 0 for an empty list. */
+function layerCount(s: string): number {
+	if (!s.trim()) return 0;
+	let depth = 0, n = 1;
+	for (const c of s) { if (c === "(") depth++; else if (c === ")") depth--; else if (c === "," && depth === 0) n++; }
+	return n;
+}
+/** One layer a line, no tile: the side lines, the top and a page end per page (the overlay's list less its top). */
+function expectLineLayers(st: { image: string; lines: string }, label: string) {
+	const pages = layerCount(st.lines) - 1;
+	expect(pages, `premise: the overlay wrote its line list ${label} ${st.lines}`).toBeGreaterThanOrEqual(1);
+	expect(layerCount(st.image), `${label}: one layer a line, the side lines, the top, a page end per page ${st.image}`).toBe(pages + 3);
+	expect(st.image, `${label}: no page-end tile`).not.toContain("conic-gradient");
+}
 
 function touch(page: Page) {
 	return (type: string, id: number, x: number, y: number, isPrimary: boolean) =>
@@ -100,7 +106,7 @@ function touch(page: Page) {
 }
 const settleFrame = (page: Page) => page.evaluate(() => new Promise<number>(r => requestAnimationFrame(t => r(t))));
 
-for (const paper of PAPERS) it(`page guides, paper ${paper.name}: up at rest on a canvas note, blank during a held pinch preview, back after the settle, never in print`, async () => {
+for (const paper of PAPERS) it(`page guides, paper ${paper.name}: up at rest on a canvas note, painted in the preview look during a held pinch preview, the rest look after the settle, never in print`, async () => {
 	const id = `guides-presence-${paper.name}`;
 	const { page, errors, committed } = await openRig(id, "", 0.15, paper);
 	try {
@@ -125,7 +131,8 @@ for (const paper of PAPERS) it(`page guides, paper ${paper.name}: up at rest on 
 		expect(during!.scrollerClass, `premise: the scroller's previewing class ${paper.bodyClass ? "comes on" : "never comes on with paper none"}`).toBe(!!paper.bodyClass);
 		expect(during!.present, "the box stays in the page during the preview").toBe(true);
 		expect(during!.ownClass, "during the preview the box carries its own previewing class").toBe(true);
-		expect(during!.image, "during the preview the box paints nothing").toBe("none");
+		expect(during!.image, "during the preview the box paints its side lines").toContain("repeating-linear-gradient");
+		expectLineLayers(during!, "during the preview, the preview look");
 		await send("pointerup", 701, 283, 250, true);
 		await send("pointerup", 702, 317, 250, false);
 		for (let i = 0; i < 20; i++) await settleFrame(page);
@@ -135,7 +142,8 @@ for (const paper of PAPERS) it(`page guides, paper ${paper.name}: up at rest on 
 		expect(after.previewing, "premise: the preview ended").toBe(false);
 		expect(after.ownClass, "after the settle the box's own class is off").toBe(false);
 		expect(after.present, "the box is up after the settle").toBe(true);
-		expect(after.image, "after the settle the box paints the guides again").toContain("repeating-linear-gradient");
+		expect(after.image, "after the settle the box paints the guides").toContain("repeating-linear-gradient");
+		expectLineLayers(after, "after the settle, the rest look");
 		await page.emulateMedia({ media: "print" });
 		const printed = await boxState(page, id);
 		expect(printed.display, "under print media the box is not shown").toBe("none");
@@ -197,12 +205,9 @@ async function previewArm(arm: Arm, g: typeof GESTURES[number], round: number, p
 
 for (const paper of PAPERS) for (const g of GESTURES) {
 	const key = `${paper.name}-${g.name}`;
-	// Paper none is the arm that proves the rig sees a painted box. On lined paper the paper's own tile raster is about
-	// 24 ms of a 26 ms preview and any box painted over the same tiles adds about 1 ms (a box filled edge to edge read
-	// 1.04 and 1.05 at aca997bc), so no plant can clear 1.10 there: the lines arm keeps present within 1.10 of absent,
-	// and its plant's added ms is logged, not judged.
+	// Paper none: plant reads over STEP_MS (the rig sees); lined: present minus the mean of both no-box arms, per present preview step, within STEP_MS, plant logged.
 	const seeing = paper.name === "none";
-	gated(`page guides cost nothing on a held pinch preview, paper ${paper.name}, ${g.from} -> ${g.to}: present within 1.10 of absent${seeing ? ", plant painted reads over" : ", plant logged"}`, async () => {
+	gated(`page guides on a held pinch preview, paper ${paper.name}, ${g.from} -> ${g.to}: ${seeing ? `present adds at most ${STEP_MS} ms a preview step to absent, plant painted reads over` : `present adds at most ${STEP_MS} ms a preview step to the mean of absent and absent-b, plant logged`}`, async () => {
 		const rows: Awaited<ReturnType<typeof previewArm>>[] = [];
 		try {
 			for (let r = 0; r < ROUNDS; r++) {
@@ -225,16 +230,22 @@ for (const paper of PAPERS) for (const g of GESTURES) {
 			expect(row.framesCaptured, `${label}: every preview step marked`).toBe(STEPS);
 			expect(row.previewSeen, `${label}: premise, the preview is up on at least 60 percent of the steps`).toBeGreaterThanOrEqual(Math.ceil(0.6 * STEPS));
 			expect(row.rest.present, `${label}: premise, the overlay's box is in the page`).toBe(true);
-			if (row.arm === "present") expect(row.paintedInPreview, `${label}: the box paints nothing during the preview`).toBe(0);
+			if (row.arm === "present") expect(row.paintedInPreview, `${label}: the box paints on every preview step`).toBe(row.previewSeen);
 			if (row.arm === "painted") expect(row.paintedInPreview, `${label}: premise, the plant paints the box during the preview`).toBeGreaterThan(0);
 		}
 		const med = (arm: Arm) => median(rows.filter(x => x.arm === arm).map(x => x.totalMs));
 		const absent = med("absent"), present = med("present"), painted = med("painted"), absentB = med("absent-b");
+		const steps = (arm: Arm) => median(rows.filter(x => x.arm === arm).map(x => x.previewSeen));
 		const ratio = present / absent, plant = painted / absent, drift = Math.abs(absentB - absent) / absent;
-		dump[`summary-${key}`] = { absent, present, painted, absentB, presentOverAbsent: ratio, paintedOverAbsent: plant, drift };
+		const presentStep = (present - absent) / steps("present"), plantStep = (painted - absent) / steps("painted");
+		const linedStep = (present - (absent + absentB) / 2) / steps("present");
+		dump[`summary-${key}`] = { absent, present, painted, absentB, presentOverAbsent: ratio, paintedOverAbsent: plant, drift, presentSteps: steps("present"), paintedSteps: steps("painted"), presentMsPerStep: presentStep, paintedMsPerStep: plantStep, presentMsPerStepOverMeanAbsent: linedStep };
 		console.log(`GUIDES-PREVIEW-SUMMARY ${key} absent=${r2(absent)} present=${r2(present)} painted=${r2(painted)} absent-b=${r2(absentB)} present/absent=${r2(ratio)} painted/absent=${r2(plant)} drift=${r2(drift)} plant-added-ms=${r2(painted - absent)} drift-ms=${r2(Math.abs(absentB - absent))}${seeing ? "" : " (plant logged, not judged)"}`);
+		console.debug(`GUIDES-PREVIEW-STEP ${key} present-ms-step=${r2(presentStep)} plant-ms-step=${r2(plantStep)} present-steps=${steps("present")} plant-steps=${steps("painted")} present-ms-step-mean-absent=${r2(linedStep)}`);
 		expect(drift, "drift: absent-b within 10 percent of absent, or the run drifted").toBeLessThanOrEqual(0.10);
-		if (seeing) expect(plant, "plant: a box painted in the preview reads over 1.10 of no box, or the rig is blind").toBeGreaterThan(1.10);
-		expect(ratio, "the guides' box adds nothing to a held preview: present within 1.10 of absent").toBeLessThanOrEqual(1.10);
+		if (seeing) {
+			expect(plantStep, `plant: a box painted in the preview adds over ${STEP_MS} ms a preview step to no box, or the rig is blind`).toBeGreaterThan(STEP_MS);
+			expect(presentStep, `the guides' box adds at most ${STEP_MS} ms a preview step to a held preview: present minus absent over the present arm's median preview steps`).toBeLessThanOrEqual(STEP_MS);
+		} else expect(linedStep, `the guides' box on lined paper adds at most ${STEP_MS} ms a preview step: present minus the mean of absent and absent-b over the present arm's median preview steps`).toBeLessThanOrEqual(STEP_MS);
 	}, 1_800_000);
 }

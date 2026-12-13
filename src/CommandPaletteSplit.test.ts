@@ -147,9 +147,10 @@ describe("the gated set: table and registration agree", () => {
 		// Fourteen after `pen-ink-toggle` and `pen-tools-cycle` both left the
 		// palette; fifteen with the toolbar and zoom bar on / off toggle (1.4.20),
 		// a new id, not the retired cycle; seventeen with the lasso's attach and
-		// detach (1.5.0). The exact count stops either retired command creeping
+		// detach (1.5.0); eighteen with Highlight selected PDF text (1.5.5). The exact count stops either retired command creeping
 		// back in.
-		expect(ALWAYS_COMMANDS).toHaveLength(17);
+		// Nineteen with pen-only-toggle.
+		expect(ALWAYS_COMMANDS).toHaveLength(19);
 	});
 });
 

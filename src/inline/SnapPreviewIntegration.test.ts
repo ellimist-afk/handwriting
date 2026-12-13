@@ -6,7 +6,7 @@ import { StrokeIndex } from "../ink/StrokeIndex";
 import { DEFAULT_PEN } from "../ink/PenStyle";
 import { getInkColorHex, setInkColorHex } from "../ink/InkColor";
 import { invertInkOp, type InkOp } from "./InkHistory";
-import type { InkStroke } from "../ink/Stroke";
+import { STROKE_GEN, type InkStroke } from "../ink/Stroke";
 
 const path = "snap-preview-note.md";
 const realShow = SnapPreviewCanvas.prototype.show;
@@ -68,6 +68,16 @@ it.each(["pointercancel","lostpointercapture",undefined])("%s also commits the s
  const r=rig(); vi.advanceTimersByTime(350); expect(shown).not.toBeNull(); const candidate=structuredClone(shown!);
  if(type===undefined) r.v.penUp(); else r.up(type);
  expect(r.ops.map(op=>op.type)).toEqual(["add","replace"]); expect(inlineInk.strokes(path).at(-1)!.points).toEqual(candidate.points);
+});
+it("a pen held past the dwell lands its shape as new ink: the landed shape and the step that put it there carry the ink generation", () => {
+ const r=rig(); vi.advanceTimersByTime(350); expect(shown, "premise: the shape shows before lift").not.toBeNull();
+ const candidate=structuredClone(shown!); r.up();
+ expect(r.ops.map(op=>op.type), "premise: the lift lands the shape over the freehand").toEqual(["add","replace"]);
+ const landed=inlineInk.strokes(path).at(-1)!;
+ expect(landed.points, "premise: the stroke that landed is the shape that showed").toEqual(candidate.points);
+ expect(landed.gen, "the landed shape").toBe(STROKE_GEN);
+ const step=r.ops[1] as Extract<InkOp,{type:"replace"}>;
+ expect(step.inserted.map(s=>s.gen), "the shape the step puts back on redo").toEqual([STROKE_GEN]);
 });
 it("a delayed timer cannot fit a shape at lift",()=>{const r=rig();r.up();vi.advanceTimersByTime(500);expect(shown).toBeNull();expect(r.ops.map(op=>op.type)).toEqual(["add"]);});
 it("a pressure dip after the shape shows is not ink: the stroke stays whole and the lift commits the shape",()=>{

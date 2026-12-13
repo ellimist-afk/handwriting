@@ -1,5 +1,5 @@
 import { pressureSensitivityEnabled } from "./PenStyle";
-import { InkPoint, InkStroke, InkTool, computeBBox, newStrokeId } from "./Stroke";
+import { InkPoint, InkStroke, InkTool, STROKE_GEN, computeBBox, newStrokeId } from "./Stroke";
 import type { StrokeWidthMode, PressureProfile } from "./StrokeWidth";
 
 /**
@@ -43,6 +43,10 @@ const RELEASE_MIN_TRAVEL = 3;
  * - a real lift-and-hop on the Surface holds no light sample at all.
  */
 export const RELEASE_MAX_MS = 50;
+/** A light landing is cut at the commit only if it spans at most this long, first sample to last one cut. */
+const LIGHT_START_MAX_MS = 50;
+/** A light landing is cut at the commit only if the rest of the stroke has at least this median pressure. */
+const LIGHT_START_REST_MEDIAN = 0.25;
 
 /**
  * Coarse-grid smoothing. Some pens report positions in whole device pixels:
@@ -276,7 +280,8 @@ export class StrokeBuilder {
 	 * Finalize inline pen input after removing proven release travel.
 	 *
 	 * Only a light ending with no recovery is cut off, so a contact is one
-	 * stroke. The inline and slides surfaces and the website demo's pen use
+	 * stroke; a short light landing before firm pressure is cut too (lightStartCut).
+	 * The inline and slides surfaces and the website demo's pen use
 	 * it; the other surfaces use finish(), so this hardware correction cannot
 	 * alter canvas behavior.
 	 */
@@ -290,6 +295,12 @@ export class StrokeBuilder {
 			.map((points) => this.buildStroke(points, createdAt))
 			.filter((stroke): stroke is InkStroke => stroke !== undefined);
 		return result;
+	}
+
+	/** Read-only pause snapshot of what finish() would give now; the surfaces that lift through finish() fit this one. */
+	snapshot(): InkStroke[] {
+		const stroke = this.buildStroke(this.points.map(point => ({ ...point })), this.startedAt, "snap-preview");
+		return stroke ? [stroke] : [];
 	}
 
 	/** Read-only pause snapshot, with exactly the release filter used at lift. */
@@ -326,15 +337,17 @@ export class StrokeBuilder {
 			// Every new stroke, taps, mouse, finger and highlighter ink included, carries the pressure setting the wet
 			// layer drew it under, read at lift, so it paints, caches and exports under that setting for good.
 			pressureSensitivity: pressureSensitivityEnabled() ? "on" : "off",
+			// Every new stroke carries the ink generation.
+			gen: STROKE_GEN,
 		};
 	}
 
 	private releaseFilteredPointGroups(): InkPoint[][] {
 		if (this.points.length === 0) return [];
 		const groups: InkPoint[][] = [];
-		let groupStart = 0;
+		let groupStart = this.lightStartCut();
 		let confidentContactSeen = false;
-		let i = 0;
+		let i = groupStart;
 
 		while (i < this.points.length) {
 			const arrival = this.releasePressure(i);
@@ -388,6 +401,17 @@ export class StrokeBuilder {
 
 		if (groupStart < this.points.length) groups.push(this.points.slice(groupStart));
 		return groups.filter((points) => points.length > 0);
+	}
+
+	/** The first point the commit keeps: past a light landing that ends at the first confident point, else 0. */
+	private lightStartCut(): number {
+		const cut = this.points.findIndex((_, i) => this.releasePressure(i) >= CONFIDENT_CONTACT_PRESSURE);
+		if (cut <= 0) return 0;
+		if (this.points[cut - 1]!.t - this.points[0]!.t > LIGHT_START_MAX_MS) return 0;
+		const rest = this.points.slice(cut).map((_, k) => this.releasePressure(cut + k)).sort((a, b) => a - b);
+		const mid = rest.length >> 1;
+		const median = rest.length % 2 === 1 ? rest[mid]! : (rest[mid - 1]! + rest[mid]!) / 2;
+		return median >= LIGHT_START_REST_MEDIAN ? cut : 0;
 	}
 
 	private releasePressure(i: number): number {

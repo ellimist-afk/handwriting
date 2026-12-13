@@ -33,7 +33,7 @@ Here's a demonstration of some of the features: https://youtu.be/uWcOWixkxEk
 
 ### write on pdfs
 
-* pdfs: annotate anywhere, export the pdf with ink; snip with lasso
+* pdfs: annotate anywhere, export the pdf with ink; snip with lasso; copy or highlight pdf text
 
 ### features
 
@@ -49,6 +49,7 @@ Here's a demonstration of some of the features: https://youtu.be/uWcOWixkxEk
 * pinch to zoom (pdfs always; notes with Infinite canvas on)
 * lined, grid, and dotted paper background per note or global toggle
 * export/flatten ink as svg or pdf
+* page guides on infinite canvas notes
 * snip selections out of pdfs as pngs
 * ink works in embeds
 * handwriting to shape snap; resize and rotate, ten shapes
@@ -123,7 +124,7 @@ tap the pen, highlighter, or eraser again while it is selected to open its contr
 
 ### keyboard button
 
-the keyboard button disables pen input so a tap can place the caret and open the on-screen keyboard. this may be useful for viewing pdfs. tap it again to get the pen back. `Handwriting: Pen on / off` does the same from the command palette.
+the keyboard button disables pen input so a tap can place the caret and open the on-screen keyboard. this may be useful for viewing pdfs. tap it again to get the pen back. `Handwriting: Keyboard on / off` does the same from the command palette.
 
 ![keyboard button on](docs/assets/keyboard.gif)
 
@@ -147,13 +148,15 @@ with infinite canvas on you can zoom out and keep writing past the edge of the n
 
 ![infinite canvas: zooming out to 20%, then Fit](docs/assets/canvas.gif)
 
+turn on **Page guides** in Handwriting settings to see faint lines where each page ends on an infinite canvas note. these won't show up in exports. default off.
+
 ### mouse input
 
 to write with your mouse, run `Handwriting: Mouse on / off`.
 
 ### extra commands for hotkeys
 
-enable Extra commands for hotkeys in Handwriting settings (near bottom of page) to add these commands to the command palette:
+enable Extra commands for hotkeys in Handwriting settings (under Commands) to add these commands to the command palette:
 
 * `Handwriting: Ink color: next`
 * `Handwriting: Pen color: next`
@@ -208,7 +211,7 @@ tap insert space, press on a line and drag down. everything below the line follo
 
 ### boox and e-ink users
 
-if you're having latency issues on a Boox device, try turning on Boox mode in Handwriting's settings near the bottom of the menu. it might help a little.
+if you're having latency issues on a Boox device, try turning on Boox mode in Handwriting's settings under Pen. it might help a little.
 
 every redraw costs on e-ink, so it turns off smoothing, the pen reticle and animations, and sizes prediction for e-ink delay. your old settings come back when you turn it off.
 
@@ -218,7 +221,9 @@ you can annotate pdfs. same toolbar. same tools
 
 ![writing in the margin of a pdf page, then highlighting a phrase](docs/assets/pdf.gif)
 
-* `Handwriting: Export ink as SVG (drawing only)` and `Handwriting: Export ink as PDF (drawing only)` export the drawing by itself, cropped to the ink, with no background
+select text on a pdf and a small bar pops up with Copy and Highlight. Highlight puts a highlighter stroke over each line you selected.
+
+* `Handwriting: Export ink as an SVG (handwriting only)` and `Handwriting: Export ink as a PDF (handwriting only)` export your handwriting by itself, cropped to the ink
 * `Handwriting: Flatten ink into a copy of this PDF` draws the ink into a copy of the pdf so anyone can open it
 
 ![flattening a pdf: the copy opens in a new tab with the ink drawn in](docs/assets/pdf-flattened.gif)
@@ -239,14 +244,19 @@ you can also use the native Obsidian Export to PDF command. the page is shrunk t
 
 ### ink color
 
-two settings in Settings > Handwriting decide how ink looks against the background.
+different vaults have different themes. white ink is harder to see on white themes, black ink is harder to see on dark themes. these settings help with this issue.
 
-* **Ink color on PDFs** darkens or lightens your ink, or leaves it alone. default is darken.
-* **Ink color when exporting** keeps pen ink readable in exports, prints and snips. default is automatic.
+* **Ink color in notes and PDFs** shows black ink as white on dark backgrounds, and white ink as black on light ones, in notes and pdfs. setting this to default keeps your original colors.
+* **Ink color in flattened PDFs** does the same when you flatten ink into a pdf. default is darken for light pages.
+* **Ink color in exports** does the same in exports, prints and snips. default is automatic.
 
 ### resetting a note
 
 `Handwriting: Delete all ink on this note` and `Handwriting: Delete all ink on this PDF` are in the command palette. running these commands will still save a copy of your ink and also you can undo the action with ctrl+z
+
+![Recover ink: Restore](docs/assets/recover.gif)
+
+![Recover ink: New note](docs/assets/recover-new-note.gif)
 
 ---
 

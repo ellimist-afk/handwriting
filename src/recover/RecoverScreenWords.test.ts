@@ -92,8 +92,8 @@ function screen(): Record<string, string | null> {
 }
 
 const WANTED: Record<string, string | null> = {
-	"command name": "Recover ink",
-	"command registered under the old id with that name": "Recover ink",
+	"command name": "Ink recovery window (recover lost ink)",
+	"command registered under the old id with that name": "Ink recovery window (recover lost ink)",
 	"empty list": "There is no ink to recover.",
 	"put-back button": "Restore",
 	"the question's yes button": "Restore",

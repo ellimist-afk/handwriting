@@ -338,6 +338,8 @@ export interface SlidesInkHost {
 	scheduleSidecar(sidecarId: string, page: PageData): void;
 	/** Includes queued, in-flight, and failed writes awaiting retry. */
 	hasQueuedSidecar?(sidecarId: string): boolean;
+	/** Whether the sidecar's live file is there, by the load's own file resolution; reads no bytes. */
+	sidecarThere?(sidecarId: string): Promise<boolean>;
 	/** Writes the -outgoing / -incoming pair before a reload takes another device's file (PageStore's, surface "slides"). `again`: the same reload's second pair step. */
 	prepareExternalAdoption?(sidecarId: string, outgoing: PageData, again?: boolean): Promise<ExternalAdoptionPrep>;
 	/** The prepared file becomes the baseline the next save is measured against. */

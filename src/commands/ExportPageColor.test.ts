@@ -3,7 +3,7 @@
  * matching Obsidian's theme at the moment of each export.
  *
  * Two exports paint a page of their own, and only those two answer to it:
- * "Export ink as PDF (drawing only)" and "Snip the selection to an image" on a
+ * "Export ink as a PDF (handwriting only)" and "Snip the selection to an image" on a
  * note. Dark puts one #1e1e1e rectangle under the whole PDF page, first, and
  * fills the note snip with the same colour; in both the ink is made readable on
  * that page, or left as drawn under "Keep original colors". White, and any
@@ -146,7 +146,7 @@ function inTheme(dark: boolean): { reads: number; set(dark: boolean): void } {
 	return theme;
 }
 
-/** The PDF "Export ink as PDF (drawing only)" hands the vault, as text. */
+/** The PDF "Export ink as a PDF (handwriting only)" hands the vault, as text. */
 async function exportPdf(settings: Settings, strokes: readonly InkStroke[]): Promise<{ text: string; sha: string }> {
 	const { commands, written } = pluginWith(settings, strokes);
 	const command = commands.get("export-ink-pdf");
@@ -266,7 +266,7 @@ afterEach(() => {
 	resetInkTheme();
 });
 
-describe("Export ink as PDF (drawing only), on a dark page", () => {
+describe("Export ink as a PDF (handwriting only), on a dark page", () => {
 	it("paints one #1e1e1e rectangle over the whole page before anything else", async () => {
 		const { text } = await exportPdf({ exportPage: "dark" }, SMALL);
 		expect(page(text).unit, "premise: a page inside the size limit").toBe(1);
@@ -314,7 +314,7 @@ describe("Snip the selection to an image, on a note, on a dark page", () => {
 	});
 });
 
-describe("White, and a missing or unknown value, write what the writer wrote before the setting", () => {
+describe("White, and in a light app a missing or unknown value (Automatic), write what the writer wrote before the setting", () => {
 	for (const [label, settings] of [
 		["white", { exportPage: "white" }],
 		["missing", {}],
@@ -345,13 +345,18 @@ describe("Dark writes its pinned bytes", () => {
 	}
 });
 
-describe("Match theme: each export takes the page of Obsidian's theme at that moment", () => {
+describe("Automatic: each export takes the page of Obsidian's theme at that moment", () => {
 	for (const name of Object.keys(NOTES) as (keyof typeof NOTES)[]) {
 		it(`in a dark theme, the ${name} note's PDF is Dark's bytes`, async () => {
 			inTheme(true);
 			const dark = await exportPdf({ exportPage: "dark" }, NOTES[name]);
 			expect(dark.sha, "premise: Dark writes its pinned bytes in a dark theme too").toBe(DARK_SHA[name]);
 			expect((await exportPdf({ exportPage: "theme" }, NOTES[name])).sha).toBe(dark.sha);
+		});
+
+		it(`in a dark theme, the ${name} note's PDF with no value for the row is Dark's bytes`, async () => {
+			inTheme(true);
+			expect((await exportPdf({}, NOTES[name])).sha).toBe(DARK_SHA[name]);
 		});
 
 		it(`in a light theme, the ${name} note's PDF is White's bytes`, async () => {
@@ -430,33 +435,33 @@ describe("the export page setting", () => {
 	}
 	type Row = { name?: string; desc?: string; heading?: string; items?: Row[]; control?: { type: string; key: string; options?: Record<string, string> } };
 
-	it("is a White, Dark or Match theme dropdown in the Export group, white by default, and anything unknown reads white", () => {
-		expect(DEFAULT_SETTINGS.exportPage, "the default is white").toBe("white");
+	it("is a White, Dark or Automatic dropdown in the Files group, Automatic by default, and anything unknown reads Automatic", () => {
+		expect("exportPage" in DEFAULT_SETTINGS, "no value until the user picks").toBe(false);
 		const t = tab({});
-		const exportGroup = t.getSettingDefinitions().find((row) => row.heading === "Export");
-		expect(exportGroup, "premise: an Export group").toBeDefined();
+		const exportGroup = t.getSettingDefinitions().find((row) => row.heading === "Files");
+		expect(exportGroup, "premise: a Files group").toBeDefined();
 		const row = exportGroup!.items!.find((item) => item.control?.key === "exportPage");
-		expect(row, "the Export group has the page row").toBeDefined();
+		expect(row, "the Files group has the page row").toBeDefined();
 		expect(row!.control).toEqual({
-			type: "dropdown", key: "exportPage", options: { white: "White", dark: "Dark", theme: "Match theme" },
+			type: "dropdown", key: "exportPage", options: { white: "White", dark: "Dark", theme: "Automatic" },
 		});
-		expect(row!.name).toBe("Page color when exporting");
+		expect(row!.name).toBe("Color of page background in exports");
 
-		expect(t.getControlValue("exportPage"), "missing reads white").toBe("white");
+		expect(t.getControlValue("exportPage"), "missing reads Automatic").toBe("theme");
 		t.setControlValue("exportPage", "dark");
 		expect(t.plugin.settings.exportPage).toBe("dark");
 		expect(t.getControlValue("exportPage")).toBe("dark");
 		t.setControlValue("exportPage", "purple");
-		expect(t.plugin.settings.exportPage, "an unknown choice is stored as white").toBe("white");
-		expect(tab({ exportPage: "purple" }).getControlValue("exportPage"), "a stored unknown value reads white").toBe("white");
+		expect(t.plugin.settings.exportPage, "an unknown choice is stored as Automatic").toBe("theme");
+		expect(tab({ exportPage: "purple" }).getControlValue("exportPage"), "a stored unknown value reads Automatic").toBe("theme");
 	});
 
-	it("stores Match theme as its own value and shows it back", () => {
+	it("stores Automatic as its own value and shows it back", () => {
 		const t = tab({});
 		t.setControlValue("exportPage", "theme");
 		expect(t.plugin.settings.exportPage).toBe("theme");
 		expect(t.getControlValue("exportPage")).toBe("theme");
-		expect(tab({ exportPage: "theme" }).getControlValue("exportPage"), "a stored Match theme reads back").toBe("theme");
+		expect(tab({ exportPage: "theme" }).getControlValue("exportPage"), "a stored Automatic reads back").toBe("theme");
 	});
 });
 
@@ -625,7 +630,7 @@ describe("Obsidian's Export to PDF of a note, on the desktop", () => {
 		expect(light).toEqual(out(true));
 	});
 
-	it("Match theme: a dark app gives Dark's print page, a light app White's", () => {
+	it("Automatic: a dark app gives Dark's print page, a light app White's", () => {
 		inTheme(true);
 		const dark = exportedWith({ exportPage: "dark" });
 		const match = exportedWith({ exportPage: "theme" });
@@ -694,7 +699,7 @@ describe("Obsidian's Export to PDF of a note, on the desktop", () => {
 		["unknown", { exportPage: "purple" }],
 		["not a string", { exportPage: 1 }],
 	] as const) {
-		it(`${label}: the print page is left as Obsidian made it and the ink is made readable on white`, () => {
+		it(`${label}, in a light app: the print page is left as Obsidian made it and the ink is made readable on white`, () => {
 			const w = exportedWith(settings);
 			expect(w.classes()).toEqual(["is-popout-window", "theme-light"]);
 			expect(w.htmlClasses(), "html untouched").toEqual([]);

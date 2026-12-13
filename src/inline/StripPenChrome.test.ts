@@ -337,6 +337,10 @@ const FOCUS_ALLOWED: Readonly<Record<string, Exemption>> = {
 		max: 1,
 		why: "the Replace question window focusing its Cancel button on open, as Delete all's does. A question window's button, not an ink surface: no pen gesture, nothing stripped a native focus this restores",
 	},
+	"/src/settings/AutoSvgCopyAsk.ts": {
+		max: 1,
+		why: "the svg copy question window focusing its Cancel button on open, as Delete all's and Replace's do. A question window's button, not an ink surface: no pen gesture, nothing stripped a native focus this restores",
+	},
 	"/src/slides/SlidesPenGuards.ts": {
 		max: 1,
 		why: "the slides surface focusing REVEAL'S OWN DECK WRAPPER before it claims a pen contact, never an ink surface and never the editor. Reveal is embedded with keyboardCondition:\"focused\" and focuses itself off the same pointerdown (S4); doing it first, in the capture phase, is what keeps the focus/blur cycle from straddling the start of a stroke. Nothing here strips a native focus, so there is nothing for stripPenFocus to restore",
@@ -344,6 +348,10 @@ const FOCUS_ALLOWED: Readonly<Record<string, Exemption>> = {
 	"/src/inline/FoldOrderControl.ts": {
 		max: 2,
 		why: "a settings list keeping focus on the drag handle the user is holding. One after ArrowUp/ArrowDown moved that row and took its grip with it, without which the second arrow press goes nowhere; one on pointerdown, because the drag preventDefaults the gesture (a finger would scroll the pane, a mouse would select the row's text) and that is what stops the grip taking focus by itself, leaving drag-then-arrow dead. A settings tab, not an ink surface: no pen gesture, no PointerRouter, nothing stripped a native focus these could be restoring",
+	},
+	"/src/settings/SettingsPictures.ts": {
+		max: 1,
+		why: "a settings picture's radio group (Paper background's tiles, Toolbar placement's spots) moving focus to the button an arrow, Home or End key just picked, inside that one group, so the next key press starts from the new pick. Radio-group keyboard navigation in a settings tab, as NotePaper.ts's pattern buttons and FoldOrderControl.ts's handle: not an ink surface, no pen gesture, no PointerRouter, nothing stripped a native focus this could be restoring",
 	},
 };
 

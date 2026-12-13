@@ -4246,10 +4246,14 @@ describe("normalizeFoldOrder: a saved order made safe", () => {
 		expect(normalizeFoldOrder(mine)).toEqual(mine);
 	});
 
+	// An order saved without pen only (every order before it was a row) reads with pen only first, which is the
+	// list's bottom row; so each order below starts with it.
+	const PEN_ONLY = "handwriting:pen-only-toggle";
+
 	it("drops an id this build does not know", () => {
 		const got = normalizeFoldOrder(["handwriting:from-the-future", "editor:redo"]);
 		expect(got).not.toContain("handwriting:from-the-future");
-		expect(got[0]).toBe("editor:redo");
+		expect(got.slice(0, 2)).toEqual([PEN_ONLY, "editor:redo"]);
 	});
 
 	// A repeat would demote nothing the second time and silently shorten the
@@ -4257,18 +4261,18 @@ describe("normalizeFoldOrder: a saved order made safe", () => {
 	it("drops a duplicate, keeping the first", () => {
 		const got = normalizeFoldOrder(["editor:redo", "editor:redo"]);
 		expect(got.filter((id) => id === "editor:redo")).toHaveLength(1);
-		expect(got[0]).toBe("editor:redo");
+		expect(got.slice(0, 2)).toEqual([PEN_ONLY, "editor:redo"]);
 	});
 
 	// Without this a file written by a build with fewer foldable buttons
 	// would leave the new ones unfoldable and the row would simply overflow.
-	it("appends every missing id, in default order", () => {
+	it("puts a missing pen only first and appends every other missing id, in default order", () => {
 		const got = normalizeFoldOrder(["handwriting:inline-tool-space"]);
-		expect(got[0]).toBe("handwriting:inline-tool-space");
+		expect(got.slice(0, 2)).toEqual([PEN_ONLY, "handwriting:inline-tool-space"]);
 		expect([...got].sort()).toEqual([...DEFAULT_FOLD_ORDER].sort());
-		const rest = got.slice(1);
+		const rest = got.slice(2);
 		const expectedRest = DEFAULT_FOLD_ORDER.filter(
-			(id) => id !== "handwriting:inline-tool-space"
+			(id) => id !== "handwriting:inline-tool-space" && id !== PEN_ONLY
 		);
 		expect(rest).toEqual(expectedRest);
 	});
@@ -4279,7 +4283,7 @@ describe("normalizeFoldOrder: a saved order made safe", () => {
 	it("drops an id that is not allowed to fold at all", () => {
 		const got = normalizeFoldOrder(["handwriting:inline-tool-pen", "editor:redo"]);
 		expect(got).not.toContain("handwriting:inline-tool-pen");
-		expect(got).toEqual(["editor:redo", ...DEFAULT_FOLD_ORDER.filter((id) => id !== "editor:redo")]);
+		expect(got).toEqual([PEN_ONLY, "editor:redo", ...DEFAULT_FOLD_ORDER.filter((id) => id !== "editor:redo" && id !== PEN_ONLY)]);
 	});
 
 	it("answers the default for anything that is not a usable array", () => {

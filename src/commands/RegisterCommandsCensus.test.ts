@@ -62,11 +62,13 @@ const IDS_COLOR_OFF_DEV_OFF = [
 	"paper-cycle",
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
+	"pen-only-toggle",
 	"export-ink-svg",
 	"export-ink-pdf",
 	"flatten-pdf-ink",
 	"snip-pdf-selection",
 	"delete-all-pdf-ink",
+	"highlight-pdf-text-selection",
 	"delete-selected-ink",
 	"copy-selected-ink",
 	"cut-selected-ink",
@@ -74,7 +76,6 @@ const IDS_COLOR_OFF_DEV_OFF = [
 	"attach-ink-to-text",
 	"detach-ink",
 	"delete-all-ink",
-	"check-split-ink",
 	"inline-tool-highlighter",
 	"copy-inline-pen-trace",
 	"copy-inline-pen-trace-json",
@@ -94,11 +95,13 @@ const IDS_COLOR_OFF_DEV_ON = [
 	"paper-cycle",
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
+	"pen-only-toggle",
 	"export-ink-svg",
 	"export-ink-pdf",
 	"flatten-pdf-ink",
 	"snip-pdf-selection",
 	"delete-all-pdf-ink",
+	"highlight-pdf-text-selection",
 	"delete-selected-ink",
 	"copy-selected-ink",
 	"cut-selected-ink",
@@ -143,6 +146,7 @@ const IDS_COLOR_ON_DEV_OFF = [
 	"paper-cycle",
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
+	"pen-only-toggle",
 	"inline-tool-eraser",
 	"inline-tool-lasso",
 	"inline-tool-space",
@@ -188,6 +192,7 @@ const IDS_COLOR_ON_DEV_OFF = [
 	"flatten-pdf-ink",
 	"snip-pdf-selection",
 	"delete-all-pdf-ink",
+	"highlight-pdf-text-selection",
 	"delete-selected-ink",
 	"copy-selected-ink",
 	"cut-selected-ink",
@@ -195,7 +200,6 @@ const IDS_COLOR_ON_DEV_OFF = [
 	"attach-ink-to-text",
 	"detach-ink",
 	"delete-all-ink",
-	"check-split-ink",
 	"ink-color-cycle",
 	"highlighter-color-cycle",
 	"pen-color-cycle",
@@ -218,6 +222,7 @@ const IDS_COLOR_ON_DEV_ON = [
 	"paper-cycle",
 	"canvas-note-override-cycle",
 	"toolbar-zoom-bar-toggle",
+	"pen-only-toggle",
 	"inline-tool-eraser",
 	"inline-tool-lasso",
 	"inline-tool-space",
@@ -263,6 +268,7 @@ const IDS_COLOR_ON_DEV_ON = [
 	"flatten-pdf-ink",
 	"snip-pdf-selection",
 	"delete-all-pdf-ink",
+	"highlight-pdf-text-selection",
 	"delete-selected-ink",
 	"copy-selected-ink",
 	"cut-selected-ink",
@@ -298,19 +304,19 @@ const IDS_COLOR_ON_DEV_ON = [
 ];
 
 describe("the command ids registerCommands registers, in order", () => {
-	it("colorSizeCommands off, devDiagnostics off: 26 ids", () => {
+	it("colorSizeCommands off, devDiagnostics off: 30 ids", () => {
 		expect(registeredIds(false, false)).toEqual(IDS_COLOR_OFF_DEV_OFF);
 	});
 
-	it("colorSizeCommands off, devDiagnostics on: 43 ids", () => {
+	it("colorSizeCommands off, devDiagnostics on: 48 ids", () => {
 		expect(registeredIds(false, true)).toEqual(IDS_COLOR_OFF_DEV_ON);
 	});
 
-	it("colorSizeCommands on, devDiagnostics off: 69 ids", () => {
+	it("colorSizeCommands on, devDiagnostics off: 73 ids", () => {
 		expect(registeredIds(true, false)).toEqual(IDS_COLOR_ON_DEV_OFF);
 	});
 
-	it("colorSizeCommands on, devDiagnostics on: 86 ids", () => {
+	it("colorSizeCommands on, devDiagnostics on: 91 ids", () => {
 		expect(registeredIds(true, true)).toEqual(IDS_COLOR_ON_DEV_ON);
 	});
 });

@@ -96,7 +96,7 @@ describe("device-local Pen side button setting", () => {
 		const rendered = await paintRow(row);
 		expect(rendered.value).toBe(android ? "erase" : "lasso");
 		expect(rendered.options).toEqual({ lasso: "Lasso select", erase: "Hold to erase" });
-		expect(row.desc).toContain("mouse right button");
+		expect(row.desc).toContain("Choose what a held pen side button does on screen contact. This device only.");
 	});
 
 	it.each([true, false])("row flips next contact and survives reload without syncing, Android=%s", async android => {
@@ -135,7 +135,7 @@ describe("device-local Pen side button setting", () => {
 		const { row } = settingRow();
 		expect(row.name).toBe("Pen side button");
 		expect(row.desc).toBe(
-			"Switch pen and eraser with a side button click while the pen hovers. Remembered on this device.",
+			"Quickly toggle pen and eraser with a side button click while the pen hovers. This device only.",
 		);
 		const rendered = await paintToggle(row);
 		expect(rendered.value).toBe(true);
@@ -176,18 +176,17 @@ describe("device-local Pen side button setting", () => {
 		Platform.isAndroidApp = false;
 		bootPolicy(false, new Map());
 		const { row } = settingRow();
-		expect(row.desc).toContain("mouse right button");
+		expect(row.desc).toContain("Choose what a held pen side button does on screen contact. This device only.");
 		const rendered = await paintRow(row);
 		expect(rendered.options).toEqual({ lasso: "Lasso select", erase: "Hold to erase" });
 	});
 
-	it("not Android: the row text is unchanged, word for word", () => {
+	it("not Android: the row text, word for word", () => {
 		Platform.isAndroidApp = false;
 		bootPolicy(false, new Map());
 		const { row } = settingRow();
 		expect(row.desc).toBe(
-			"Choose what a held pen side button does on contact. The mouse right button follows this choice. " +
-			"Remembered on this device.",
+			"Choose what a held pen side button does on screen contact. This device only.",
 		);
 	});
 });

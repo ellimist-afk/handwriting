@@ -66,7 +66,7 @@ import { installKeys } from "./InkOverlayKeys";
 import { installZoomApi } from "./InkOverlayZoomApi";
 import { installPinch } from "./InkOverlayPinch";
 import { installLineAnchors } from "./InkOverlayLineAnchors";
-import { attachTargetExtension, attachedStrokeAtTap, narrowedTo, selectionChips, toggleAttach } from "./AttachDecoration";
+import { armWordTint, attachTargetExtension, attachedStrokeAtTap, narrowedTo, selectionChips, toggleAttach } from "./AttachDecoration";
 import { isOpaqueAttachment } from "./InkAttachments";
 import { installReload } from "./InkOverlayReload";
 import { installGestureEnd } from "./InkOverlayGestureEnd";
@@ -79,6 +79,7 @@ import { installPenSupport } from "./InkOverlayPenSupport";
 import { installPenPath, keepCameraBeforePenDown, selectionTouchAfterSettle } from "./InkOverlayPenPath";
 import { holdKeyboardForEveryPen } from "./InlineFocus";
 import { penInkEnabled } from "./PenInk";
+import { penHardwareEverSeen } from "./PenToolsMode";
 import { installInkOverlayCamera } from "./InkOverlayCamera";
 import { installInkOverlayRepaint } from "./InkOverlayRepaint";
 import {
@@ -252,6 +253,7 @@ export {
 	armMouseInkQuietlyEverywhere,
 	repaintAllInkOverlays,
 	paperCssChangeAll,
+	columnCssChangeAll,
 	copyInlineInkMetrics,
 	inkExternallyReloaded,
 	inlineReloadBindings,
@@ -425,6 +427,8 @@ export class InkOverlayPlugin {
 	shownSteps: { step: number; bound: number | null }[] = Array.from({ length: 16 }, () => ({ step: 0, bound: null }));
 	/** shownMoves at the last whole committed paint that drew (by path, extent copy or stand-in copy); a layer copy taken as the stand-in carries it. */
 	paintedShownMoves = -1;
+	/** The store generation the committed layers picture, set by a paint that leaves nothing owed; -1 while a drag paints without its strokes. */
+	paintedGeneration = -1;
 	/**
 	 * The note's whole ink drawn once below 100 percent (within extentRasterFits), on the committed raster's device grid: origin
 	 * `kx, ky` device px from the camera `cam0` it was built at, drawn at the camera `at`, covering the world rect `world`. Valid
@@ -508,10 +512,13 @@ export class InkOverlayPlugin {
 	 * editor so the caret lands as today. A pen's compatibility mousedown never does: the pen's own paths decide.
 	 * Nor does a mouse while mouse ink is armed, which is a pen here and reaches penDown instead.
 	 */
-	handleEditorMouseDown(_event: MouseEvent): boolean {
+	handleEditorMouseDown(event: MouseEvent): boolean {
 		const pointerType = this.editorPointerType;
 		this.editorPointerType = null;
-		if (pointerType === "mouse" && !mouseInkEnabled()) this.dissolveSelection();
+		const mouse = pointerType === "mouse" && !mouseInkEnabled();
+		if (mouse) this.dissolveSelection();
+		// A mouse double-click's word tints its attached ink (armWordTint); any other press does not.
+		armWordTint(this, mouse && event.detail === 2);
 		return false;
 	}
 
@@ -1288,7 +1295,7 @@ export class InkOverlayPlugin {
 	constructor(view: EditorView) {
 		this.view = view;
 		instances.add(this);
-		this.releasePenHold = holdKeyboardForEveryPen(view,() => (this.destroyed ? "overlay gone" : Platform.isMobileApp ? "mobile app" : !enabled ? "inline ink off" : penInkEnabled() ? null : "pen ink off"));
+		this.releasePenHold = holdKeyboardForEveryPen(view,() => (this.destroyed ? "overlay gone" : Platform.isMobileApp && (this.container === null || !penHardwareEverSeen() || !this.penToolsWanted()) ? "mobile app" : !enabled ? "inline ink off" : penInkEnabled() ? null : "pen ink off"), Platform.isMobileApp);
 		if (enabled) this.mount();
 	}
 
@@ -1825,7 +1832,7 @@ export function inkOverlayExtension(): Extension {
 		Prec.highest(EditorView.scrollHandler.of(consumeViewportScroll)),
 		inlineSelectionKeyHandlers,
 		inkOverlayPlugin,
-		inkHistorySupport(),
+		inkHistorySupport((view) => { const overlay = view.plugin(inkOverlayPlugin); return overlay ? { surface: overlay, strokes: (p: string) => inlineInk.strokes(p), correction: (s: InkStroke) => { const g = overlay.lineAnchors.follow.offsetOf(s.id); return { dx: g ? g.dx : 0, dy: overlay.lineAnchorDy(s) }; } } : null; }),
 		attachTargetExtension(),
 	];
 }

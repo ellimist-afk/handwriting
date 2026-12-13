@@ -9,6 +9,7 @@ import { describeEl } from "./PenHitProbe";
 import { DIAG_OFF_NOTE, diagnosticsEnabled, diagnosticsEpoch } from "../diag/DiagSwitch";
 import { analyzePointerDeliveryTrace, PointerDeliveryAnalysis, PointerTraceMeta, PointerTraceRole } from "./PointerDeliveryTrace";
 import { captureUndoTrace, clearUndoTrace } from "../diag/UndoHistoryTrace";
+import { traceNoteScale } from "../diag/TraceNoteScale";
 import type { InlinePenRouter } from "./InlinePenRouter";
 
 // ---- lifecycle trace -------------------------------------------------------
@@ -57,6 +58,9 @@ export interface TraceEntry {
 	observationT?: number;
 	partial?: boolean;
 	termination?: "silent-lift";
+	/** The measured scale and camera zoom of the note under the row's target; absent off a note. */
+	scale?: number;
+	zoom?: number;
 }
 
 const TRACE_MAX = 3000;
@@ -119,6 +123,7 @@ export function tr(
 	}
 	traceCopyPartial = false;
 	const cost = 1 + (retained?.length ?? 0);
+	const at = e ? traceNoteScale(e.target) : null;
 	while (traceStorageEntries + cost > TRACE_STORAGE_MAX && trace.length > 0) {
 		const removed = trace.shift()!;
 		traceStorageEntries -= 1 + (removed.cs?.length ?? 0);
@@ -154,6 +159,7 @@ export function tr(
 		...(partial ? { partial: true } : {}),
 		...(termination ? { termination } : {}),
 		...(retained && retained.length > 0 ? { cs: retained } : {}),
+		...(at ? { scale: at.scale, zoom: at.zoom } : {}),
 	};
 	trace.push(entry);
 	traceStorageEntries += cost;

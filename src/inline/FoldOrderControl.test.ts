@@ -34,13 +34,17 @@ import {
 } from "./FoldOrderControl";
 import {
 	DEFAULT_FOLD_ORDER,
+	MobileTools,
 	NEVER_FOLDING_FACES,
 	normalizeFoldOrder,
 	setStripFoldOrder,
 	stripButtonFace,
+	type MobileToolsHost,
 } from "./MobileTools";
 import { overflowPlan, type StripItem } from "./StripOverflow";
 import { markPenHardwareSeen, resetPenToolsForTest } from "./PenToolsMode";
+import * as mobileTools from "./MobileTools";
+import { resetPenOnlyForTest } from "./PenOnlyTouch";
 import { tl } from "../i18n/tl";
 
 // ---------------------------------------------------------------- the fake
@@ -368,11 +372,17 @@ interface Harness {
 	gripOf(index: number): FakeEl;
 }
 
-function build(reads: typeof PREVIEW_READS = PREVIEW_READS): Harness {
+function build(
+	reads: typeof PREVIEW_READS = PREVIEW_READS,
+	previewHost: MobileToolsHost = previewStripHost(reads),
+	/** The order on disk when the control opens; the strips are told it first, as the plugin's load does. */
+	initial: unknown = []
+): Harness {
 	const doc = new FakeDoc();
 	const pane = new FakeEl("div", doc);
 	const applied: string[][] = [];
-	let saved: string[] = normalizeFoldOrder([]);
+	let saved: string[] = normalizeFoldOrder(initial);
+	if (Array.isArray(initial) && initial.length > 0) setStripFoldOrder(saved);
 	const control = new FoldOrderControl(pane as unknown as HTMLElement, {
 		order: () => saved,
 		// The plugin's own two lines: normalise into the setting, then push the
@@ -384,7 +394,7 @@ function build(reads: typeof PREVIEW_READS = PREVIEW_READS): Harness {
 			setStripFoldOrder(saved);
 		},
 		corner: () => "top-right",
-		previewHost: previewStripHost(reads),
+		previewHost,
 	});
 	const rows = (): FakeEl[] => pane.all("handwriting-fold-row");
 	const gripOf = (index: number): FakeEl => {
@@ -408,15 +418,14 @@ function drag(h: Harness, from: number, steps: number, opts: { escape?: boolean 
 
 const label = (id: string): string => stripButtonFace(id)?.label ?? id;
 
-/**
- * A list of the rows this device shows, with the Keyboard id put back in the
- * slot the default order gives it: the id a mouse-only device has no row for,
- * which a drag must leave where it was saved (audit 120).
- */
-function withKeyboardInPlace(list: readonly string[]): string[] {
-	const keyboard = "handwriting:pen-ink-toggle";
+const PEN_ONLY_ID = "handwriting:pen-only-toggle";
+
+// The rows this device shows, with each id it has no row for (Keyboard with no pen, the hidden pen only button) back in its default slot.
+function withHiddenInPlace(list: readonly string[]): string[] {
 	const out = [...list];
-	out.splice(priorityFromFoldOrder(normalizeFoldOrder([])).indexOf(keyboard), 0, keyboard);
+	priorityFromFoldOrder(normalizeFoldOrder([])).forEach((id, i) => {
+		if ((id === "handwriting:pen-ink-toggle" || id === PEN_ONLY_ID) && !list.includes(id)) out.splice(i, 0, id);
+	});
 	return out;
 }
 
@@ -479,6 +488,9 @@ const STRIP_TODAY: StripItem[] = [
 
 const FULL = FIXED + STRIP_TODAY.length * BTN;
 
+// The fold order's ids this strip builds, which are the list's rows.
+const LISTED = normalizeFoldOrder([]).filter((id) => STRIP_TODAY.some((item) => item.id === id));
+
 /** Where the dashed line goes: the number of rows that stay on the row. */
 function keptAt(available: number): number {
 	const order = normalizeFoldOrder([]);
@@ -489,12 +501,12 @@ function keptAt(available: number): number {
 		chevron: CHEVRON,
 		demote: order,
 	});
-	return order.length - plan.moved.length;
+	return LISTED.length - plan.moved.length;
 }
 
 describe("fold order: the fold line is the plan's own count", () => {
 	it("keeps the whole list when the row fits", () => {
-		expect(keptAt(FULL + 200)).toBe(normalizeFoldOrder([]).length);
+		expect(keptAt(FULL + 200)).toBe(LISTED.length);
 	});
 
 	it("folds three at a width that has room for three", () => {
@@ -508,7 +520,7 @@ describe("fold order: the fold line is the plan's own count", () => {
 		// makes a count enough: `overflowPlan` demotes in fold order, and fold
 		// order is this list read bottom-up, so the folded set is always the
 		// bottom N rows and never a hole in the middle.
-		const list = priorityFromFoldOrder(normalizeFoldOrder([]));
+		const list = priorityFromFoldOrder(LISTED);
 		const plan = overflowPlan({
 			available: 500,
 			fixed: FIXED,
@@ -537,20 +549,21 @@ describe("fold order: the control against a fake tree", () => {
 		const h = build();
 		const ids = h.rows().map((r) => r.dataset.commandId);
 		const all = priorityFromFoldOrder(normalizeFoldOrder([]));
-		expect(ids).toEqual(all.filter((id) => id !== "handwriting:pen-ink-toggle"));
+		expect(ids).toEqual(all.filter((id) => id !== "handwriting:pen-ink-toggle" && id !== PEN_ONLY_ID));
 		expect(ids).not.toContain("handwriting:pen-ink-toggle");
-		expect(ids).toHaveLength(all.length - 1);
+		expect(ids).not.toContain(PEN_ONLY_ID);
+		expect(ids).toHaveLength(all.length - 2);
 		h.control.destroy();
 	});
 
-	it("lists all six on a device that has held a pen", () => {
+	it("lists all seven on a device that has held a pen, pen only at the bottom", () => {
 		// The other end of the same claim: the row is absent because the BUTTON
 		// is absent, not because the list lost one.
 		markPenHardwareSeen();
 		const h = build();
-		expect(h.rows().map((r) => r.dataset.commandId)).toEqual(
-			priorityFromFoldOrder(normalizeFoldOrder([]))
-		);
+		const list = h.pane.all("handwriting-fold-list")[0]?.all("handwriting-fold-row") ?? [];
+		expect(list.map((r) => r.dataset.commandId)).toEqual(priorityFromFoldOrder(normalizeFoldOrder([])));
+		expect(list[list.length - 1]?.dataset.commandId).toBe(PEN_ONLY_ID);
 		h.control.destroy();
 	});
 
@@ -578,7 +591,7 @@ describe("fold order: the control against a fake tree", () => {
 		// Written to the SETTING as a fold order - reversed - which is the one
 		// direction this control could get backwards without anything looking
 		// wrong until the pane narrowed.
-		expect(h.applied[0]).toEqual(foldOrderFromPriority(withKeyboardInPlace(expectedList)));
+		expect(h.applied[0]).toEqual(foldOrderFromPriority(withHiddenInPlace(expectedList)));
 		// And read back: the list now says what was saved, not what was asked.
 		expect(h.rows().map((r) => r.dataset.commandId)).toEqual(expectedList);
 		h.control.destroy();
@@ -622,7 +635,7 @@ describe("fold order: the control against a fake tree", () => {
 		const expectedList = [...before];
 		expectedList.splice(3, 1);
 		expectedList.splice(2, 0, moved);
-		expect(h.applied[0]).toEqual(foldOrderFromPriority(withKeyboardInPlace(expectedList)));
+		expect(h.applied[0]).toEqual(foldOrderFromPriority(withHiddenInPlace(expectedList)));
 		expect(h.rows()[2]?.querySelector(".handwriting-fold-grip")?.focused).toBe(true);
 		h.control.destroy();
 	});
@@ -1126,6 +1139,54 @@ describe("fold order: drag handles only", () => {
 	});
 });
 
+describe("fold order: only the grip lifts a row", () => {
+	const kinds = ["touch", "pen", "mouse"] as const;
+
+	/** Each declaration of one top-level rule in styles.css whose selector is exactly `selector`. */
+	function decls(selector: string): Record<string, string> {
+		const out: Record<string, string> = {};
+		postcss.parse(css).walkRules((rule) => {
+			if (rule.parent?.type !== "root") return;
+			if (!rule.selectors.map((s) => s.replace(/\s+/g, " ").trim()).includes(selector)) return;
+			rule.walkDecls((d) => void (out[d.prop] = d.value));
+		});
+		return out;
+	}
+
+	it.each(kinds)("a %s press on a row off its grip, moved 30 px, lifts no row and saves no order", (pointerType) => {
+		const h = build();
+		const before = h.rows().map((r) => r.dataset.commandId);
+		const name = h.rows()[2]?.querySelector(".handwriting-fold-name");
+		if (!name) throw new Error("no name on row 3");
+		name.fire("pointerdown", { button: 0, pointerId: 9, pointerType, clientY: 0 });
+		h.doc.fire("pointermove", { pointerId: 9, pointerType, clientY: 30 });
+		expect(h.rows().some((r) => r.classes.has("is-dragging")), "a row lifted").toBe(false);
+		h.doc.fire("pointerup", { pointerId: 9, pointerType });
+		expect(h.applied).toEqual([]);
+		expect(h.rows().map((r) => r.dataset.commandId)).toEqual(before);
+		h.control.destroy();
+	});
+
+	it.each(kinds)("a %s press on the grip drags its row one place and saves that order", (pointerType) => {
+		const h = build();
+		const before = h.rows().map((r) => r.dataset.commandId ?? "");
+		h.gripOf(1).fire("pointerdown", { button: 0, pointerId: 7, pointerType, clientY: 0 });
+		h.doc.fire("pointermove", { pointerId: 7, pointerType, clientY: 40 });
+		expect(h.rows()[1]?.classes.has("is-dragging"), "the row lifted").toBe(true);
+		h.doc.fire("pointerup", { pointerId: 7, pointerType });
+		const want = [before[0], before[2], before[1], ...before.slice(3)];
+		expect(h.applied).toHaveLength(1);
+		expect(h.applied[0]).toEqual(foldOrderFromPriority(withHiddenInPlace(want as string[])));
+		expect(h.rows().map((r) => r.dataset.commandId)).toEqual(want);
+		h.control.destroy();
+	});
+
+	it("lets a finger on a row scroll the page, and keeps the grip's gesture its own, in the stylesheet", () => {
+		expect(decls(".handwriting-fold-row")["touch-action"]).toBe("pan-y");
+		expect(decls(".handwriting-fold-grip")["touch-action"]).toBe("none");
+	});
+});
+
 // ------------------------------------- the fold, with the hidden boxes hidden
 
 /**
@@ -1277,7 +1338,7 @@ describe("fold order: Keyboard on a phone and a hidden id keeps its place (audit
 		Platform.isPhone = true;
 		const h = build();
 		expect(h.rows().map((r) => r.dataset.commandId)).toEqual(
-			priorityFromFoldOrder(normalizeFoldOrder([]))
+			priorityFromFoldOrder(normalizeFoldOrder([])).filter((id) => id !== PEN_ONLY_ID)
 		);
 		h.control.destroy();
 	});
@@ -1303,3 +1364,322 @@ describe("fold order: Keyboard on a phone and a hidden id keeps its place (audit
 		h.control.destroy();
 	});
 });
+
+// -------------------------------------------- the preview strip stays put
+
+describe("fold order: the preview strip cannot be picked up", () => {
+	beforeEach(() => {
+		resetPenToolsForTest();
+		setStripFoldOrder(DEFAULT_FOLD_ORDER);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	/** A host that keeps every placement it is asked to write. */
+	const spiedHost = (placements: string[]): MobileToolsHost => ({
+		...previewStripHost(PREVIEW_READS),
+		setPlacement: (corner) => void placements.push(corner),
+	});
+
+	/** The strip element, its grip, its pill and its chevron, inside `root`. */
+	const parts = (root: FakeEl): { strip: FakeEl; grip: FakeEl; pill: FakeEl; more: FakeEl } => {
+		const strip = root.all("handwriting-mobile-tools")[0];
+		const grip = root.all("handwriting-tools-grip")[0];
+		const pill = root.all("handwriting-pen-pill")[0];
+		const more = root.all("handwriting-tools-more")[0];
+		if (!strip || !grip || !pill || !more) throw new Error("strip not built");
+		return { strip, grip, pill, more };
+	};
+
+	it("a press on the preview's grip or pill, moved 40 px and lifted, leaves the strip where it was", () => {
+		const placements: string[] = [];
+		const h = build(PREVIEW_READS, spiedHost(placements));
+		const pane = h.pane.all("handwriting-fold-preview-pane")[0];
+		if (!pane) throw new Error("no preview pane");
+		const { strip, grip, pill } = parts(pane);
+		const at = { strip: strip.style.transform ?? "", pill: pill.style.transform ?? "" };
+		for (const [name, handle] of [
+			["grip", grip],
+			["pill", pill],
+		] as const) {
+			handle.fire("pointerdown", { button: 0, pointerId: 5, clientX: 100, clientY: 100 });
+			handle.fire("pointermove", { pointerId: 5, clientX: 100, clientY: 140 });
+			for (const el of [strip, pill]) {
+				expect(el.classes.has("is-dragging"), `${name}: drag look mid-move`).toBe(false);
+			}
+			expect(strip.style.transform ?? "", `${name}: the strip moved mid-move`).toBe(at.strip);
+			expect(pill.style.transform ?? "", `${name}: the pill moved mid-move`).toBe(at.pill);
+			h.doc.fire("pointerup", { pointerId: 5 });
+			for (const el of [strip, pill]) {
+				expect(el.classes.has("is-dragging"), `${name}: drag look after the lift`).toBe(false);
+				expect(el.classes.has("is-anchoring"), `${name}: landing look after the lift`).toBe(false);
+			}
+			expect(strip.style.transform ?? "", `${name}: the strip moved by the lift`).toBe(at.strip);
+			expect(handle.captured, `${name}: the pointer was taken`).toEqual([]);
+		}
+		expect(placements, "a placement was written").toEqual([]);
+		h.control.destroy();
+	});
+
+	it("still opens and closes the preview's More row from its chevron", () => {
+		const h = build();
+		const pane = h.pane.all("handwriting-fold-preview-pane")[0];
+		if (!pane) throw new Error("no preview pane");
+		const { strip, more } = parts(pane);
+		const was = strip.classes.has("is-more-open");
+		more.fire("click");
+		expect(strip.classes.has("is-more-open"), "the chevron did not open the row").toBe(!was);
+		more.fire("click");
+		expect(strip.classes.has("is-more-open"), "the chevron did not close the row").toBe(was);
+		h.control.destroy();
+	});
+
+	it("still reorders the list under it by a row's handle", () => {
+		const h = build();
+		const before = h.rows().map((r) => r.dataset.commandId ?? "");
+		drag(h, 1, 1);
+		const want = [before[0], before[2], before[1], ...before.slice(3)];
+		expect(h.applied).toHaveLength(1);
+		expect(h.rows().map((r) => r.dataset.commandId)).toEqual(want);
+		h.control.destroy();
+	});
+
+	it("still lets the real toolbar be dragged by its grip, and saves where it lands", () => {
+		// The landing flight's timer is `window.setTimeout`, as in MobileTools.test.ts.
+		vi.stubGlobal("window", globalThis);
+		const doc = new FakeDoc();
+		const root = new FakeEl("div", doc);
+		const placements: string[] = [];
+		const real = new MobileTools(root as unknown as HTMLElement, spiedHost(placements));
+		const { strip, grip } = parts(root);
+		grip.fire("pointerdown", { button: 0, pointerId: 5, clientX: 100, clientY: 100 });
+		expect(grip.captured, "the grip did not take the pointer").toEqual([5]);
+		grip.fire("pointermove", { pointerId: 5, clientX: 100, clientY: 140 });
+		expect(strip.classes.has("is-dragging"), "the real strip did not lift").toBe(true);
+		expect(strip.style.transform ?? "", "the real strip did not follow").toContain("translate(0px, 40px)");
+		doc.fire("pointerup", { pointerId: 5 });
+		expect(strip.classes.has("is-dragging")).toBe(false);
+		expect(placements, "the drop wrote no placement").toHaveLength(1);
+		real.destroy();
+	});
+});
+
+describe("fold order: pen only is a normal row under More", () => {
+	const PEN = "handwriting:inline-tool-pen";
+	const HIGHLIGHTER = "handwriting:inline-tool-highlighter";
+	const ERASER = "handwriting:inline-tool-eraser";
+	const LASSO = "handwriting:inline-tool-lasso";
+	const SPACE = "handwriting:inline-tool-space";
+	const PAN = "handwriting:inline-tool-pan";
+	const KEYS = "handwriting:pen-ink-toggle";
+	const DELETE = "handwriting:delete-selected-ink";
+	const COPY = "handwriting:copy-selected-ink";
+	const PASTE = "handwriting:paste-ink";
+	const UNDO = "editor:undo";
+	const REDO = "editor:redo";
+	const PEN_ONLY = PEN_ONLY_ID;
+	/** The default list on a pen device, top to bottom: 1.5.4's six, then pen only. */
+	const LIST = [SPACE, COPY, PASTE, KEYS, PAN, REDO, PEN_ONLY];
+	/** Alan's picture, state 2, top to bottom: pen only in row 5, Pan under More. */
+	const LIST_2 = [SPACE, COPY, PASTE, KEYS, PEN_ONLY, REDO, PAN];
+	// Toolbars as their PLACES in build order: this fake runs no layout pass; the render test reads the laid-out row.
+	/** 1.5.4's toolbar. */
+	const ROW_154 = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, PAN, KEYS, DELETE, COPY, PASTE, UNDO, REDO];
+	/** Pen only dragged to row 5: Redo is the bottom row and off, pen only built in its place. */
+	const ROW_UP = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, PAN, KEYS, DELETE, COPY, PASTE, UNDO, PEN_ONLY];
+	/** State 2: pen only built in Pan's place. */
+	const ROW_2 = [PEN, HIGHLIGHTER, ERASER, LASSO, SPACE, PEN_ONLY, KEYS, DELETE, COPY, PASTE, UNDO, REDO];
+	/** Pen only back at the bottom from state 2: every 1.5.4 place again. */
+	const ROW_DOWN = ROW_154;
+	const OFF = "Drag to order. Buttons below this line are not on the toolbar.";
+	const FITS = "Drag to order. Everything fits on the screen.";
+	const FOLDS = "Drag to order. Buttons below this line will collapse when window narrows.";
+
+	/** The strips' listener for a new fold order, looked up by name so a build without it reads as absent. */
+	const hook = (): ((fn: (() => void) | null) => void) | null => {
+		const f = (mobileTools as unknown as Record<string, unknown>).onStripFoldOrderChange;
+		return typeof f === "function" ? (f as (fn: (() => void) | null) => void) : null;
+	};
+
+	beforeEach(() => {
+		resetPenToolsForTest();
+		resetPenOnlyForTest();
+		setStripFoldOrder(DEFAULT_FOLD_ORDER);
+	});
+	afterEach(() => {
+		hook()?.(null);
+		resetPenOnlyForTest();
+		resetPenToolsForTest();
+		setStripFoldOrder(DEFAULT_FOLD_ORDER);
+	});
+
+	const one = (root: FakeEl, cls: string): FakeEl => {
+		const el = root.all(cls)[0];
+		if (!el) throw new Error(`no ${cls}`);
+		return el;
+	};
+	const listed = (h: Harness): string[] => h.rows().map((r) => r.dataset.commandId ?? "");
+	const numbers = (h: Harness): string[] => h.rows().map((r) => r.querySelector(".handwriting-fold-index")?.textContent ?? "");
+	/** Each row's fate as its grip tells a screen reader. */
+	const fates = (h: Harness): string[] =>
+		h.rows().map((r) => {
+			const said = r.querySelector(".handwriting-fold-grip")?.getAttribute("aria-label") ?? "";
+			if (said.includes("not on the toolbar")) return "off";
+			if (said.includes("behind More on this screen")) return "behind";
+			return said.includes("stays on the first row") ? "stays" : said;
+		});
+	const line = (h: Harness): { keep: string | undefined; nofold: boolean; caption: string } => {
+		const list = one(h.pane, "handwriting-fold-list");
+		return { keep: list.style["--handwriting-fold-keep"], nofold: list.classes.has("is-nofold"), caption: one(h.pane, "handwriting-fold-cap").textContent };
+	};
+	/** A strip's first row as laid out, left to right, by command id. */
+	const rowOf = (strip: MobileTools): string[] => {
+		const out: string[] = [];
+		for (const el of (strip.face as unknown as FakeEl).children) {
+			const hit = strip.buttons.find((x) => (x.el as unknown) === el);
+			if (hit) out.push(hit.spec.commandId);
+		}
+		return out;
+	};
+	const preview = (h: Harness): string[] => rowOf((h.control as unknown as { strip: MobileTools }).strip);
+	/** An open toolbar, rebuilt the way the load's listener rebuilds a surface's when its buttons no longer match. */
+	const toolbar = (): { row(): string[]; close(): void } => {
+		const doc = new FakeDoc();
+		const pane = new FakeEl("div", doc);
+		const make = (): MobileTools => new MobileTools(pane as unknown as HTMLElement, previewStripHost(PREVIEW_READS), { preview: true });
+		let strip = make();
+		hook()?.(() => {
+			if (!strip.stale()) return;
+			strip.destroy();
+			strip = make();
+		});
+		return { row: () => rowOf(strip), close: () => strip.destroy() };
+	};
+	/** Phone widths on the preview's buttons and a window this wide, through the real layout. */
+	const narrow = (h: Harness, innerWidth: number): void => {
+		for (const btn of one(h.pane, "handwriting-fold-preview-pane").all("handwriting-mobile-tool")) btn.offsetWidth = 42;
+		h.doc.defaultView.innerWidth = innerWidth;
+		h.doc.defaultView.fire("resize");
+	};
+
+	it("row cell 3: one list and one line, More, with no Hidden head or switch; fresh and with a 1.5.4 saved order pen only is row 7 under the line and the preview is 1.5.4's", () => {
+		const seen = [false, true].map((pen) => {
+			if (pen) markPenHardwareSeen();
+			const h = build();
+			const out = {
+				lists: h.pane.all("handwriting-fold-list").length,
+				lines: h.pane.all("handwriting-fold-line").length,
+				hidden: h.pane.all("handwriting-fold-hidden-head").length + h.pane.all("handwriting-fold-hidden").length,
+				switches: h.pane.all("handwriting-fold-switch").length,
+				saysHidden: h.pane.spokenText().includes("Hidden"),
+			};
+			h.control.destroy();
+			return out;
+		});
+		const box = { lists: 1, lines: 1, hidden: 0, switches: 0, saysHidden: false };
+		expect(seen).toEqual([box, box]);
+
+		markPenHardwareSeen();
+		const look = (h: Harness) => ({ list: listed(h), numbers: numbers(h), preview: preview(h), reset: !one(h.pane, "handwriting-fold-reset").hidden });
+		const fresh = build();
+		const a = look(fresh);
+		fresh.control.destroy();
+		const old = build(PREVIEW_READS, previewStripHost(PREVIEW_READS), [REDO, PAN, KEYS, PASTE, COPY, SPACE]);
+		const b = { ...look(old), saved: [...old.saved()] };
+		old.control.destroy();
+		const seven = ["1", "2", "3", "4", "5", "6", "7"];
+		expect({ a, b }, "a 1.5.4 default reads as today's default: nothing to reset").toEqual({
+			a: { list: LIST, numbers: seven, preview: ROW_154, reset: false },
+			b: { list: LIST, numbers: seven, preview: ROW_154, reset: false, saved: [PEN_ONLY, REDO, PAN, KEYS, PASTE, COPY, SPACE] },
+		});
+	});
+
+	it("row cell 4: pen only dragged up and down: the preview and an open toolbar follow at once and after a reload, Reset puts it back at the bottom, and the line and caption say what is under it", () => {
+		markPenHardwareSeen();
+		const h = build();
+		const tb = toolbar();
+		const look = (c: Harness, t: { row(): string[] }) => ({ list: listed(c), preview: preview(c), toolbar: t.row() });
+		drag(h, 6, -2);
+		const up = { ...look(h, tb), saved: [...h.saved()] };
+		drag(h, 5, 1);
+		const two = look(h, tb);
+		const disk: unknown = JSON.parse(JSON.stringify(h.saved()));
+		h.control.destroy();
+		tb.close();
+		const again = build(PREVIEW_READS, previewStripHost(PREVIEW_READS), disk);
+		const tb2 = toolbar();
+		const reload = look(again, tb2);
+		drag(again, 4, 2);
+		const down = look(again, tb2);
+		one(again.pane, "handwriting-fold-reset").fire("click");
+		const reset = { ...look(again, tb2), saved: [...again.saved()] };
+		again.control.destroy();
+		tb2.close();
+		expect({ up, two, reload, down, reset }).toEqual({
+			up: { list: [SPACE, COPY, PASTE, KEYS, PEN_ONLY, PAN, REDO], preview: ROW_UP, toolbar: ROW_UP, saved: [REDO, PAN, PEN_ONLY, KEYS, PASTE, COPY, SPACE] },
+			two: { list: LIST_2, preview: ROW_2, toolbar: ROW_2 },
+			reload: { list: LIST_2, preview: ROW_2, toolbar: ROW_2 },
+			down: { list: [SPACE, COPY, PASTE, KEYS, REDO, PAN, PEN_ONLY], preview: ROW_DOWN, toolbar: ROW_DOWN },
+			reset: { list: LIST, preview: ROW_154, toolbar: ROW_154, saved: [PEN_ONLY, REDO, PAN, KEYS, PASTE, COPY, SPACE] },
+		});
+
+		// The line sits above the first row not on the toolbar's first row; the caption says what is under it.
+		hook()?.(null);
+		resetPenToolsForTest();
+		setStripFoldOrder(DEFAULT_FOLD_ORDER);
+		const pure = { off: moreCaption(0, true), fits: moreCaption(0, false), folds: moreCaption(2, true), foldsNoOff: moreCaption(2), fate: rowFate(false, true) };
+		const noPen = build();
+		const plain = { ...line(noPen), keepIsAll: line(noPen).keep === String(noPen.rows().length) };
+		noPen.control.destroy();
+		markPenHardwareSeen();
+		const pen = build();
+		const penDefault = { ...line(pen), fates: fates(pen) };
+		// Redo, row 6, one down from the keyboard: it is the bottom row now and pen only goes onto the toolbar.
+		pen.gripOf(5).fire("keydown", { key: "ArrowDown" });
+		const spoken = one(pen.pane, "handwriting-fold-live").textContent;
+		const afterKey = { list: listed(pen), fates: fates(pen) };
+		pen.control.destroy();
+		// A fresh default on disk and on the strips: the keyboard step above saved Redo at the bottom.
+		setStripFoldOrder(DEFAULT_FOLD_ORDER);
+		const thin = build();
+		narrow(thin, 476);
+		const folded = (thin.control as unknown as { strip: MobileTools }).strip.foldedIds.length;
+		const stays = Array.from({ length: 6 - folded }, () => "stays");
+		const behind = Array.from({ length: folded }, () => "behind");
+		const narrowed = { folded: folded > 0, ...line(thin), fates: fates(thin), behindIds: [...(thin.control as unknown as { strip: MobileTools }).strip.foldedIds].sort() };
+		const expectBehind = listed(thin).slice(6 - folded, 6).sort();
+		thin.control.destroy();
+		expect({ pure, plain, penDefault, spoken, afterKey, narrowed }).toEqual({
+			pure: { off: OFF, fits: FITS, folds: FOLDS, foldsNoOff: FOLDS, fate: "not on the toolbar" },
+			plain: { keep: plain.keep, nofold: true, caption: FITS, keepIsAll: true },
+			penDefault: { keep: "6", nofold: false, caption: OFF, fates: ["stays", "stays", "stays", "stays", "stays", "stays", "off"] },
+			spoken: "Redo moved to position 7 of 7. Not on the toolbar.",
+			afterKey: { list: [SPACE, COPY, PASTE, KEYS, PAN, PEN_ONLY, REDO], fates: ["stays", "stays", "stays", "stays", "stays", "stays", "off"] },
+			narrowed: { folded: true, keep: String(6 - folded), nofold: false, caption: FOLDS, fates: [...stays, ...behind, "off"], behindIds: expectBehind },
+		});
+	});
+
+	it("row cell 6: with no pen ever seen there is no pen only row and nothing is off, whatever order came from another device", () => {
+		const look = (h: Harness) => {
+			const p = preview(h);
+			return {
+				penOnlyRow: listed(h).includes(PEN_ONLY),
+				panRow: listed(h).includes(PAN),
+				offFates: fates(h).filter((f) => f !== "stays").length,
+				nofold: line(h).nofold,
+				caption: line(h).caption,
+				preview: { pan: p.includes(PAN), redo: p.includes(REDO), penOnly: p.includes(PEN_ONLY) },
+			};
+		};
+		const fresh = build();
+		const a = look(fresh);
+		fresh.control.destroy();
+		const synced = build(PREVIEW_READS, previewStripHost(PREVIEW_READS), [PAN, REDO, PEN_ONLY, KEYS, PASTE, COPY, SPACE]);
+		const b = look(synced);
+		synced.control.destroy();
+		const none = { penOnlyRow: false, panRow: true, offFates: 0, nofold: true, caption: FITS, preview: { pan: true, redo: true, penOnly: false } };
+		expect({ a, b }).toEqual({ a: none, b: none });
+	});
+});
+

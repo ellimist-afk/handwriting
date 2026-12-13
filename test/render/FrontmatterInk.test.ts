@@ -23,8 +23,9 @@
  * document change. Every check compares numbers the surface reports (each stroke's page y plus its line correction against
  * its line's top, editor px), never pixels.
  * Pass: after each switch each stroke's offset to its body line equals its first Visible offset within 1 px. In A to C the
- * strokes sit at one offset to their lines within 0.5 px in Visible (each was drawn at the same place on its line), and in C
- * each stroke sits where the saving mount showed it within 0.5 px. In E the stroke drawn from above keeps a negative offset.
+ * strokes sit at one offset to their lines in Visible (each was drawn at the same place on its line) within 0.5 px plus the
+ * fit's tolerance (the fit at the lift may move a new stroke by up to one device pixel), and in C each stroke sits where the
+ * saving mount showed it within 0.5 px (saved ink is fitted once, when drawn). In E the stroke drawn from above keeps a negative offset.
  * Every row is written to HW_FRONTMATTER_INK_REPORT when set, so the Visible rows can be compared tree against tree (the
  * default view equals the tree before the fix within 0.5 px).
  *
@@ -108,11 +109,17 @@ function expectKeepsOffsets(cell: string, def: Read, after: Read[]): void {
 	}
 }
 
-/** In Visible the strokes drawn alike sit at one offset to their lines. */
-function expectOneOffset(cell: string, def: Read): void {
+/**
+ * In Visible the strokes drawn alike sit at one offset to their lines, give or take the fit: the fit at the lift may move
+ * a new stroke's points by up to its tolerance, so each drawn stroke's top may sit up to that much off the others.
+ */
+async function expectOneOffset(page: Page, cell: string, def: Read): Promise<void> {
 	expect(def.rows.length, `${cell}: strokes`).toBe(STROKES_ON.length);
+	const fitPx = await call(page, "fmFitTolPx", null) as number;
+	log(`${cell}.fit-tol-px`, fitPx);
+	expect(Number.isFinite(fitPx) && fitPx >= 0, `${cell}: the fit's tolerance in px (${fitPx})`).toBe(true);
 	const first = def.rows[0]!.offset;
-	for (const r of def.rows) expect(Math.abs(r.offset - first), `${cell}: Visible, body line ${r.body} offset ${r.offset} against ${first}`).toBeLessThanOrEqual(0.5);
+	for (const r of def.rows) expect(Math.abs(r.offset - first), `${cell}: Visible, body line ${r.body} offset ${r.offset} against ${first} (0.5 px + the fit's ${fitPx} px)`).toBeLessThanOrEqual(0.5 + fitPx);
 }
 
 /** Draw on page-id-only frontmatter, read, and write the saved page with the first body line's stroke on the fence. */
@@ -139,7 +146,7 @@ it("A: no frontmatter, draw, the page id is written at the top, then every view"
 	expect(drew.claimWrites, "A: the page id was written into the note").toBe(1);
 	const { def, after } = await allSwitches(page, "A", STROKES_ON);
 	expect(errors, "page errors").toEqual([]);
-	expectOneOffset("A", def);
+	await expectOneOffset(page, "A", def);
 	expectKeepsOffsets("A", def, after);
 	await page.close();
 }, 120_000);
@@ -150,7 +157,7 @@ it("B: page-id-only frontmatter first, draw, then every view", async () => {
 	log("B.draw", await call(page, "fmDraw", STROKES_ON));
 	const { def, after } = await allSwitches(page, "B", STROKES_ON);
 	expect(errors, "page errors").toEqual([]);
-	expectOneOffset("B", def);
+	await expectOneOffset(page, "B", def);
 	expectKeepsOffsets("B", def, after);
 	await page.close();
 }, 120_000);
@@ -166,7 +173,7 @@ it("C: saved ink anchored to the opening fence under page-id-only frontmatter, o
 		expect(Math.abs(now.offset - was.offset), `C: Visible, body line ${was.body} offset ${now.offset} against ${was.offset} when saved`).toBeLessThanOrEqual(0.5);
 	}
 	expect(errors, "page errors").toEqual([]);
-	expectOneOffset("C", def);
+	await expectOneOffset(page, "C", def);
 	expectKeepsOffsets("C", def, after);
 	await page.close();
 }, 180_000);

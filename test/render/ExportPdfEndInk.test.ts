@@ -3,10 +3,11 @@
  *
  * Desktop flow (mount, beforeprint, print media, two frames, page.pdf Letter portrait at the 0.16 in margin, scale 1),
  * Obsidian 1.15.1's app.css from the asar, the plugin's styles.css, font 12 px, column 670. The note: a title and one
- * paragraph of 108 lines (pushed off page 1, broken over pages 2 and 3), three level strokes on the three blank lines at
+ * paragraph of 108 lines broken over pages, three level strokes on the three blank lines at
  * the file's end. Arms: U (app.css), U0 (the container's bottom padding 0), UM (the Minimal 9.0.2 theme), PAD (120 px);
  * the folded arms P, P0, PM (one text line under the ink); controls CZ, CZM (a one-page note); NI (ink inside the text).
  * UZ, PZ, U0Z, P0Z: U, P, U0, P0 at column 800 (a print zoom under 1); UX: U with beforeprint fired twice.
+ * NI0: NI's note with no ink. UMA, PMA: UM, PM in the app's order, the print call inside the PDF print.
  * CV: CZ as a canvas note with its ink 100 px left of the text, so it prints as one page.
  * UPH: U through the phone or tablet export, on its own page: no print event, the div's zoom, the page string printed.
  * Env: HW_OBSIDIAN_ASAR (required; every cell skips without it), HW_R19_OUT (keeps the PDFs).
@@ -180,10 +181,11 @@ function inkPx(r, g, b) {
 const r2 = v => Math.round(v * 100) / 100;
 window.readInk = async (url) => {
 	const doc = await pdfjs.getDocument({ url }).promise;
-	const out = { pages: doc.numPages, inks: [] };
+	const out = { pages: doc.numPages, inks: [], texts: [] };
 	const R = 4;
 	for (let p = 1; p <= doc.numPages; p++) {
 		const page = await doc.getPage(p);
+		out.texts.push((await page.getTextContent()).items.filter(t => (t.str ?? "").trim() !== "").length);
 		const view = page.view;
 		const W = (view[2] - view[0]) / 0.75, H = (view[3] - view[1]) / 0.75;
 		const vp = page.getViewport({ scale: R / 0.75 });
@@ -225,11 +227,20 @@ const SETTINGS = { includeName: true, pageSize: "Letter", landscape: false, marg
 const pdfOptions = { format: "Letter", landscape: false, margin: { top: "0.16in", right: "0.16in", bottom: "0.16in", left: "0.16in" }, printBackground: true, scale: 1 };
 
 interface Ink { page: number; x0: number; y0: number; x1: number; y1: number; w: number; h: number; cx: number; count: number }
-interface PdfRead { pages: number; inks: Ink[] }
+interface PdfRead { pages: number; inks: Ink[]; texts: number[] }
+
+/** Each named arm's pages that hold neither text nor ink. */
+function emptyPages(names: string[]): Array<[string, number[]]> {
+	return names.map(n => {
+		const r = results.get(n)!.r;
+		return [n, Array.from({ length: r.pages }, (_, k) => k + 1).filter(p => !(r.texts[p - 1]! > 0) && !r.inks.some(k => k.page === p))];
+	});
+}
 type W = Window & { r19Desk(o: unknown): Promise<any>; r19Frames(): Promise<void>; r19PrintRead(): any; r19End(): Promise<any>; readInk(u: string): Promise<PdfRead> };
 
 const IG = [...Array.from({ length: 107 }, (_, k) => `Above line ${String(k + 1).padStart(2, "0")} of ig108.`), "Paragraph above."];
-interface Arm { name: string; title: string; source: string[]; sections: Array<{ start: number; end: number }>; inkBlock: number; inkLines: number[]; padBottom?: string; theme?: boolean; column?: number; twice?: boolean; canvas?: boolean; dx?: number }
+/** `inPdf`: no print-media call before the PDF; the print call runs inside the PDF print, in the app's order. */
+interface Arm { name: string; title: string; source: string[]; sections: Array<{ start: number; end: number }>; inkBlock: number; inkLines: number[]; padBottom?: string; theme?: boolean; column?: number; twice?: boolean; canvas?: boolean; dx?: number; inPdf?: boolean }
 const U: Arm = { name: "U", title: "ig108", source: [...IG, "", "", ""], sections: [{ start: 0, end: 107 }], inkBlock: 0, inkLines: [109, 110, 111] };
 const P: Arm = { name: "P", title: "ig108", source: [...IG, "", "", "", "Below the ink."], sections: [{ start: 0, end: 107 }, { start: 111, end: 111 }], inkBlock: 0, inkLines: [109, 110, 111] };
 const CZ: Arm = { name: "CZ", title: "cz", source: ["Filler 01 of cz.", "", "Filler 02 of cz.", "", "Paragraph above.", "", "", ""], sections: [{ start: 0, end: 0 }, { start: 2, end: 2 }, { start: 4, end: 4 }], inkBlock: 2, inkLines: [6, 7, 8] };
@@ -248,6 +259,12 @@ const ARMS: Arm[] = [
 	{ ...P, name: "P0Z", padBottom: "0px", column: 800 },
 	{ ...U, name: "UX", twice: true },
 	{ ...CZ, name: "CV", canvas: true, dx: -100 },
+];
+// Outside ARMS: NI's note with no ink; UM and PM printed in the app's order.
+const MORE: Arm[] = [
+	{ ...U, name: "NI0", inkLines: [] },
+	{ ...U, name: "UMA", theme: true, inPdf: true },
+	{ ...P, name: "PMA", theme: true, inPdf: true },
 ];
 
 let browser: Browser;
@@ -333,15 +350,24 @@ async function runPhone(a: Arm) {
 	}
 }
 
+/** One export on the shared page; an `inPdf` arm on a fresh page with no media set, so the PDF print sets print media. */
 async function runArm(a: Arm) {
-	const mounted = await page.evaluate((o) => (window as unknown as W).r19Desk(o), armArgs(a));
-	await page.emulateMedia({ media: "print" });
-	await page.evaluate(() => (window as unknown as W).r19Frames());
-	const during = await page.evaluate(() => (window as unknown as W).r19PrintRead());
-	const pdf = await page.pdf(pdfOptions);
-	await page.emulateMedia({ media: "screen" });
-	const after = await page.evaluate(() => (window as unknown as W).r19End());
-	return { mounted, during, r: await readPdf(a.name, pdf), after };
+	const p = a.inPdf ? await openPage(a.name) : page;
+	try {
+		const mounted = await p.evaluate((o) => (window as unknown as W).r19Desk(o), armArgs(a));
+		let during: any = null;
+		if (!a.inPdf) {
+			await p.emulateMedia({ media: "print" });
+			await p.evaluate(() => (window as unknown as W).r19Frames());
+			during = await p.evaluate(() => (window as unknown as W).r19PrintRead());
+		}
+		const pdf = await p.pdf(pdfOptions);
+		if (!a.inPdf) await p.emulateMedia({ media: "screen" });
+		const after = await p.evaluate(() => (window as unknown as W).r19End());
+		return { mounted, during, r: await readPdf(a.name, pdf), after };
+	} finally {
+		if (a.inPdf) await p.close();
+	}
 }
 
 for (const a of ARMS) {
@@ -352,6 +378,18 @@ for (const a of ARMS) {
 		expect({ strokes: u.mounted.strokes, media: u.during.media, layer: u.during.layer, theme: u.mounted.theme === "all", zoomed: parseFloat(u.during.zoom) < 1 },
 			`premise ${a.name}: three strokes, print media, a layer, the theme ${a.theme ? "on" : "off"}, ${a.column || a.canvas ? "a" : "no"} zoom under 1`)
 			.toEqual({ strokes: 3, media: true, layer: true, theme: !!a.theme, zoomed: a.column !== undefined || !!a.canvas });
+		expect(errors, `page errors ${a.name}`).toEqual([]);
+	}, T);
+}
+
+for (const a of MORE) {
+	itA(`row19 arm ${a.name}`, async () => {
+		const u = await runArm(a);
+		results.set(a.name, u);
+		console.log("ROW19 ARM", a.name, JSON.stringify({ pages: u.r.pages, texts: u.r.texts, inks: u.r.inks.map(k => [k.page, k.cx, k.y0, k.w, k.h]), during: u.during, after: u.after }));
+		expect({ strokes: u.mounted.strokes, theme: u.mounted.theme === "all", media: a.inPdf ? null : u.during.media },
+			`premise ${a.name}: ${a.inkLines.length} strokes, the theme ${a.theme ? "on" : "off"}, ${a.inPdf ? "the print call inside the PDF print" : "print media"}`)
+			.toEqual({ strokes: a.inkLines.length, theme: !!a.theme, media: a.inPdf ? null : true });
 		expect(errors, `page errors ${a.name}`).toEqual([]);
 	}, T);
 }
@@ -377,6 +415,17 @@ function holdsAsFolded(name: string, folded: string, control: string) {
 		.toEqual({ read: want.map((w, k) => ({ stroke: k, blobs: 1, size: true, page: w.page, near: true })), strays: 0 });
 }
 
+/** Three whole strokes in `name`, no strays, in line order down the pages; premise: a page end falls inside the ink under the last block. */
+function wholeInOrder(name: string, control: string) {
+	const got = rows(name, control);
+	const strays = results.get(name)!.r.inks.length - got.filter(g => g.blobs === 1).length;
+	const order = got.every((g, k) => !k || (g.page !== null && got[k - 1]!.page !== null && (g.page > got[k - 1]!.page! || (g.page === got[k - 1]!.page && g.y0! > got[k - 1]!.y0!))));
+	console.log("ROW19 ORDER", name, JSON.stringify({ got, strays, order }));
+	expect(new Set(got.map(g => g.page)).size, `premise ${name}: a page end falls inside the ink under the last block: ${JSON.stringify(got)}`).toBeGreaterThan(1);
+	expect({ got: got.map(g => ({ stroke: g.stroke, blobs: g.blobs, size: g.size })), strays, order }, `${name} whole, in order: ${JSON.stringify(got)}`)
+		.toEqual({ got: got.map((_, k) => ({ stroke: k, blobs: 1, size: true })), strays: 0, order: true });
+}
+
 /** Three whole strokes and no strays. */
 function whole(name: string, control: string) {
 	const got = rows(name, control);
@@ -384,18 +433,19 @@ function whole(name: string, control: string) {
 		.toEqual({ got: got.map((_, k) => ({ stroke: k, blobs: 1, size: true })), inks: 3 });
 }
 
+// Printed in the app's order: the print call inside the PDF print.
 itA("R19-1: under the Minimal theme, ink under the last block prints whole, where the folded arm prints it", () => {
 	expect(rows("CZM", "CZM").length, "premise: the Minimal control prints three blobs").toBe(3);
-	holdsAsFolded("UM", "PM", "CZM");
+	holdsAsFolded("UMA", "PMA", "CZM");
 }, T);
 
-itA("R19-1 second arm: with no bottom padding, ink under the last block prints whole, where the folded arm prints it", () => {
-	holdsAsFolded("U0", "P0", "CZ");
+itA("R19-1 second arm: with no bottom padding, a page end inside the ink under the last block: each stroke prints once, whole, in order", () => {
+	wholeInOrder("U0", "CZ");
 }, T);
 
-itA("control: at app.css's padding, ink under the last block prints whole, where the folded arm prints it", () => {
+itA("control: at app.css's padding, a page end inside the ink under the last block: each stroke prints once, whole, in order", () => {
 	expect(rows("CZ", "CZ").length, "premise: the control prints three blobs").toBe(3);
-	holdsAsFolded("U", "P", "CZ");
+	wholeInOrder("U", "CZ");
 }, T);
 
 itA("controls: the folded arms, the padded arm and both one-page notes print whole", () => {
@@ -406,14 +456,25 @@ itA("ink inside the text prints whole", () => {
 	whole("NI", "CZ");
 }, T);
 
-itA("a note with no ink under its last block prints the page count it printed at the base", () => {
-	const pages = Object.fromEntries(["P", "P0", "PM", "CZ", "CZM", "NI"].map(n => [n, results.get(n)!.r.pages]));
-	expect(pages).toEqual({ P: 4, P0: 3, PM: 3, CZ: 1, CZM: 1, NI: 3 });
+// Page counts from the fix that starts a paragraph with ink on page 1: each is the base's or one fewer, never more.
+itA("a note with no ink under its last block prints the page count it printed at the base, or one fewer, and no page with neither text nor ink", () => {
+	const names = ["P", "P0", "PM", "CZ", "CZM"];
+	const pages = Object.fromEntries([...names, "NI"].map(n => [n, results.get(n)!.r.pages]));
+	expect(pages).toEqual({ P: 3, P0: 3, PM: 3, CZ: 1, CZM: 1, NI: 3 });
+	expect(emptyPages(names), "a page with neither text nor ink").toEqual(names.map(n => [n, []]));
 }, T);
 
-itA("ink under the last block prints on as many pages as the base printed: no page added", () => {
-	const pages = Object.fromEntries(["U", "PAD", "U0", "UM", "UZ", "U0Z", "UX"].map(n => [n, results.get(n)!.r.pages]));
-	expect(pages).toEqual({ U: 3, PAD: 4, U0: 3, UM: 3, UZ: 3, U0Z: 3, UX: 3 });
+itA("ink inside the text prints the pages of the same note with no ink, each page's text the same", () => {
+	const ni = results.get("NI")!, twin = results.get("NI0")!;
+	console.log("ROW19 TWIN", JSON.stringify({ NI: { pages: ni.r.pages, texts: ni.r.texts, rootH: ni.during.rootH, minHeight: ni.during.minHeight }, NI0: { pages: twin.r.pages, texts: twin.r.texts, rootH: twin.during.rootH, minHeight: twin.during.minHeight } }));
+	expect({ pages: ni.r.pages, texts: ni.r.texts }).toEqual({ pages: twin.r.pages, texts: twin.r.texts });
+}, T);
+
+itA("ink under the last block prints on as many pages as the base printed, or one fewer: no page added, and no page with neither text nor ink", () => {
+	const names = ["U", "PAD", "U0", "UM", "UZ", "U0Z", "UX"];
+	const pages = Object.fromEntries(names.map(n => [n, results.get(n)!.r.pages]));
+	expect(pages).toEqual({ U: 3, PAD: 3, U0: 3, UM: 2, UZ: 2, U0Z: 2, UX: 3 });
+	expect(emptyPages(names), "a page with neither text nor ink").toEqual(names.map(n => [n, []]));
 }, T);
 
 // The padded arm is the reference here: at this base the folded twins print their ink lower under a zoom (PZ 13 css under UZ).
@@ -422,8 +483,8 @@ itA("under a print zoom under 1, ink under the last block with no bottom padding
 	holdsAsFolded("U0Z", "UZ", "UZ");
 }, T);
 
-itA("an export started twice before the print: ink under the last block prints whole, where the folded arm prints it", () => {
-	holdsAsFolded("UX", "P", "CZ");
+itA("an export started twice before the print, a page end inside the ink under the last block: each stroke prints once, whole, in order", () => {
+	wholeInOrder("UX", "CZ");
 	const ends = Object.fromEntries(ARMS.map(a => [a.name, results.get(a.name)!.during.ends]));
 	expect(Object.values(ends).every(n => n <= 1), `at most one end block during the print: ${JSON.stringify(ends)}`).toBe(true);
 }, T);

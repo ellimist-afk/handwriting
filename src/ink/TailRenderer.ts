@@ -2,7 +2,7 @@ import { CameraState } from "../camera/coordinates";
 import { PenSample } from "../input/PointerRouter";
 import { PenStyle, widthForPressure } from "./PenStyle";
 import { Point2 } from "./Smoothing";
-import { fillRibbon } from "./RibbonRenderer";
+import { discFloor, fillRibbon } from "./RibbonRenderer";
 import { liveInkColorFor } from "./InkTheme";
 import type { InkStroke } from "./Stroke";
 import { strokeRev } from "./StrokeRev";
@@ -64,6 +64,8 @@ type InlineBacking = {
 	width: number;
 	height: number;
 	backing: number;
+	/** The device ratio read when this backing was set; with backing it sets the disc floor. */
+	dpr: number;
 	cssScale: number;
 	hostZoom: boolean;
 	grid: number | null;
@@ -74,10 +76,10 @@ type InlineBacking = {
 
 /**
  * A ribbon point's round disc added to the current path, exactly as RibbonRenderer's paintRibbon adds it: screen
- * centre (x - cam.x) x zoom, radius max(0.25, hw x zoom), a moveTo to its rightmost point, then an anticlockwise arc.
+ * centre (x - cam.x) x zoom, radius max(floorR, hw x zoom), a moveTo to its rightmost point, then an anticlockwise arc.
  */
-function discPath(ctx: CanvasRenderingContext2D, cam: CameraState, p: Readonly<{ x: number; y: number; hw: number }>): void {
-	const r = Math.max(0.25, p.hw * cam.zoom);
+function discPath(ctx: CanvasRenderingContext2D, cam: CameraState, p: Readonly<{ x: number; y: number; hw: number }>, floorR: number): void {
+	const r = Math.max(floorR, p.hw * cam.zoom);
 	const sx = (p.x - cam.x) * cam.zoom;
 	const sy = (p.y - cam.y) * cam.zoom;
 	ctx.moveTo(sx + r, sy);
@@ -103,10 +105,10 @@ function runDir(cam: CameraState, run: Readonly<{ from: Point2; to: Point2 }> | 
  * known, a second contour wound the same way: the half-disc of radius r + CUT_BACK_REACH_PX behind the centre. Same
  * winding, so the fill is the union. No run: the strip disc alone.
  */
-function cutPath(ctx: CanvasRenderingContext2D, cam: CameraState, end: Readonly<{ x: number; y: number; hw: number }>, dir: { x: number; y: number } | undefined): void {
-	discPath(ctx, cam, end);
+function cutPath(ctx: CanvasRenderingContext2D, cam: CameraState, end: Readonly<{ x: number; y: number; hw: number }>, dir: { x: number; y: number } | undefined, floorR: number): void {
+	discPath(ctx, cam, end, floorR);
 	if (!dir) return;
-	const R = Math.max(0.25, end.hw * cam.zoom) + CUT_BACK_REACH_PX;
+	const R = Math.max(floorR, end.hw * cam.zoom) + CUT_BACK_REACH_PX;
 	const sx = (end.x - cam.x) * cam.zoom, sy = (end.y - cam.y) * cam.zoom;
 	const a = Math.atan2(dir.y, dir.x), q = Math.PI / 2;
 	ctx.moveTo(sx + R * Math.cos(a - q), sy + R * Math.sin(a - q));
@@ -119,12 +121,12 @@ function cutPath(ctx: CanvasRenderingContext2D, cam: CameraState, end: Readonly<
  * outside where they overlap): the strip disc's front half at radius r, its back half at r + CUT_BACK_REACH_PX. No run:
  * the strip disc alone.
  */
-function cutContour(ctx: CanvasRenderingContext2D, cam: CameraState, end: Readonly<{ x: number; y: number; hw: number }>, dir: { x: number; y: number } | undefined): void {
+function cutContour(ctx: CanvasRenderingContext2D, cam: CameraState, end: Readonly<{ x: number; y: number; hw: number }>, dir: { x: number; y: number } | undefined, floorR: number): void {
 	if (!dir) {
-		discPath(ctx, cam, end);
+		discPath(ctx, cam, end, floorR);
 		return;
 	}
-	const r = Math.max(0.25, end.hw * cam.zoom), R = r + CUT_BACK_REACH_PX;
+	const r = Math.max(floorR, end.hw * cam.zoom), R = r + CUT_BACK_REACH_PX;
 	const sx = (end.x - cam.x) * cam.zoom, sy = (end.y - cam.y) * cam.zoom;
 	const a = Math.atan2(dir.y, dir.x), q = Math.PI / 2;
 	ctx.moveTo(sx + r * Math.cos(a + q), sy + r * Math.sin(a + q));
@@ -343,7 +345,7 @@ export class TailRenderer {
 		const dpr = this.canvas.ownerDocument?.defaultView?.devicePixelRatio ?? backing;
 		const grid = backingGrid(backing, cssScale, dpr, hostZoom);
 		this.inlineBacking = {
-			width, height, backing, cssScale, hostZoom, grid,
+			width, height, backing, dpr, cssScale, hostZoom, grid,
 			...(this.translateSupported() ? compactTile(width, height, backing, grid, dpr) : { tileW: 0, tileH: 0 }),
 		};
 		this.backingScale = backing;
@@ -619,11 +621,12 @@ export class TailRenderer {
 	drawLasso(cam: CameraState, world: readonly Point2[], color: string): void {
 		if (world.length < 2) return;
 		this.markPaint();
-		const ctx = this.ctx;
+		const ctx = this.ctx, u = 1 / (this.inlineBacking?.cssScale ?? 1);
 		ctx.save();
 		ctx.strokeStyle = color;
-		ctx.lineWidth = 1.5;
-		ctx.setLineDash([6, 4]);
+		// Line and dashes in screen px at any canvas zoom.
+		ctx.lineWidth = 1.5 * u;
+		ctx.setLineDash([6 * u, 4 * u]);
 		ctx.beginPath();
 		ctx.moveTo((world[0]!.x - cam.x) * cam.zoom, (world[0]!.y - cam.y) * cam.zoom);
 		for (let i = 1; i < world.length; i++) {
@@ -648,12 +651,13 @@ export class TailRenderer {
 		step?: TransformParams
 	): void {
 		this.markPaint();
-		const ctx = this.ctx;
-		const pad = 6;
+		const ctx = this.ctx, u = 1 / (this.inlineBacking?.cssScale ?? 1);
+		// Line, dashes and the gap from the ink in screen px at any canvas zoom.
+		const pad = 6 * u;
 		ctx.save();
 		ctx.strokeStyle = color;
-		ctx.lineWidth = 1.5;
-		ctx.setLineDash([4, 4]);
+		ctx.lineWidth = 1.5 * u;
+		ctx.setLineDash([4 * u, 4 * u]);
 		if (step) {
 			const corners = framePoints(box, step, cam.zoom, this.inlineBacking?.cssScale ?? 1).corners;
 			ctx.beginPath();
@@ -816,7 +820,11 @@ export class TailRenderer {
 			],
 			// The head continues the wet ribbon; it has to be the same colour the
 			// ribbon under it was painted (InkTheme.ts).
-			liveInkColorFor(style)
+			liveInkColorFor(style),
+			false,
+			undefined,
+			false,
+			this.inlineBacking ?? undefined
 		);
 		this.growDirty(x1, y1, x2, y2, hw * cam.zoom + 2);
 		this.untrackedPixels = untracked;
@@ -826,7 +834,7 @@ export class TailRenderer {
 	 * Take a live highlighter's strip end disc off this canvas. The tip starts
 	 * at the strip's last point with the strip's half-width, so the tip behind its start lies inside the disc the strip
 	 * painted there; with both canvases washed that disc showed twice. The disc is the strip's own: same centre through
-	 * the same camera, radius max(0.25, hw x zoom), path built as RibbonRenderer builds it, so the edge this leaves is
+	 * the same camera, radius max(discFloor, hw x zoom), path built as RibbonRenderer builds it, so the edge this leaves is
 	 * the strip disc's complement. With the tip's run `run` (its start and front end) given, the cut also reaches
 	 * CUT_BACK_REACH_PX past that disc behind its centre (see cutPath), so the tip's round back end gives
 	 * up the anti-aliased ring it shares with the strip disc's edge. An erase only, inside the box the tip already marked
@@ -838,7 +846,7 @@ export class TailRenderer {
 		ctx.globalCompositeOperation = "destination-out";
 		ctx.fillStyle = "#000";
 		ctx.beginPath();
-		cutPath(ctx, cam, end, runDir(cam, run));
+		cutPath(ctx, cam, end, runDir(cam, run), discFloor(this.inlineBacking ?? undefined));
 		ctx.fill();
 		ctx.restore();
 	}
@@ -863,7 +871,7 @@ export class TailRenderer {
 		ctx.save();
 		ctx.beginPath();
 		ctx.rect((x0 - cam.x) * cam.zoom - pad, (y0 - cam.y) * cam.zoom - pad, (x1 - x0) * cam.zoom + 2 * pad, (y1 - y0) * cam.zoom + 2 * pad);
-		cutContour(ctx, cam, end, runDir(cam, { from, to }));
+		cutContour(ctx, cam, end, runDir(cam, { from, to }), discFloor(this.inlineBacking ?? undefined));
 		ctx.clip("evenodd");
 		this.drawHead(cam, style, from, to, pressure, hwWorld);
 		ctx.restore();
@@ -978,12 +986,13 @@ export function drawPin(ctx: CanvasRenderingContext2D, cam: CameraState, at: Poi
 }
 
 /**
- * An attached-ink label on any css-px layer: the text on a filled pill in the page's background, 6 css px left of and
+ * An attached-ink label on any css-px layer: the text on a filled pill in the page's background, 6 screen px left of and
  * above the box's top-left, sized in css px whatever the zoom. The tail draws it with the selection; the committed
  * layer draws a held group's tag with nothing selected.
  */
 export function drawTagPill(ctx: CanvasRenderingContext2D, cam: CameraState, box: { x: number; y: number }, label: string, color: string, background: string, cssScale: number): void {
-	const pad = 6;
+	// The selection box's pad in screen px, so the pill stays on the dashed box's corner at any canvas zoom.
+	const pad = 6 / cssScale;
 	ctx.save();
 	ctx.translate((box.x - cam.x) * cam.zoom - pad, (box.y - cam.y) * cam.zoom - pad);
 	ctx.scale(1 / cssScale, 1 / cssScale);

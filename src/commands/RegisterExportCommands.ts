@@ -13,9 +13,9 @@ import { stripMarkdownExtension } from "../util/MarkdownPath";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
 import { inkToSvg } from "../ink/SvgExport";
 import { keptShownStrokes } from "../inline/AttachFollow";
-import { inkToExportPdf } from "../ink/InkPdf";
+import { EXPORT_PAGE_DARK, exportPageNow, inkToExportPdf, PDF_PAGE_WHITE } from "../ink/InkPdf";
 import { setSnipPageSetting } from "../inline/InkOverlayClipboard";
-import { setPrintPageSetting } from "../inline/EmbedInkPrint";
+import { noticeUnseenInk, setPrintPageSetting } from "../inline/EmbedInkPrint";
 import { bytesOf } from "../pdf/PdfSyntax";
 import { createFreshFile } from "../export/CreateFreshFile";
 import { clipboardSize } from "../inline/InkClipboard";
@@ -46,10 +46,8 @@ declare module "../main" {
 		// search and sync treat it as an ordinary attachment.
 		this.addCommand({
 			id: "export-ink-svg",
-			// Named for what it is. "Export this note's ink as SVG" reads as a
-			// page export to anyone not thinking about the distinction, and what
-			// comes out is the drawing alone, cropped to itself, on no background.
-			name: tl("Export ink as SVG (drawing only)"),
+			// The drawing alone, cropped to itself, on no background.
+			name: tl("Export ink as an SVG (handwriting only)"),
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				const stored = file ? inlineInk.strokes(file.path) : undefined;
@@ -93,7 +91,7 @@ declare module "../main" {
 		// than failure. See pdf-plan.md, P2.
 		this.addCommand({
 			id: "export-ink-pdf",
-			name: tl("Export ink as PDF (drawing only)"),
+			name: tl("Export ink as a PDF (handwriting only)"),
 			checkCallback: (checking) => {
 				const file = this.app.workspace.getActiveFile();
 				const stored = file ? inlineInk.strokes(file.path) : undefined;
@@ -103,7 +101,9 @@ declare module "../main" {
 				if (!checking) {
 					// Attached ink where it is shown; mapped only for the run, not for each availability check.
 					// On the export page picked in the settings, read at each run.
-					const pdf = inkToExportPdf(this.exportedStrokes(file.path), this.settings.exportPage);
+					const strokes = this.exportedStrokes(file.path);
+					const page = exportPageNow(this.settings.exportPage);
+					const pdf = inkToExportPdf(strokes, page);
 					if (!pdf) {
 						new Notice(tl("Handwriting: no ink to export on this note"));
 						return true;
@@ -117,6 +117,7 @@ declare module "../main" {
 							(path) => this.app.vault.createBinary(path, bytesOf(pdf).buffer as ArrayBuffer)
 						).then(({ path: out }) => {
 							new Notice(tl("Handwriting: exported {out}", { out }));
+							noticeUnseenInk(strokes, page === "dark" ? EXPORT_PAGE_DARK : PDF_PAGE_WHITE, "export");
 						}),
 						"export ink as pdf",
 						() => new Notice(tl("Handwriting: the PDF export could not be written"))
@@ -277,6 +278,23 @@ declare module "../main" {
 				return true;
 			},
 		});
+		// The text bar's Highlight, listed on every PDF: the bar stands aside when other UI holds its place.
+		this.addCommand({
+			id: "highlight-pdf-text-selection",
+			name: tl("Highlight selected PDF text"),
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || file.extension.toLowerCase() !== "pdf") return false;
+				if (!checking) {
+					const controller = [...this.pdfFiles]
+						.map(([root, at]) => (at === file.path ? this.pdfInk.get(root) : undefined))
+						.find((c) => c?.hasTextPick());
+					if (!controller) new Notice(tl("Handwriting: select PDF text to highlight first"));
+					else runDetached(controller.highlightTextSelection(), "highlight the PDF text");
+				}
+				return true;
+			},
+		});
 		// Copy/paste ink, across notes too. The clipboard is the session's,
 		// never the system's: note-space coordinates mean nothing to other
 		// applications (the SVG export is for leaving the vault).
@@ -418,13 +436,15 @@ declare module "../main" {
 				return true;
 			},
 		});
-		this.addCommand({
-			id: "check-split-ink",
-			name: tl("Check for ink split across folders"),
-			callback: () => {
-				void this.reportSplitInk();
-			},
-		});
+		// Listed only while developer diagnostics is on, as the diagnostics commands are.
+		if (this.settings?.devDiagnostics === true)
+			this.addCommand({
+				id: "check-split-ink",
+				name: "Diagnostics: check for ink split across folders",
+				callback: () => {
+					void this.reportSplitInk();
+				},
+			});
 	}
 
 	/**

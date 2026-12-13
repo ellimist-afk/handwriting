@@ -4,7 +4,7 @@ import { familyOf, isPdfInkId, pdfInkIdFromHead } from "../pdf/PdfIdentity";
 import type { PdfHead } from "../pdf/PdfHead";
 import { sha256 } from "../pdf/Sha256";
 import { isLiveSidecarName } from "../persistence/InkFolder";
-import { isSyncToolCopyName, syncToolCopyOf } from "../persistence/SyncToolCopies";
+import { isSyncToolCopyName, oneDriveCopyOf, syncToolCopyOf } from "../persistence/SyncToolCopies";
 import { SLIDES_SIDECAR_SUFFIX } from "../slides/SlidesSections";
 import { tl } from "../i18n/tl";
 
@@ -24,6 +24,8 @@ export interface FindInkLookups {
 	pending?: (pageId: string) => "busy" | "wait" | null;
 	/** True while a deleted PDF at the path is in its grace, opened this session or not. */
 	pdfWaiting?: (path: string) => boolean;
+	/** The file the store serves for the page now, its pin first; asked only of a page with a live file in more than one ink folder. */
+	shownPath?: (pageId: string) => Promise<string>;
 }
 
 export type FoundWhere = "trash" | "kept" | "decided" | "none-found";
@@ -45,6 +47,7 @@ export type FoundKind =
 	| "flush"
 	| "sync-copy"
 	| "decided"
+	| "split-copy"
 	| "live";
 
 export interface FoundRow {
@@ -91,7 +94,8 @@ export interface ShowFileHost {
 
 /** The list's screen words, kept word for word as typed. */
 export const FIND_INK_WORDS = Object.freeze({
-	command: tl("Recover ink"),
+	command: tl("Ink recovery window (recover lost ink)"),
+	title: tl("Recover ink"),
 	tagline: tl("Orphaned ink: ink that is not on a note or PDF right now."),
 	empty: tl("There is no ink to recover."),
 	restore: tl("Restore"),
@@ -290,9 +294,12 @@ export async function findInkOffPage(adapter: FindInkAdapter, folders: readonly 
 		const kept = await listFiles(adapter, folder);
 		const trash = await listFiles(adapter, `${folder}/trash`);
 		if (kept === null || trash === null) unchecked = true;
+		// A OneDrive copy (`oneDriveCopyOf`) is a kept sync-copy of its live page.
+		const oneDrive = { names: new Set((kept ?? []).map(baseOf)), read: (name: string) => adapter.read(`${folder}/${name}`).catch(() => null), noteOwns: (id: string) => lookups.notesFor(id).length > 0 };
 		for (const path of kept ?? []) {
 			const n = nameKept(path);
-			if (n) named.push(n);
+			const of = n?.kind === "live" ? await oneDriveCopyOf(baseOf(path), oneDrive) : null;
+			if (n) named.push(of === null ? n : { path, where: "kept", kind: "sync-copy", nameId: of, stamp: null });
 		}
 		for (const path of trash ?? []) {
 			const n = nameTrash(path);
@@ -314,9 +321,22 @@ export async function findInkOffPage(adapter: FindInkAdapter, folders: readonly 
 		heads.set(path, answer);
 		return answer;
 	};
+	// A page with a live file in more than one ink folder: the one the store serves, asked once per page.
+	const livePaths = new Map<string, string[]>();
+	for (const n of named) if (n.kind === "live" && n.nameId !== null) livePaths.set(n.nameId, [...(livePaths.get(n.nameId) ?? []), n.path]);
+	const served = new Map<string, string | null>();
+	const servedAt = async (pageId: string): Promise<string | null> => {
+		const at = livePaths.get(pageId) ?? [];
+		if (at.length < 2 || lookups.shownPath === undefined) return null;
+		if (!served.has(pageId)) {
+			const path = await lookups.shownPath(pageId).catch(() => null);
+			served.set(pageId, path !== null && at.includes(path) ? path : null);
+		}
+		return served.get(pageId) ?? null;
+	};
 	const rows: FoundRow[] = [];
 	for (const n of named) {
-		const row = await rowOf(adapter, lookups, n, headAt, inkFolders);
+		const row = await rowOf(adapter, lookups, n, headAt, inkFolders, servedAt);
 		if (row) rows.push(row);
 	}
 	rows.sort((a, b) => b.date - a.date || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -343,13 +363,25 @@ function noteIdOf(pageId: string): string {
 	return pageId.endsWith(SLIDES_SIDECAR_SUFFIX) ? pageId.slice(0, -SLIDES_SIDECAR_SUFFIX.length) : pageId;
 }
 
-async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named, headAt: (path: string) => Promise<HeadAnswer>, folders: readonly string[]): Promise<FoundRow | null> {
+async function rowOf(
+	adapter: FindInkAdapter,
+	lookups: FindInkLookups,
+	n: Named,
+	headAt: (path: string) => Promise<HeadAnswer>,
+	folders: readonly string[],
+	servedAt: (pageId: string) => Promise<string | null>
+): Promise<FoundRow | null> {
 	const live = n.kind === "live";
 	const nameId = n.nameId !== null && isSafePageId(n.nameId) ? n.nameId : null;
 	// A file a save or a wait still holds is left out.
 	if ((live || n.kind === "tmp" || n.kind === "flush") && nameId !== null && lookups.pending?.(nameId)) return null;
-	// A live page whose note is found is on its page.
-	if (live && nameId !== null && !isPdfInkId(nameId) && lookups.notesFor(noteIdOf(nameId)).length > 0) return null;
+	// A live page whose note is found is on its page; its live file in another ink folder, not the one served, is a hidden copy.
+	let shown: string | null = null;
+	if (live && nameId !== null && !isPdfInkId(nameId) && lookups.notesFor(noteIdOf(nameId)).length > 0) {
+		shown = await servedAt(nameId);
+		if (shown === null || shown === n.path) return null;
+	}
+	const hidden = shown !== null;
 	let text: string | null;
 	try {
 		text = await adapter.read(n.path);
@@ -358,10 +390,12 @@ async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named,
 	}
 	const read = text === null ? { page: null, innerId: null, foreign: false } : readPage(text, nameId ?? "unknown");
 	if (live && read.foreign) return null;
+	// A hidden copy byte for byte the served one is no row.
+	if (shown !== null && text !== null && text === (await adapter.read(shown).catch(() => null))) return null;
 	const pageId = read.innerId ?? nameId;
 	const page = read.page;
 	// A copy that holds no stroke, text box or picture is no row; one that cannot be read still is.
-	if (!live && page !== null && page.strokes.length === 0 && page.textBoxes.length === 0 && page.images.length === 0) return null;
+	if ((!live || hidden) && page !== null && page.strokes.length === 0 && page.textBoxes.length === 0 && page.images.length === 0) return null;
 	const pdf = page?.surface === "pdf" || (pageId !== null && isPdfInkId(pageId));
 	const pdfPaths = pdf && page ? [...(page.pdfPaths ?? [])] : [];
 	// Live PDF ink a PDF deletion still holds by its path is left out, as any wait is.
@@ -393,8 +427,8 @@ async function rowOf(adapter: FindInkAdapter, lookups: FindInkLookups, n: Named,
 	const inkGone = n.kind !== "trash-wipe" ? undefined : page !== null && pageId !== null && isSafePageId(pageId) && (await inkGoneFromPage(adapter, folders, pageId, page));
 	return {
 		path: n.path,
-		where: n.where,
-		kind: n.kind,
+		where: hidden ? "kept" : n.where,
+		kind: hidden ? "split-copy" : n.kind,
 		pageId,
 		presentation: pageId !== null && pageId.endsWith(SLIDES_SIDECAR_SUFFIX),
 		pdf,

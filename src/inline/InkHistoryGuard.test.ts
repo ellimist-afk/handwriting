@@ -34,6 +34,7 @@ function editor() {
 		}),
 		scrollDOM: { scrollLeft: 7, scrollTop: 9 },
 		scrollSnapshot: () => snapshot.of(++snapshots),
+		requestMeasure: vi.fn(),
 		dispatch(spec: TransactionSpec | Transaction) {
 			const tr = spec instanceof Transaction ? spec : this.state.update(spec);
 			const startState = this.state;

@@ -133,6 +133,10 @@ export interface PdfInkHost {
 	notice(message: string): void;
 	prepareExternalAdoption?(id: string, outgoing: PageData): Promise<ExternalAdoptionPrep>;
 	acceptExternalAdoption?(prepared: PreparedExternalAdoption): void;
+	/** Whether a pen is on the screen now; each ask makes sure pen contacts are watched. Absent: no pen is down. */
+	penDown?(): boolean;
+	/** Whether `id`'s ink file is where the load reads it, with no bytes read. Absent: a check under the lock never loads. */
+	inkFileThere?(id: string): Promise<boolean>;
 }
 
 /** Only the claim and recycle operations needed for a deleted PDF. */
@@ -448,6 +452,18 @@ const unsavedWhileUnreadable = new WeakSet<PdfRecord>();
 const renamedOffUnderLock = new WeakMap<PdfRecord, Set<string>>();
 
 /**
+ * The wait between looks at a damaged ink file: while ink is owed under its lock, and from a read that finds it gone to
+ * the look that lifts the lock (a sync replacing the file writes it back first).
+ */
+const GONE_LOOK_MS = 10_000;
+
+/** How long that look waits again when a pen is down at its time. */
+const GONE_LOOK_PEN_MS = 1000;
+
+/** Locked records read again at an app close or plugin unload: that read lifts the lock if the file is gone, and spends the mark. */
+const readAtExit = new WeakSet<PdfRecord>();
+
+/**
  * Fold a live page back into the document list. Every stroke that survived
  * the gesture stays in its own slot, and new pieces follow the survivor before
  * them (or come first, at the page's first slot); a removed stroke's slot is
@@ -548,6 +564,10 @@ function strokeCount(rec: PdfRecord): number {
 export class PdfInkStore {
 	private byId = new Map<string, PdfRecord>();
 	private host: PdfInkHost | null = null;
+	/** Locked records' waiting looks at their ink file: the timer, whether it has come, and whether a read found the file gone. */
+	private readonly goneLooks = new Map<PdfRecord, { timer: number; due: boolean; gone: boolean }>();
+	/** Set at unload: no look is armed after it. */
+	private looksStopped = false;
 	private pendingDeleted = new Map<string, PendingPdfDeletion>();
 	/** The claim moves whose write waits, by ink id. */
 	private claimWaits = new Map<string, ClaimWait>();
@@ -968,7 +988,17 @@ export class PdfInkStore {
 		});
 		try {
 			const result = await this.host.load(id, { restore: false });
-			if (!result) return false;
+			if (!result) {
+				// A damaged file gone: still locked at the first such read, lifted at the look after the wait or at an exit.
+				if (rec.unreadableLocked) {
+					const look = this.goneLooks.get(rec);
+					if (readAtExit.has(rec) || (look?.gone === true && look.due)) this.liftGone(id, rec);
+					else this.armLook(id, rec, true);
+				}
+				return false;
+			}
+			// A file is there: a look waiting on its absence is dropped.
+			this.dropGoneLook(rec);
 			// `damaged` means the bytes could not be understood and `data` is a
 			// PLACEHOLDER, not the user's ink. Writing it would overwrite what
 			// the file actually held, so this is the fail-closed case.
@@ -979,6 +1009,7 @@ export class PdfInkStore {
 					"noticed",
 					tl("Handwriting: this PDF's ink file could not be read yet. New ink on it is not saved until it loads.")
 				);
+				if (unsavedWhileUnreadable.has(rec)) this.armLook(id, rec, false);
 				return false;
 			}
 			rec.unreadableLocked = false;
@@ -1028,6 +1059,8 @@ export class PdfInkStore {
 			if (unsavedWhileUnreadable.has(rec)) this.persist(id, rec);
 			return persisted.length > 0;
 		} finally {
+			// The exit mark is spent by the read it marked, whatever that read found.
+			readAtExit.delete(rec);
 			// A reload must recover before queued writes can snapshot the record,
 			// including when the read throws. A valid empty page was adopted too.
 			if (rec.basePage === null) recoverUnadopted?.();
@@ -1035,6 +1068,65 @@ export class PdfInkStore {
 			rec.loadInFlight = null;
 			settle();
 		}
+	}
+
+	/** The damaged file is still gone: nothing is left to write over, so the lock lifts and the ink owed under it is saved. */
+	private liftGone(id: string, rec: PdfRecord): void {
+		this.dropGoneLook(rec);
+		rec.unreadableLocked = false;
+		if (unsavedWhileUnreadable.has(rec)) this.persist(id, rec);
+	}
+
+	/**
+	 * One more read of a locked record's ink file after GONE_LOOK_MS, put off while a pen is down. `gone`: a read just
+	 * found the file gone, and this look lifts the lock if it is still gone; it replaces a waiting check. Otherwise a
+	 * check while ink is owed: the poll does not read a damaged file that is then removed, so the check asks whether
+	 * the file is there and reads it only when it is not. Ink owed under the lock was never scheduled, so the page
+	 * store's pen watch may be off: the ask here starts it.
+	 */
+	private armLook(id: string, rec: PdfRecord, gone: boolean): void {
+		const waiting = this.goneLooks.get(rec);
+		if (this.looksStopped || (waiting !== undefined && (waiting.gone || !gone))) return;
+		this.dropGoneLook(rec);
+		this.host?.penDown?.();
+		const look = { timer: 0, due: false, gone };
+		const fire = (): void => {
+			if (this.byId.get(id) !== rec || !rec.unreadableLocked) {
+				this.goneLooks.delete(rec);
+				return;
+			}
+			// A look that finds the file back parses it and re-orders the strokes, so none is taken under a pen.
+			if (this.host?.penDown?.() === true) {
+				look.timer = timerHost().setTimeout(fire, GONE_LOOK_PEN_MS);
+				return;
+			}
+			look.due = true;
+			const read = (gone ? this.ensureLoaded(id) : this.checkThenLoad(id, rec, look)).finally(() => {
+				// A look whose read threw or did not run leaves no stale entry: the checks go on while ink is owed.
+				if (this.goneLooks.get(rec) !== look) return;
+				this.goneLooks.delete(rec);
+				if (rec.unreadableLocked && unsavedWhileUnreadable.has(rec)) this.armLook(id, rec, false);
+			});
+			runDetached(read, `look again for the ink file of ${id}`);
+		};
+		look.timer = timerHost().setTimeout(fire, GONE_LOOK_MS);
+		this.goneLooks.set(rec, look);
+	}
+
+	/** A check: no file there, and the check still waiting on it, is the one case that reads; the read alone may lift. */
+	private async checkThenLoad(id: string, rec: PdfRecord, look: object): Promise<void> {
+		const ask = this.host?.inkFileThere?.(id);
+		if (ask === undefined || (await ask)) return;
+		if (this.goneLooks.get(rec) !== look || this.byId.get(id) !== rec || !rec.unreadableLocked) return;
+		await this.ensureLoaded(id);
+	}
+
+	/** Stop a waiting look, if any. */
+	private dropGoneLook(rec: PdfRecord): void {
+		const look = this.goneLooks.get(rec);
+		if (!look) return;
+		timerHost().clearTimeout(look.timer);
+		this.goneLooks.delete(rec);
 	}
 
 	/** Add a finished stroke and persist. */
@@ -1148,9 +1240,13 @@ export class PdfInkStore {
 	 * Refuses while a read is in flight or the record is locked, for the same
 	 * reason `persist` does: dropping the record would reset the lock, and the
 	 * next stroke would write into a file we had already decided not to touch.
+	 *
+	 * `atExit`: an app close or plugin unload reads again; there a damaged file found gone, by this read or one already
+	 * out, lifts the lock at once.
 	 */
-	async reloadExternal(id: string): Promise<boolean> {
+	async reloadExternal(id: string, atExit = false): Promise<boolean> {
 		const rec = this.held(id);
+		if (atExit && rec?.unreadableLocked) readAtExit.add(rec);
 		if (!rec || rec.load !== "yes") return false;
 		if (rec.loadInFlight || rec.futureLocked) return false;
 		if (rec.unreadableLocked) {
@@ -1721,9 +1817,13 @@ export class PdfInkStore {
 	/**
 	 * Unload stops the grace and retry timers but keeps the saved list: the
 	 * next session restores each deletion, a deferred one's paths new at its
-	 * defer too, and gives it its grace again.
+	 * defer too, and gives it its grace again. It also drops every waiting look
+	 * for a damaged file found gone, and no look is armed after it.
 	 */
 	cancelPendingDeletes(): void {
+		this.looksStopped = true;
+		for (const look of this.goneLooks.values()) timerHost().clearTimeout(look.timer);
+		this.goneLooks.clear();
 		for (const pending of this.pendingDeleted.values()) timerHost().clearTimeout(pending.timer);
 		this.pendingDeleted.clear();
 		for (const wait of this.claimWaits.values()) timerHost().clearTimeout(wait.timer);
@@ -2227,8 +2327,9 @@ export class PdfInkStore {
 	private persist(id: string, rec: PdfRecord): void {
 		if (!this.host) return; // session-memory mode
 		if (rec.unreadableLocked) {
-			// Already noticed. Saved at the next sound read.
+			// Already noticed. Saved at the next sound read, or once the file is found gone and still gone.
 			unsavedWhileUnreadable.add(rec);
+			this.armLook(id, rec, false);
 			return;
 		}
 		if (rec.futureLocked) return; // already noticed

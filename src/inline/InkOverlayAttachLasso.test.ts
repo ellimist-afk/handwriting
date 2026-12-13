@@ -50,6 +50,7 @@ function rig(path: string) {
 	const selection = new SelectionModel();
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	Object.assign(overlay, {
+		pinchRefScale: null, pinchPreview: false,
 		lineAnchorState: anchors,
 		view: {
 			scaleY: 1,

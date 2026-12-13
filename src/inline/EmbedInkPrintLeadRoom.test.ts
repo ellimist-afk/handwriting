@@ -375,12 +375,12 @@ const DESKTOP_AT_BASE: { shape: string[]; paths: string } = {
 	shape: [
 		"layer vb=0 -44 42 152 w=42 h=152 top=56px left=0px pos= paths=4 class=handwriting-embed-ink is-stripped",
 		"root min-height=208px attr=208px",
-		"block 0 mt=64.00px mb=0px pos=relative break=avoid",
+		"block 0 mt=64.00px mb=0px pos=relative break=",
 		"  room vb=0 24 42 72 w=42 h=72 top= left=-32px pos=relative paths=1",
 		"  strip vb=0 -44 42 68 w=42 h=68 top=-44px left=-32px pos= paths=2",
-		"block 1 mt=0px mb= pos=relative break=avoid",
+		"block 1 mt=0px mb= pos=relative break=",
 		"  strip vb=0 96 42 12 w=42 h=12 top=0px left=-32px pos= paths=1",
-		"block 2 mt= mb= pos=relative break=avoid",
+		"block 2 mt= mb= pos=relative break=",
 	],
 	paths: "4cbfd3c0633d8",
 };

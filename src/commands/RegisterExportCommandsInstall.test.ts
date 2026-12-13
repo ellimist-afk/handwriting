@@ -12,8 +12,8 @@
  * install it still type-checks, because the module augmentation declares it, and onload would only fail when it
  * reached the call.
  *
- * THE PHASE. Run on a bare plugin, it registers its thirteen commands, none of them behind a setting. The place of
- * the call in the whole list is pinned in RegisterCommandsCensus.test.ts.
+ * THE PHASE. Run on a bare plugin, it registers its thirteen commands, and the split-ink check last only while
+ * devDiagnostics is on. The place of the call in the whole list is pinned in RegisterCommandsCensus.test.ts.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -23,9 +23,43 @@ import { HandwritingPlugin } from "../main";
 
 /** The plugin surface the export registrations read while they register, on a plugin built without its constructor. */
 type BarePlugin = {
-	addCommand(command: { id: string }): unknown;
+	addCommand(command: { id: string; name: string }): unknown;
+	settings: { devDiagnostics: boolean };
 	registerExportSelectionCommands(): void;
 };
+
+const IDS_DEV_OFF = [
+	"export-ink-svg",
+	"export-ink-pdf",
+	"flatten-pdf-ink",
+	"snip-pdf-selection",
+	"delete-all-pdf-ink",
+	"highlight-pdf-text-selection",
+	"delete-selected-ink",
+	"copy-selected-ink",
+	"cut-selected-ink",
+	"paste-ink",
+	"attach-ink-to-text",
+	"detach-ink",
+	"delete-all-ink",
+];
+
+/** Each registered command's id and name, in order. */
+function registered(devDiagnostics: boolean): { id: string; name: string }[] {
+	const plugin = Object.create(HandwritingPlugin.prototype) as BarePlugin;
+	const commands: { id: string; name: string }[] = [];
+	plugin.addCommand = (command) => {
+		commands.push({ id: command.id, name: command.name });
+		return command;
+	};
+	plugin.settings = { devDiagnostics };
+	plugin.registerExportSelectionCommands();
+	return commands;
+}
+
+function registeredIds(devDiagnostics: boolean): string[] {
+	return registered(devDiagnostics).map((c) => c.id);
+}
 
 function expectInstalled(proto: object): void {
 	const d = Object.getOwnPropertyDescriptor(proto, "registerExportSelectionCommands");
@@ -41,28 +75,17 @@ function expectInstalled(proto: object): void {
 describe("export and selection command registrations on the plugin prototype", () => {
 	it("load with the export file imported first, and the registrations run on a bare plugin", () => {
 		expect(typeof installRegisterExportCommands).toBe("function");
-		const plugin = Object.create(HandwritingPlugin.prototype) as BarePlugin;
-		const ids: string[] = [];
-		plugin.addCommand = (command) => {
-			ids.push(command.id);
-			return command;
-		};
-		plugin.registerExportSelectionCommands();
-		expect(ids).toEqual([
-			"export-ink-svg",
-			"export-ink-pdf",
-			"flatten-pdf-ink",
-			"snip-pdf-selection",
-			"delete-all-pdf-ink",
-			"delete-selected-ink",
-			"copy-selected-ink",
-			"cut-selected-ink",
-			"paste-ink",
-			"attach-ink-to-text",
-			"detach-ink",
-			"delete-all-ink",
-			"check-split-ink",
-		]);
+		expect(registeredIds(false)).toEqual(IDS_DEV_OFF);
+	});
+
+	it("the split-ink check is registered only while devDiagnostics is on", () => {
+		expect(registeredIds(false)).not.toContain("check-split-ink");
+		expect(registeredIds(true)).toEqual([...IDS_DEV_OFF, "check-split-ink"]);
+	});
+
+	it("with devDiagnostics on, the split-ink check is named as the diagnostics commands are", () => {
+		const split = registered(true).filter((c) => c.id === "check-split-ink");
+		expect(split).toEqual([{ id: "check-split-ink", name: "Diagnostics: check for ink split across folders" }]);
 	});
 
 	it("registerExportSelectionCommands is a prototype method with a class method's descriptor", () => {

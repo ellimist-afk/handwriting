@@ -41,6 +41,7 @@ async function flushOnce(): Promise<void> {
 beforeEach(() => {
 	mocks.captured.length = 0;
 	vi.stubGlobal("window", globalThis);
+	vi.stubGlobal("screen", { width: 1920, height: 1080 });
 });
 afterEach(() => {
 	delete (globalThis as { require?: unknown }).require;

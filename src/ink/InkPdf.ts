@@ -27,7 +27,7 @@
 import { InkStroke } from "./Stroke";
 import { HIGHLIGHTER_ALPHA } from "./PenStyle";
 import { normalizeInkColor } from "./InkColor";
-import { exportInkColor, isDarkTheme } from "./InkTheme";
+import { exportInkColor, isDarkTheme, readableInkColor } from "./InkTheme";
 import { Disc, Pt, strokeOutline } from "./StrokeOutline";
 
 /** CSS pixels to PDF points: 96 dpi to 72 dpi. */
@@ -66,9 +66,13 @@ export function pdfNum(v: number): string {
 export function pdfColor(
 	tool: InkStroke["tool"],
 	hex: unknown,
-	destination?: string | null
+	destination?: string | null,
+	ownRow = false
 ): string {
-	const safe = exportInkColor(normalizeInkColor(tool, hex), destination, tool);
+	const stored = normalizeInkColor(tool, hex);
+	// ownRow: the caller's own setting row decides, so Keep original colors on the export row does not apply.
+	const safe = !ownRow ? exportInkColor(stored, destination, tool)
+		: destination === null || destination === undefined ? stored : readableInkColor(stored, destination, tool);
 	const n = Number.parseInt(safe.slice(1), 16);
 	return `${pdfNum(((n >> 16) & 0xff) / 255)} ${pdfNum(((n >> 8) & 0xff) / 255)} ${pdfNum((n & 0xff) / 255)}`;
 }
@@ -153,19 +157,19 @@ export function strokePdfOps(stroke: InkStroke): string {
  * `f` is nonzero winding, which is what unions each outline with its discs -
  * see StrokeOutline for why that pairing is the shape.
  */
-function runs(strokes: readonly InkStroke[], destination?: string | null): string {
+function runs(strokes: readonly InkStroke[], destination?: string | null, ownRow = false): string {
 	let out = "";
 	let i = 0;
 	while (i < strokes.length) {
 		// Grouped on the colour actually WRITTEN, so two stored colours that
 		// adapt to one value share one colour setting instead of emitting it twice.
-		const color = pdfColor(strokes[i]!.tool, strokes[i]!.color, destination);
+		const color = pdfColor(strokes[i]!.tool, strokes[i]!.color, destination, ownRow);
 		let ops = "";
 		// Highlighter paths waiting for the run's one fill.
 		let open = false;
 		while (
 			i < strokes.length &&
-			pdfColor(strokes[i]!.tool, strokes[i]!.color, destination) === color
+			pdfColor(strokes[i]!.tool, strokes[i]!.color, destination, ownRow) === color
 		) {
 			const one = strokePdfOps(strokes[i]!);
 			if (one !== "") {
@@ -191,15 +195,16 @@ export function inkPdfContent(
 	strokes: readonly InkStroke[],
 	heightPx: number,
 	gsName = "GSa",
-	destination?: string | null
+	destination?: string | null,
+	ownRow = false
 ): string {
 	const hi = strokes.filter((s) => s.tool === "highlighter");
 	const pen = strokes.filter((s) => s.tool !== "highlighter");
 	// Flip once: PDF counts y upward from the bottom, ink counts it downward
 	// from the top. Everything after this is written in note coordinates.
 	let out = `q 1 0 0 -1 0 ${pdfNum(heightPx)} cm `;
-	if (hi.length > 0) out += `q /${gsName} gs ${runs(hi, destination)}Q `;
-	out += runs(pen, destination);
+	if (hi.length > 0) out += `q /${gsName} gs ${runs(hi, destination, ownRow)}Q `;
+	out += runs(pen, destination, ownRow);
 	return out + "Q";
 }
 
@@ -214,14 +219,14 @@ export function inkPdfContent(
  * No colour state outside `rg` and no `gs`: a group starts from the default
  * state, and the alpha and blend belong to the one draw of it.
  */
-export function highlightFills(strokes: readonly InkStroke[], destination?: string | null): string {
+export function highlightFills(strokes: readonly InkStroke[], destination?: string | null, ownRow = false): string {
 	let out = "";
 	let color = "";
 	for (const s of strokes) {
 		if (s.tool !== "highlighter") continue;
 		const one = strokePdfOps(s);
 		if (one === "") continue;
-		const next = pdfColor(s.tool, s.color, destination);
+		const next = pdfColor(s.tool, s.color, destination, ownRow);
 		if (next !== color) out += `${next} rg `;
 		color = next;
 		out += `${one}f `;
@@ -353,24 +358,21 @@ export const EXPORT_PAGE_DARK = "#1e1e1e";
  */
 export type ExportPage = "white" | "dark" | "theme";
 
-/**
- * Coerce stored or user input to a choice. Anything but `"dark"` or `"theme"`
- * is white: a missing key, a value from a newer version or a hand-edited
- * config all get the page every export had before the choice existed.
- */
+/** Coerce stored or user input to a choice: white, dark and theme are kept; anything else, a missing key included, is theme (Automatic). */
 export function normalizeExportPage(raw: unknown): ExportPage {
-	return raw === "dark" || raw === "theme" ? raw : "white";
+	return raw === "white" || raw === "dark" ? raw : "theme";
 }
 
 /**
- * The page one export paints, from the stored choice. Match theme reads
+ * The page one export paints, from the stored choice. Automatic reads
  * Obsidian's theme here, once: the export holds this one answer for its page
  * and for the colour its ink is made readable on, so the two cannot differ.
+ * With no document to read, Automatic is white.
  */
 export function exportPageNow(raw: unknown): "white" | "dark" {
 	const page = normalizeExportPage(raw);
 	if (page !== "theme") return page;
-	return isDarkTheme() ? "dark" : "white";
+	return typeof document !== "undefined" && isDarkTheme(document) ? "dark" : "white";
 }
 
 /**
@@ -450,7 +452,7 @@ export function inkToPdf(
  * page nothing paints is white in every reader. Dark paints the page first
  * and makes the ink readable on it. "Keep original colors" still leaves the
  * ink as drawn on either page, because `exportInkColor` honours that switch.
- * Match theme is one of the two, decided once here for this export.
+ * Automatic is one of the two, decided once here for this export.
  */
 export function inkToExportPdf(strokes: readonly InkStroke[], page: unknown): string {
 	if (exportPageNow(page) === "white") return inkToPdf(strokes);

@@ -179,6 +179,8 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 							.join("\n")
 					: " (none this session)"),
 			`  pinches bridged: ${this.pinchBridge.bridged}`,
+			`  pinch ends by cause: ${this.pinchBridge.describeEnds()}`,
+			`  last pinch end that was not a lift: ${this.pinchBridge.lastEndNotLift ?? "(none this session)"}`,
 			`  ribbon cache (all surfaces): ${ribbonCacheStats().hits} hit / ${ribbonCacheStats().misses} miss`,
 			`  ink metrics (${this.metrics.summaries.length} stroke(s) this session):` +
 				(this.metrics.summaries.length > 0
@@ -264,6 +266,8 @@ function pdfRawShouldEmitBatch(index: number): boolean {
 		this.frameTicking = true;
 		const tick = (ts: number): void => {
 			if (!this.frameTicking) return;
+			// A change that would alter the held shape takes it off at the next frame, pen moving or not, as on a note.
+			this.snapPreview?.check();
 			this.metrics.recordFrame(ts);
 			this.win.requestAnimationFrame(tick);
 		};

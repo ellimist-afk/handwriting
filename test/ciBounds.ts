@@ -57,4 +57,6 @@ export const CI_TIMING_RENDER_FILES: readonly string[] = [
 	"WetAllocLatency.test.ts",
 	// The read waits up to 8 s of frames for a crisp one; the runner's software raster delivered none in 8 s (1.4.24 push).
 	"ZoomOutStandInWiggle.arm.test.ts",
+	// The pin's place in the note differs by machine; on the runner it stood outside the pane at the ceiling (1.5.5 push).
+	"PinDropHeld.test.ts",
 ];

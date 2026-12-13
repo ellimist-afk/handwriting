@@ -5,6 +5,7 @@
 import { setIcon } from "obsidian";
 import { onPenToolsChanged } from "./PenToolsMode";
 import { DEFAULT_PEN, HIGHLIGHTER_PEN } from "../ink/PenStyle";
+import { PEN_MIN_MULT } from "../ink/InkSize";
 import { installMethods } from "./InstallMethods";
 import { collapsedSession, liveStrips, type MobileToolsHost, type MobileToolsOptions, multToPx, paintValue, pxToMult, type SliderParts, type MobileTools } from "./MobileTools";
 import { tl } from "../i18n/tl";
@@ -82,7 +83,8 @@ declare module "./MobileTools" {
 		// only thing on screen, and a collapsed toolbar is the state a phone
 		// spends most of its time in. Same threshold, so the tap above still
 		// reads as a tap.
-		this.armDrag(this.pill);
+		// A preview strip is looked at, not moved: neither of its handles arms a drag.
+		if (opts.preview !== true) this.armDrag(this.pill);
 		this.listenOn(parent.ownerDocument);
 		this.el = parent.createDiv({ cls: "handwriting-mobile-tools" });
 		// The whole strip, its grip and its pops included: see the pill above.
@@ -116,7 +118,7 @@ declare module "./MobileTools" {
 		});
 		this.grip.dataset.ignoreSwipe = "true";
 		this.grip.createDiv({ cls: "handwriting-tools-grip-dots" });
-		this.armDrag(this.grip);
+		if (opts.preview !== true) this.armDrag(this.grip);
 		// The recording indicator lives HERE, not the status bar: status
 		// bars get hidden by themes and snippets, and an indicator nobody
 		// can see indicates nothing. The strip is the plugin's own chrome.
@@ -337,23 +339,13 @@ declare module "./MobileTools" {
 			this.strokeChip = chip(tl("Stroke"), true);
 			this.reticleChip = chip(tl("Reticle"), false);
 		}
-		// Bounds are the OLD slider's own multiplier range (0.3-3) times the
-		// pen's base width, so dragging to either end of this px slider
-		// produces exactly the multiplier the old slider produced at that
-		// same end - never a mult outside what clampInkSize already allows.
-		// Step 0.1px, not a mechanically converted 0.05 mult (0.11px): the
-		// pen's whole range is under 6px, where 0.1px is already a finer
-		// grain than the eye can place, and it reads as a round number.
+		// Pen range: the pen's smallest size up to 3x its default width.
 		this.penSlider = dropSlider(
 			tl("Pen size"),
-			String(multToPx(0.3, DEFAULT_PEN.baseWidth)),
+			String(multToPx(PEN_MIN_MULT, DEFAULT_PEN.baseWidth)),
 			String(multToPx(3, DEFAULT_PEN.baseWidth)),
-			// A grid from this fractional min (0.66) never lands exactly on the
-			// default (1x = 2.2px) or the max (3x = 6.6px) at a 0.1 step either -
-			// both sat 0.04px off the nearest grid point (item 137). 0.01 divides
-			// evenly into both distances from this min, so dragging to either
-			// lands on it exactly.
-			"0.01",
+			// A step that lands exactly on the default and the top from this bottom.
+			"0.005",
 			(v, c) => this.host.setInkSizeMult("pen", pxToMult(v, DEFAULT_PEN.baseWidth), c),
 			"pen"
 		);

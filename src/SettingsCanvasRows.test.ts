@@ -110,27 +110,27 @@ const isOff = (r: Row): boolean => {
 	return typeof d === "function" ? d() : d === true;
 };
 
-describe("the Infinite Canvas row says what it turns on", () => {
+describe("the Infinite Canvas row's description", () => {
 	it("carries the Infinite Canvas description, word for word", async () => {
 		const tab = await tabFor({});
-		expect(row(tab, "Infinite canvas").desc).toBe("Let the page grow as you write and scroll. Also turns on the zoom bar. Global setting. Default off.");
+		expect(row(tab, "Infinite canvas").desc).toBe("The note turns into an infinite canvas. You can zoom in and out. Global setting. Default off.");
 	});
 });
 
 describe("the Zoom bar row is live whether the canvas is on or off", () => {
-	it("says what it needs", async () => {
+	it("says where it shows", async () => {
 		const tab = await tabFor({});
-		expect(row(tab, "Zoom bar").desc).toContain("Needs Infinite canvas on for the note.");
+		expect(row(tab, "Zoom bar visibility").desc).toContain("on Infinite canvas notes.");
 	});
 
 	it("is live with the canvas off", async () => {
 		const off = await tabFor({ extendCanvasWhileScrolling: false });
-		expect(isOff(row(off, "Zoom bar")), "canvas off: the row stays usable to hide the bar").toBe(false);
+		expect(isOff(row(off, "Zoom bar visibility")), "canvas off: the row stays usable to hide the bar").toBe(false);
 	});
 
 	it("is live with the canvas on", async () => {
 		const on = await tabFor({ extendCanvasWhileScrolling: true });
-		expect(isOff(row(on, "Zoom bar")), "canvas on: the row is live").toBe(false);
+		expect(isOff(row(on, "Zoom bar visibility")), "canvas on: the row is live").toBe(false);
 	});
 
 	/**
@@ -141,11 +141,11 @@ describe("the Zoom bar row is live whether the canvas is on or off", () => {
 		const tab = await tabFor({ extendCanvasWhileScrolling: false });
 		// The redraw is not under test here; this cell is about the predicate.
 		(tab as unknown as Record<string, unknown>).update = (): void => {};
-		expect(isOff(row(tab, "Zoom bar"))).toBe(false);
+		expect(isOff(row(tab, "Zoom bar visibility"))).toBe(false);
 		tab.setControlValue("extendCanvasWhileScrolling", true);
-		expect(isOff(row(tab, "Zoom bar")), "the canvas went on under the open tab").toBe(false);
+		expect(isOff(row(tab, "Zoom bar visibility")), "the canvas went on under the open tab").toBe(false);
 		tab.setControlValue("extendCanvasWhileScrolling", false);
-		expect(isOff(row(tab, "Zoom bar")), "the canvas went off under the open tab").toBe(false);
+		expect(isOff(row(tab, "Zoom bar visibility")), "the canvas went off under the open tab").toBe(false);
 	});
 
 	/** Greying a row nothing repaints leaves it live on screen until the tab is reopened. */

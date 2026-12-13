@@ -11,6 +11,8 @@ import { MAX_PINCH_SCALE, MIN_PINCH_SCALE } from "./PinchScale";
 import { nextZoomStep } from "./ZoomStep";
 import { type MobileToolsHost } from "./MobileToolsHost";
 import { tl } from "../i18n/tl";
+import { diagnosticsEnabled } from "../diag/DiagSwitch";
+import { traceToolbarPress, withZoomSource } from "../diag/InkActionRows";
 
 const liveNoteZoomControls = new Set<NoteZoomControls>();
 
@@ -99,15 +101,19 @@ export class NoteZoomControls {
 			const next = nextZoomStep(zoom, direction, MIN_PINCH_SCALE, MAX_PINCH_SCALE);
 			if (next !== zoom) viewport.zoomNoteBy(next / zoom);
 		};
-		for (const [label, value, action] of [
-			[tl("Zoom out"), "−", () => step(-1)],
-			[tl("Reset note zoom to 100%"), "100%", () => viewport.resetNoteZoom()],
-			[tl("Zoom in"), "+", () => step(1)],
-			[tl("Fit handwriting"), tl("Fit"), () => viewport.fitHandwriting()],
+		for (const [label, value, action, name] of [
+			[tl("Zoom out"), "−", () => step(-1), "zoom out"],
+			[tl("Reset note zoom to 100%"), "100%", () => viewport.resetNoteZoom(), "100%"],
+			[tl("Zoom in"), "+", () => step(1), "zoom in"],
+			[tl("Fit handwriting"), tl("Fit"), () => viewport.fitHandwriting(), "fit"],
 		] as const) {
 			const button = this.element.createEl("button", {text:value,attr:{type:"button","aria-label":label,title:label}});
 			button.addEventListener("pointerdown", e => e.preventDefault());
-			button.addEventListener("click", () => { action(); this.refresh(); });
+			button.addEventListener("click", () => {
+				if (diagnosticsEnabled()) { traceToolbarPress(`zoom bar: ${name}`); withZoomSource("bar", action); }
+				else action();
+				this.refresh();
+			});
 			this.buttons.push(button);
 		}
 		this.refresh();

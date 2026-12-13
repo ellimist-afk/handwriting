@@ -35,7 +35,8 @@ import exportCommandsSource from "./commands/RegisterExportCommands.ts?raw";
 import snipsSource from "./export/Snips.ts?raw";
 import { createFreshFile } from "./export/CreateFreshFile";
 import { inkToSvg } from "./ink/SvgExport";
-import { inkToExportPdf, inkToPdf } from "./ink/InkPdf";
+import { EXPORT_PAGE_DARK, exportPageNow, inkToExportPdf, inkToPdf, PDF_PAGE_WHITE } from "./ink/InkPdf";
+import { noticeUnseenInk } from "./inline/EmbedInkPrint";
 import { bytesOf } from "./pdf/PdfSyntax";
 import { appendInkToPdf, flattenedPdfPath } from "./ink/InkPdfAppend";
 import type { InkStroke } from "./ink/Stroke";
@@ -271,6 +272,10 @@ describe("two overlapping exports keep both snapshots", () => {
 					inkToSvg,
 					inkToPdf,
 					inkToExportPdf,
+					exportPageNow,
+					noticeUnseenInk,
+					EXPORT_PAGE_DARK,
+					PDF_PAGE_WHITE,
 					bytesOf,
 					appendInkToPdf,
 					flattenedPdfPath,

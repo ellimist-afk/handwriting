@@ -74,7 +74,7 @@ export const HANDLE_POINTER_PX = 12;
 export const HANDLE_DRAW_PX = 8;
 /** How far above the drawn box's top the rotate knob sits, css px. */
 export const ROTATE_KNOB_GAP_PX = 24;
-/** The drawn selection box's pad around the ink's box, css px (TailRenderer.drawSelectionBox). */
+/** The drawn selection box's pad around the ink's box, screen px at any canvas zoom (TailRenderer.drawSelectionBox). */
 const BOX_PAD_PX = 6;
 /** The smallest scale a corner reaches: the ink never shrinks to nothing or turns inside out through the pivot. */
 export const MIN_TRANSFORM_SCALE = 0.1;
@@ -94,11 +94,11 @@ export function handlesShown(sel: { strokes: number; boxes: number; images: numb
 
 /**
  * Each handle's centre, world units, at `zoom` (css px per world unit): the drawn box's corners and the knob over its top.
- * `cssScale` is the canvas zoom, screen px per css px: the corners sit on the dashed box, which is padded in css px, and the
- * knob's gap is screen px, so it stays the same distance over the box on screen at any canvas zoom.
+ * `cssScale` is the canvas zoom, screen px per css px: the corners sit on the dashed box, whose pad is screen px, and the
+ * knob's gap is screen px, so both stay the same on screen at any canvas zoom.
  */
 export function handlePoints(box: BBox, zoom: number, cssScale = 1): Record<TransformHandle, Point2> {
-	const pad = BOX_PAD_PX / zoom;
+	const pad = BOX_PAD_PX / (zoom * cssScale);
 	const left = box.x - pad;
 	const top = box.y - pad;
 	const right = box.x + box.width + pad;
@@ -122,12 +122,12 @@ export interface TransformFrame {
 
 /**
  * The frame shown while `t` is the step: the ink box's corners under `t`, then the box's pad and the knob's gap laid out
- * along the turned box's own axes, at their usual css and screen px, not scaled with the ink. The knob keeps its bearing
+ * along the turned box's own axes, at their usual screen px, not scaled with the ink. The knob keeps its bearing
  * from the pivot, so it stays under the pen for the whole turn. With no turn this is handlePoints of the scaled box, the
  * frame a resize has always shown; with no scale it is each of handlePoints' points under `t`.
  */
 export function framePoints(box: BBox, t: TransformParams, zoom: number, cssScale = 1): TransformFrame {
-	const pad = BOX_PAD_PX / zoom;
+	const pad = BOX_PAD_PX / (zoom * cssScale);
 	const gap = ROTATE_KNOB_GAP_PX / (zoom * cssScale);
 	const ux = Math.cos(t.angle), uy = Math.sin(t.angle);
 	const vx = -uy, vy = ux;
@@ -273,6 +273,16 @@ export function wallSlide(box: BBox, out: BBox): { x: number; y: number } {
 	return {
 		x: out.x < wallX - WALL_TOLERANCE ? wallX - out.x : 0,
 		y: out.y < wallY - WALL_TOLERANCE ? wallY - out.y : 0,
+	};
+}
+
+/** wallSlide's rule for right and bottom walls: each wall at its edge, or where `box` already was past it. */
+export function farWallSlide(box: BBox, out: BBox, right: number, bottom: number): { x: number; y: number } {
+	const wallX = Math.max(right, box.x + box.width), wallY = Math.max(bottom, box.y + box.height);
+	const outX = out.x + out.width, outY = out.y + out.height;
+	return {
+		x: outX > wallX + WALL_TOLERANCE ? wallX - outX : 0,
+		y: outY > wallY + WALL_TOLERANCE ? wallY - outY : 0,
 	};
 }
 
@@ -443,7 +453,7 @@ export function drawTransformHandles(ctx: HandleContext, box: BBox, cam: CameraS
 	const side = HANDLE_DRAW_PX / cssScale, half = side / 2;
 	ctx.save();
 	ctx.setLineDash([]);
-	ctx.lineWidth = 1.5;
+	ctx.lineWidth = 1.5 / cssScale;
 	ctx.strokeStyle = color;
 	ctx.fillStyle = color;
 	const knob = h.rotate;
@@ -472,7 +482,7 @@ export const ATTACH_BUTTON_GAP_PX = 12;
  * clear of it at any canvas zoom (`cssScale`).
  */
 export function attachButtonPoint(box: BBox, zoom: number, cssScale = 1): Point2 {
-	const bottom = box.y + box.height + BOX_PAD_PX / zoom;
+	const bottom = box.y + box.height + BOX_PAD_PX / (zoom * cssScale);
 	return { x: box.x + box.width / 2, y: bottom + (ATTACH_BUTTON_GAP_PX + ATTACH_BUTTON_DRAW_PX / 2) / (zoom * cssScale) };
 }
 
@@ -519,12 +529,12 @@ export interface AttachButtonColours {
  */
 export function drawAttachButton(ctx: HandleContext, box: BBox, cam: CameraState, attached: boolean, colours: AttachButtonColours, cssScale = 1): void {
 	const p = attachButtonPoint(box, cam.zoom, cssScale);
-	// Sizes in screen px at any canvas zoom: one screen px is 1 / cssScale of this frame's px. Line widths stay as the box's.
+	// Sizes and line widths in screen px at any canvas zoom: one screen px is 1 / cssScale of this frame's px.
 	const u = 1 / cssScale;
 	const x = (p.x - cam.x) * cam.zoom, y = (p.y - cam.y) * cam.zoom, r = (ATTACH_BUTTON_DRAW_PX / 2) * u;
 	ctx.save();
 	ctx.setLineDash([]);
-	ctx.lineWidth = 1.5;
+	ctx.lineWidth = 1.5 * u;
 	const fill = attached ? colours.attached : colours.loose;
 	ctx.fillStyle = fill;
 	ctx.strokeStyle = fill;
@@ -533,7 +543,7 @@ export function drawAttachButton(ctx: HandleContext, box: BBox, cam: CameraState
 	ctx.fill();
 	ctx.stroke();
 	ctx.strokeStyle = colours.background;
-	ctx.lineWidth = 2;
+	ctx.lineWidth = 2 * u;
 	for (const dx of [-3, 3]) {
 		ctx.beginPath();
 		ctx.arc(x + dx * u, y, 4 * u, 0, Math.PI * 2);

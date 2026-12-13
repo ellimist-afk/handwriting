@@ -1,5 +1,5 @@
 import { InkPoint, InkStroke, newStrokeId } from "./Stroke";
-import { computeBBox } from "./Stroke";
+import { computeBBox, isStrokeGen } from "./Stroke";
 
 /**
  * Handwriting to shapes (roadmap, 2026-08-27). Hold the pen still at the
@@ -33,7 +33,7 @@ const LINE_TOLERANCE = 0.05;
 /** Synthesized point spacing in world units. */
 const SYNTH_STEP = 3;
 
-/** Why the last snapStroke call kept its stroke as drawn, for tuning tests; the app never reads it. */
+/** Why the last snapStroke call kept its stroke as drawn, for tuning tests and the record's snap row. */
 let missWhy: string | null = null;
 function miss(why: string): null {
 	missWhy = why;
@@ -63,6 +63,8 @@ const POLYGON_KINDS: Partial<Record<number, SnappedKind>> = { 5: "pentagon", 6: 
 const REGULAR_SLACK = 0.2;
 /** A many-sided figure the corners missed wins over the round fit only when its mean radial miss is under this share of the round one's. */
 const POLYGON_OVER_ROUND = 0.7;
+/** Corners past REGULAR_SLACK still snap when the drawn outline's mean distance from the regular figure is under this share of its box diagonal. */
+const UNEVEN_OUTLINE_TOL = 0.035;
 
 export interface SnapResult {
 	kind: SnappedKind;
@@ -295,19 +297,24 @@ function classifyByCorners(body: readonly P[], gapFrac: number): SnapResult | nu
 	// rescued as a fourth corner and the two candidates compete on fit,
 	// and any polygon that still fits badly falls back to freehand.
 	const FIT_TOL = 0.05;
+	// The strongest turn over 25 deg beside no counted corner: a corner the count missed, or -1.
+	const missedCorner = (): number => {
+		let best = -1;
+		let bestTurn = (25 * Math.PI) / 180;
+		for (let i = 0; i < N; i++) {
+			if (onChord(i)) continue;
+			if (strongIdx.some((k) => Math.min(Math.abs(i - k), N - Math.abs(i - k)) <= K + 1)) continue;
+			if (turns[i]! > bestTurn) {
+				bestTurn = turns[i]!;
+				best = i;
+			}
+		}
+		return best;
+	};
 	if (strong.length === 3) {
 		let err = polygonFitError(ring, strong, diag, onChord);
 		if (err > FIT_TOL) {
-			let best = -1;
-			let bestTurn = (25 * Math.PI) / 180;
-			for (let i = 0; i < N; i++) {
-				if (onChord(i)) continue;
-				if (strongIdx.some((k) => Math.min(Math.abs(i - k), N - Math.abs(i - k)) <= K + 1)) continue;
-				if (turns[i]! > bestTurn) {
-					bestTurn = turns[i]!;
-					best = i;
-				}
-			}
+			const best = missedCorner();
 			if (best >= 0) {
 				const rescuedIdx = [...strongIdx, best].sort((a, b) => a - b);
 				const rescued = rescuedIdx.map((i) => ring[i]!);
@@ -336,6 +343,14 @@ function classifyByCorners(body: readonly P[], gapFrac: number): SnapResult | nu
 		if (err > FIT_TOL) return null;
 		if (strong.length === 3) return { kind: "triangle", points: synthPolygon(strong) };
 	}
+	// Counted corners that miss the outline, where one missed corner more makes a five-, six- or eight-cornered figure that fits.
+	if (POLYGON_KINDS[strong.length + 1] && polygonFitError(ring, strong, diag, onChord) > FIT_TOL) {
+		const extra = missedCorner();
+		if (extra >= 0) {
+			const more = [...strongIdx, extra].sort((a, b) => a - b).map((i) => ring[i]!);
+			if (polygonFitError(ring, more, diag, onChord) <= FIT_TOL) strong = more;
+		}
+	}
 	if (strong.length === 4) {
 		if (polygonFitError(ring, strong, diag, onChord) > FIT_TOL) return null;
 		// Snap near-axis-aligned quads to the true rectangle of their bbox;
@@ -361,7 +376,7 @@ function classifyByCorners(body: readonly P[], gapFrac: number): SnapResult | nu
 	const many = POLYGON_KINDS[strong.length];
 	if (many) {
 		if (polygonFitError(ring, strong, diag, onChord) > FIT_TOL) return null;
-		const regular = regularized(strong);
+		const regular = regularized(strong) ?? nearRegular(ring, strong, diag, onChord);
 		return regular ? { kind: many, points: synthPolygon(regular) } : null;
 	}
 	// Round needs a cornerless outline (an extreme ellipse's tips can
@@ -384,6 +399,18 @@ function classifyByCorners(body: readonly P[], gapFrac: number): SnapResult | nu
  * corners are an uneven figure, or a regular one with a corner the count missed (seven corners read as six), and stay as drawn.
  */
 function regularized(corners: readonly P[]): P[] | null {
+	const { regular, r } = regularFigure(corners);
+	return corners.some((c, i) => dist(c, regular[i]!) > r * REGULAR_SLACK) ? null : regular;
+}
+
+/** The regular figure for corners that sit uneven, when the drawn ring stays within UNEVEN_OUTLINE_TOL of it; else null. */
+function nearRegular(ring: readonly P[], corners: readonly P[], diag: number, skip: (i: number) => boolean): P[] | null {
+	const { regular } = regularFigure(corners);
+	return polygonFitError(ring, regular, diag, skip) <= UNEVEN_OUTLINE_TOL ? regular : null;
+}
+
+/** The regular figure regularized measures the corners against, and its radius. */
+function regularFigure(corners: readonly P[]): { regular: P[]; r: number } {
 	const n = corners.length;
 	const cx = corners.reduce((a, c) => a + c.x, 0) / n;
 	const cy = corners.reduce((a, c) => a + c.y, 0) / n;
@@ -408,7 +435,7 @@ function regularized(corners: readonly P[]): P[] | null {
 		const a = phase + (dir * 2 * Math.PI * i) / n;
 		return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
 	});
-	return corners.some((c, i) => dist(c, regular[i]!) > r * REGULAR_SLACK) ? null : regular;
+	return { regular, r };
 }
 
 /**
@@ -534,7 +561,12 @@ function classifyStar(body: readonly P[], gapFrac: number): SnapResult | null {
 	const points = [0, 2, 4, 6, 8].map((k) => outline[k]!);
 	const pentagram = [0, 2, 4, 1, 3].map((k) => points[k]!);
 	const diag = 2 * r;
-	const fit = Math.min(polygonFitError(ring, outline, diag, onChord), polygonFitError(ring, pentagram, diag, onChord));
+	const fit = Math.min(
+		polygonFitError(ring, outline, diag, onChord),
+		polygonFitError(ring, pentagram, diag, onChord),
+		// The drawn points joined in the order drawn: the pentagram as the hand made it, uneven arms and all.
+		polygonFitError(ring, tips, diag, onChord)
+	);
 	if (fit > 0.028) return null;
 	return { kind: "star", points: synthPolygon(outline) };
 }
@@ -785,6 +817,128 @@ function classifyArrow(body: readonly P[]): SnapResult | null {
 	return { kind: two ? "double-arrow" : "arrow", points: synthPath(full) };
 }
 
+/** A hand arrow's shaft: its drawn points stay within this share of its length off its line, and between its ends. */
+const HAND_SHAFT_BOW = 0.1;
+/** A head vertex this near the tip, in shafts, is the pen coming back to it; the pen comes this near between the barbs. */
+const HAND_RETURN = 0.5;
+/** A head vertex this near a barb's line, in shafts, lies on that barb. */
+const HAND_ON_BARB = 0.1;
+/** A hand arrow's barb is this long, in shafts ... */
+const HAND_BARB_MIN = 0.15;
+const HAND_BARB_MAX = 1;
+/** ... and leaves the shaft's line at this angle, in degrees. */
+const HAND_BARB_MIN_DEG = 5;
+const HAND_BARB_MAX_DEG = 80;
+/** The head's whole drawn path, in shafts. */
+const HAND_HEAD_MAX = 3;
+
+/** True when body[a..b] stays within HAND_SHAFT_BOW of the line from body[a] to body[b] and between its ends. */
+function straightRun(body: readonly P[], a: number, b: number): boolean {
+	const pa = body[a]!;
+	const pb = body[b]!;
+	const len = dist(pa, pb);
+	if (len === 0) return false;
+	const ux = (pb.x - pa.x) / len;
+	const uy = (pb.y - pa.y) / len;
+	for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+		const p = body[i]!;
+		const along = (p.x - pa.x) * ux + (p.y - pa.y) * uy;
+		const off = Math.abs((p.x - pa.x) * uy - (p.y - pa.y) * ux);
+		if (off > HAND_SHAFT_BOW * len || along < -HAND_SHAFT_BOW * len || along > len * (1 + HAND_SHAFT_BOW)) return false;
+	}
+	return true;
+}
+
+/**
+ * A one-stroke arrow whose end lands near its start: the longest straight run at either end of the stroke is the shaft,
+ * and the rest is its head, one barb end each side of the shaft with the pen back near the tip between them. Null otherwise.
+ */
+function classifyHandArrow(body: readonly P[]): SnapResult | null {
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const p of body) {
+		if (p.x < minX) minX = p.x;
+		if (p.y < minY) minY = p.y;
+		if (p.x > maxX) maxX = p.x;
+		if (p.y > maxY) maxY = p.y;
+	}
+	const v = simplify(body, Math.max(1.5, Math.hypot(maxX - minX, maxY - minY) * ARROW_SIMPLIFY));
+	if (v.length < 4) return null;
+	const at = v.map((p) => body.indexOf(p));
+	const last = body.length - 1;
+	let shaft = 0;
+	let tipAt = -1;
+	let fromStart = true;
+	for (let k = 1; k < v.length - 2; k++) {
+		const d = dist(body[0]!, v[k]!);
+		if (d <= shaft || !straightRun(body, 0, at[k]!)) continue;
+		shaft = d;
+		tipAt = k;
+		fromStart = true;
+	}
+	for (let k = v.length - 2; k > 1; k--) {
+		const d = dist(v[k]!, body[last]!);
+		if (d <= shaft || !straightRun(body, at[k]!, last)) continue;
+		shaft = d;
+		tipAt = k;
+		fromStart = false;
+	}
+	if (tipAt < 0 || shaft < MIN_PATH_LENGTH) return null;
+	const tip = v[tipAt]!;
+	const tail = fromStart ? body[0]! : body[last]!;
+	const head = fromStart ? body.slice(at[tipAt]) : body.slice(0, at[tipAt]! + 1).reverse();
+	if (pathLength(head) > HAND_HEAD_MAX * shaft) return null;
+	const ux = (tail.x - tip.x) / shaft;
+	const uy = (tail.y - tip.y) / shaft;
+	// Each simplified vertex past the tip: its distance from the tip in shafts, and its place along and across the shaft.
+	const marks = (fromStart ? v.slice(tipAt + 1) : v.slice(0, tipAt).reverse()).map((p) => ({
+		p,
+		d: dist(p, tip) / shaft,
+		along: ((p.x - tip.x) * ux + (p.y - tip.y) * uy) / shaft,
+		side: ((p.x - tip.x) * uy - (p.y - tip.y) * ux) / shaft,
+	}));
+	// The barb end each side: the vertex that side furthest from the tip.
+	let left: (typeof marks)[number] | null = null;
+	let right: (typeof marks)[number] | null = null;
+	for (const m of marks) {
+		if (m.side > 0 && (!left || m.d > left.d)) left = m;
+		if (m.side < 0 && (!right || m.d > right.d)) right = m;
+	}
+	if (!left || !right) return null;
+	const barbs = [left, right];
+	let sumDeg = 0;
+	for (const b of barbs) {
+		const deg = (Math.atan2(Math.abs(b.side), b.along) * 180) / Math.PI;
+		if (b.d < HAND_BARB_MIN || b.d > HAND_BARB_MAX || deg < HAND_BARB_MIN_DEG || deg > HAND_BARB_MAX_DEG) return null;
+		sumDeg += deg;
+	}
+	// Every other vertex is the pen back near the tip, or a bend along one of the two barbs.
+	for (const m of marks) {
+		if (m === left || m === right || m.d <= HAND_RETURN) continue;
+		const onBarb = barbs.some((b) => {
+			const t = Math.max(0, Math.min(1, (m.along * b.along + m.side * b.side) / (b.d * b.d)));
+			return Math.hypot(m.along - b.along * t, m.side - b.side * t) <= HAND_ON_BARB;
+		});
+		if (!onBarb) return null;
+	}
+	// Between the two barb ends the pen comes back near the tip.
+	const i0 = body.indexOf(left.p);
+	const i1 = body.indexOf(right.p);
+	let back = Infinity;
+	for (let i = Math.min(i0, i1); i <= Math.max(i0, i1); i++) back = Math.min(back, dist(body[i]!, tip));
+	if (back > HAND_RETURN * shaft) return null;
+	// The clean head: both barbs at the drawn barbs' mean length and angle.
+	const len = ((left.d + right.d) / 2) * shaft;
+	const rad = ((sumDeg / 2) * Math.PI) / 180;
+	const barbAt = (sgn: number): P => ({
+		x: tip.x + len * (ux * Math.cos(rad) - sgn * uy * Math.sin(rad)),
+		y: tip.y + len * (uy * Math.cos(rad) + sgn * ux * Math.sin(rad)),
+	});
+	return { kind: "arrow", points: synthPath([tail, tip, barbAt(1), tip, barbAt(-1)]) };
+}
+
 /** A pen path through `pts` in order, at the synthesized spacing. */
 function synthPath(pts: readonly P[]): InkPoint[] {
 	const out: InkPoint[] = [];
@@ -931,7 +1085,7 @@ export function snapStroke(stroke: InkStroke, dwellConfirmed = false): InkStroke
 	if (len < MIN_PATH_LENGTH) return miss(`path ${len.toFixed(0)}, under ${MIN_PATH_LENGTH}`);
 	const gap = dist(body[0]!, body[body.length - 1]!);
 	const closed = gap < len * CLOSURE_FRACTION;
-	const result = closed ? classifyClosed(body, gap / (len + gap)) : classifyOpen(body);
+	const result = closed ? (classifyHandArrow(body) ?? classifyClosed(body, gap / (len + gap))) : classifyOpen(body);
 	if (!result) return missWhy === null ? miss(closed ? "closed: no closed shape fits" : "open: none") : null;
 	const width = stroke.width;
 	// The figure keeps the weight it was drawn with: the body's median
@@ -954,6 +1108,7 @@ export function snapStroke(stroke: InkStroke, dwellConfirmed = false): InkStroke
 		...(stroke.pressureSensitivity === "on" || stroke.pressureSensitivity === "off"
 			? { pressureSensitivity: stroke.pressureSensitivity }
 			: {}),
+		...(isStrokeGen(stroke.gen) ? { gen: stroke.gen } : {}),
 	};
 	snappedKinds.set(snapped, result.kind);
 	return snapped;

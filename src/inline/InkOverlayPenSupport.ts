@@ -7,7 +7,8 @@ import { EditorView } from "@codemirror/view";
 import { Notice } from "obsidian";
 import { tipMode } from "./TipMode";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
-import { PenSample } from "../input/PointerRouter";
+import { PenSample, silentLift } from "../input/PointerRouter";
+import { releaseVelocity, type VelocitySample } from "../input/Fling";
 import { emptyPageNoticeText, EmptyPageTool } from "./EmptyPageNotice";
 import { noteToVisual } from "./ZoomScale";
 import { isPenProbeEnabled, markMappedTip, recordProbe } from "./PenProbe";
@@ -36,6 +37,8 @@ declare module "./InkOverlay" {
 		stopFrameTicker(): void;
 		sayIfPageEmpty(path: string | null, kind: EmptyPageTool): void;
 		panMove(ev: PointerEvent): void;
+		penOnlyGlideStart(penOnly: boolean): void;
+		penOnlyGlideEnd(ev: PointerEvent | undefined): void;
 		applyToolbarCorner(): void;
 		refreshStrip(): void;
 		dressTail(highlighter: boolean): void;
@@ -176,13 +179,19 @@ declare module "./InkOverlay" {
 		// reached by scrolling, so the rest of the pan eases back below and the page slides to its edge with the margin ink
 		// off-screen left. A scroll already inside the reserve (the user scrolled there) pays nothing and is kept.
 		if (pan.x > 0) {
-			const scroller = this.view.scrollDOM, scale = this.cssScale > 0 ? this.cssScale : 1, before = scroller.scrollLeft;
+			const scroller = this.view.scrollDOM, scale = this.cssScale > 0 ? this.cssScale : 1;
+			// Where the page is painted: the kept scroll plus the residual the host transform carries for it.
+			const painted = (): { x: number; y: number } => {
+				const r = this.scrollResidual;
+				return { x: scroller.scrollLeft + (r?.x ?? 0), y: scroller.scrollTop + (r?.y ?? 0) };
+			};
+			const before = painted();
 			const reserve = this.leftReserveHeld > 0 ? this.leftReserveHeld : 0;
-			const want = Math.min(pan.x, Math.max(0, before - reserve) * scale);
+			const want = Math.min(pan.x, Math.max(0, before.x - reserve) * scale);
 			if (want > 0) {
-				this.setViewportScroll(before - want / scale, scroller.scrollTop);
-				// What the range actually moved, not what was asked: scrollLeft rounds.
-				pan.x -= (before - scroller.scrollLeft) * scale;
+				this.setViewportScroll(before.x - want / scale, before.y);
+				// What the painted place actually moved, not what was asked: scrollLeft rounds and the residual takes the rest.
+				pan.x -= (before.x - painted().x) * scale;
 				this.writeViewportPan();
 			}
 		}
@@ -307,6 +316,30 @@ declare module "./InkOverlay" {
 	 */
 	const panOwed = new WeakMap<object, { x: number; y: number }>();
 
+	/** A Pen only scroll drag's recent moves in client px with the clock, from its pen down to its lift. */
+	const penOnlyGlide = new WeakMap<object, VelocitySample[]>();
+
+	/** A pan begins: a Pen only one keeps its moves; any other drops what an earlier one left. */
+	function penOnlyGlideStart(this: InkOverlayPlugin, penOnly: boolean): void {
+		if (penOnly) penOnlyGlide.set(this, []);
+		else penOnlyGlide.delete(this);
+	}
+
+	/** The pen left the glass: a pointerup, or the hover row of a lift that sent no pointerup. A cancel is not a lift. */
+	function penLifted(ev: PointerEvent | undefined): boolean {
+		if (ev?.type === "pointerup") return true;
+		return (ev?.type === "pointermove" || ev?.type === "pointerrawupdate") && silentLift(ev);
+	}
+
+	/** A pan lifts: a Pen only one lifted at speed hands its speed to the router's glide; a cancel never glides. */
+	function penOnlyGlideEnd(this: InkOverlayPlugin, ev: PointerEvent | undefined): void {
+		const moves = penOnlyGlide.get(this);
+		penOnlyGlide.delete(this);
+		if (!moves || !penLifted(ev)) return;
+		const v = releaseVelocity(moves, performance.now());
+		if (v) this.router?.startFling(v.vx, v.vy);
+	}
+
 	/**
 	 * Drag the scroller by the pen's travel. Client coordinates, like the
 	 * touch assist pan: they are viewport-absolute, so scrolling the surface
@@ -325,6 +358,11 @@ declare module "./InkOverlay" {
 	function panMove(this: InkOverlayPlugin, ev: PointerEvent): void {
 		const last = this.panLast;
 		if (!last) return;
+		const moves = penOnlyGlide.get(this);
+		if (moves) {
+			moves.push({ t: performance.now(), x: ev.clientX, y: ev.clientY });
+			if (moves.length > 12) moves.shift();
+		}
 		const dx = ev.clientX - last.x;
 		const dy = ev.clientY - last.y;
 		if (dx === 0 && dy === 0) return;
@@ -400,6 +438,8 @@ export function installPenSupport(proto: InkOverlayPlugin): void {
 		stopFrameTicker,
 		sayIfPageEmpty,
 		panMove,
+		penOnlyGlideStart,
+		penOnlyGlideEnd,
 		applyToolbarCorner,
 		refreshStrip,
 		dressTail,

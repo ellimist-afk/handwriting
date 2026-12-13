@@ -32,6 +32,8 @@ import type { ToolbarCorner } from "../../src/inline/ToolbarCorner";
 import { installObsidianDom } from "./obsidianDom";
 import { setPenToolsMode, type PenToolsMode } from "../../src/inline/PenToolsMode";
 import { setNoteZoomControlsMode, type NoteZoomControlsMode } from "../../src/inline/NoteZoomControlsMode";
+import { mountPenOnlyGate, setPenOnly, unmountPenOnlyGate } from "../../src/inline/PenOnlyTouch";
+import * as PenOnly from "../../src/inline/PenOnlyTouch";
 
 const fakeHost = (): MobileToolsHost => ({
 	exec: () => {},
@@ -1111,9 +1113,134 @@ async function sourceViewStripProbe(pane: HTMLElement): Promise<SourceViewStripP
 	};
 }
 
+/** Pen only's edge strips on the built pane under the real stylesheet: shown with pen only and the canvas on, then pen only off. */
+function penOnlyStripProbe(): {
+	pane: { left: number; right: number; height: number };
+	toolbarZ: string;
+	shown: Array<{ side: string; left: number; right: number; width: number; height: number; position: string; pointerEvents: string; zIndex: string; aria: string | null; hitsStrip: boolean }>;
+	after: number;
+} {
+	const pane = (window as unknown as { __pane: HTMLElement }).__pane;
+	const scroller = pane.appendChild(document.createElement("div"));
+	const owner = {};
+	setPenOnly(true);
+	mountPenOnlyGate(owner, scroller, window, () => false, { host: () => pane, canvasOn: () => true });
+	const box = pane.getBoundingClientRect();
+	const bar = pane.querySelector<HTMLElement>(".handwriting-mobile-tools");
+	const shown = [...pane.querySelectorAll<HTMLElement>(".handwriting-pen-only-strip")].map((el) => {
+		const r = el.getBoundingClientRect();
+		const cs = getComputedStyle(el);
+		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return {
+			side: el.classList.contains("is-left") ? "left" : el.classList.contains("is-right") ? "right" : "none",
+			left: r.left,
+			right: r.right,
+			width: r.width,
+			height: r.height,
+			position: cs.position,
+			pointerEvents: cs.pointerEvents,
+			zIndex: cs.zIndex,
+			aria: el.getAttribute("aria-hidden"),
+			hitsStrip: hit === el,
+		};
+	});
+	setPenOnly(false);
+	const after = pane.querySelectorAll(".handwriting-pen-only-strip").length;
+	unmountPenOnlyGate(owner);
+	return { pane: { left: box.left, right: box.right, height: box.height }, toolbarZ: bar ? getComputedStyle(bar).zIndex : "", shown, after };
+}
+
+interface ReadingStrip {
+	side: string;
+	left: number;
+	right: number;
+	top: number;
+	width: number;
+	height: number;
+	position: string;
+	pointerEvents: string;
+	zIndex: string;
+	aria: string | null;
+	hitsStrip: boolean;
+}
+
+/** Pen only's edge strips on a note's reading view under the real stylesheet: where they sit, that they stay while the note scrolls, a pen drag on one, a pen off them, then pen only off. */
+function penOnlyReadingProbe(): {
+	view: { left: number; right: number; top: number; height: number };
+	hostPosition: string;
+	shown: ReadingStrip[];
+	scrolled: ReadingStrip[];
+	drag: { kept: boolean[]; scrollBefore: number; scrollAfter: number };
+	free: { kept: boolean[]; scrollBefore: number; scrollAfter: number };
+	after: { strips: number; hostClass: boolean; hostPosition: string };
+} {
+	const reading = PenOnly as Partial<typeof PenOnly>;
+	const el = (parent: HTMLElement, cls: string, css: string): HTMLElement => {
+		const d = parent.appendChild(document.createElement("div"));
+		d.className = cls;
+		d.style.cssText = css;
+		return d;
+	};
+	const leaf = el(document.body, "workspace-leaf-content", "position:absolute;left:100px;top:100px;width:600px;height:440px;z-index:1000;background:#fff;");
+	leaf.setAttribute("data-type", "markdown");
+	el(leaf, "view-header", "height:40px;");
+	const content = el(leaf, "view-content", "height:400px;");
+	const view = el(content, "markdown-reading-view", "height:100%;");
+	const scroller = el(view, "markdown-preview-view markdown-rendered", "height:100%;overflow-y:auto;");
+	const text = el(scroller, "", "height:3000px;");
+	setPenOnly(true);
+	reading.mountPenOnlyReading?.(window, () => false);
+	const box = view.getBoundingClientRect();
+	const read = (): ReadingStrip[] =>
+		[...view.querySelectorAll<HTMLElement>(".handwriting-pen-only-strip")].map((s) => {
+			const r = s.getBoundingClientRect();
+			const cs = getComputedStyle(s);
+			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+			return {
+				side: s.classList.contains("is-left") ? "left" : s.classList.contains("is-right") ? "right" : "none",
+				left: r.left,
+				right: r.right,
+				top: r.top,
+				width: r.width,
+				height: r.height,
+				position: cs.position,
+				pointerEvents: cs.pointerEvents,
+				zIndex: cs.zIndex,
+				aria: s.getAttribute("aria-hidden"),
+				hitsStrip: hit === s,
+			};
+		});
+	const shown = read();
+	const hostPosition = getComputedStyle(view).position;
+	scroller.scrollTop = 500;
+	const scrolled = read();
+	const pen = (type: string, x: number, y: number, id: number): boolean =>
+		!(document.elementFromPoint(x, y) ?? text).dispatchEvent(new PointerEvent(type, { pointerType: "pen", pointerId: id, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+	const stroke = (x: number, id: number): boolean[] => {
+		const y0 = box.top + 300;
+		const kept = [pen("pointerdown", x, y0, id)];
+		for (let dy = 50; dy <= 200; dy += 50) kept.push(pen("pointermove", x, y0 - dy, id));
+		kept.push(pen("pointerup", x, y0 - 200, id));
+		return kept;
+	};
+	const dragBefore = scroller.scrollTop;
+	const dragKept = stroke(box.left + 8, 7);
+	const drag = { kept: dragKept, scrollBefore: dragBefore, scrollAfter: scroller.scrollTop };
+	const freeBefore = scroller.scrollTop;
+	const freeKept = stroke(box.left + 56, 8);
+	const free = { kept: freeKept, scrollBefore: freeBefore, scrollAfter: scroller.scrollTop };
+	setPenOnly(false);
+	const after = { strips: view.querySelectorAll(".handwriting-pen-only-strip").length, hostClass: view.classList.contains("handwriting-pen-only-reading"), hostPosition: getComputedStyle(view).position };
+	reading.unmountPenOnlyReading?.(window);
+	leaf.remove();
+	return { view: { left: box.left, right: box.right, top: box.top, height: box.height }, hostPosition, shown, scrolled, drag, free, after };
+}
+
 declare global {
 	interface Window {
 		__hw: {
+			penOnlyStripProbe: typeof penOnlyStripProbe;
+			penOnlyReadingProbe: typeof penOnlyReadingProbe;
 			buildSourceViewStrip: typeof buildSourceViewStrip;
 			sourceViewStripProbe: typeof sourceViewStripProbe;
 			setWritingVisibility: typeof setWritingVisibility;
@@ -1136,6 +1263,8 @@ declare global {
 }
 
 window.__hw = {
+	penOnlyStripProbe,
+	penOnlyReadingProbe,
 	buildSourceViewStrip,
 	sourceViewStripProbe,
 	setWritingVisibility,

@@ -792,3 +792,316 @@ describe("the PDF palm line per device", () => {
 		expect(shieldSource).not.toMatch(/saveData|saveSettings|\.settings\b|\.vault\b|adapter|localStorage\./);
 	});
 });
+
+// ---- a pinch already under way ---------------------------------------------
+
+const hoverNow = (rig: Rig): void =>
+	(gateOf(rig) as unknown as { penHoverSeen(now: number): void }).penHoverSeen(performance.now());
+
+/** A live pinch on his device: two fingertips land 100 px apart, spread to 200 px, then each later move as given. */
+function livePinch(
+	rig: Rig,
+	later: Array<{ before?: () => void; a: [number, Radii]; b: [number, Radii] }>,
+	[r1, r2] = WIDE_TRIES[1] as [Radii, Radii]
+) {
+	const a0 = touch(2, 350, 300, r1);
+	const b0 = touch(3, 450, 300, r2);
+	rig.fire("touchstart", [a0], [a0]);
+	rig.fire("touchstart", [b0], [a0, b0]);
+	const a1 = touch(2, 300, 300, r1);
+	const b1 = touch(3, 500, 300, r2);
+	rig.fire("touchmove", [a1, b1], [a1, b1]);
+	const opened = rig.styles["transform"] ?? "";
+	let last: [Touch, Touch] = [a1, b1];
+	const steps = later.map(({ before, a, b }) => {
+		before?.();
+		const at = touch(2, a[0], 300, a[1]);
+		const bt = touch(3, b[0], 300, b[1]);
+		const got = rig.fire("touchmove", [at, bt], [at, bt]);
+		last = [at, bt];
+		return {
+			transform: rig.styles["transform"] ?? "",
+			stoppedAtWindow: got.stoppedAtWindow,
+			swallowed: [swallowedNow(rig, 2), swallowedNow(rig, 3)],
+		};
+	});
+	rig.fire("touchend", [last[1]], [last[0]]);
+	rig.fire("touchend", [last[0]], []);
+	vi.advanceTimersByTime(300);
+	return { bridged: rig.bridge.bridged, opened, steps };
+}
+
+describe("a PDF pinch under way keeps following the fingers", () => {
+	let uninstallWindow: () => void = () => {};
+	beforeAll(() => {
+		uninstallWindow = installFakeWindow();
+	});
+	afterAll(() => uninstallWindow());
+
+	const rigs: Rig[] = [];
+	const fresh = (): Rig => {
+		const rig = buildRig();
+		rigs.push(rig);
+		return rig;
+	};
+	beforeEach(() => {
+		vi.useFakeTimers();
+		useLineStore(learnedStore().store);
+	});
+	afterEach(() => {
+		for (const rig of rigs.splice(0)) {
+			(rig.controller as unknown as { router: { dispose(): void } | null }).router?.dispose();
+		}
+		useLineStore(null);
+		vi.useRealTimers();
+	});
+
+	it("his device on the wide line: one finger reads 42.75 px on a move while zooming out, the zoom keeps following", () => {
+		const rig = fresh();
+		const [r1, r2] = WIDE_TRIES[1] as [Radii, Radii];
+		const got = livePinch(rig, [
+			{ a: [325, [42.75, 32]], b: [475, r2] },
+			{ a: [340, r1], b: [460, r2] },
+		]);
+		const flat = got.steps[0]!;
+		const after = got.steps[1]!;
+		expect(got.bridged, "precondition: two fingertips started a pinch").toBe(1);
+		expect(got.opened, "precondition: the PDF scaled as the fingers spread").toBe("scale(2)");
+		expect(flat.stoppedAtWindow, "precondition: the window let the move through").toBe(false);
+		const label = `swallowed after the 42.75 px move: finger 1 ${flat.swallowed[0]}, finger 2 ${flat.swallowed[1]}`;
+		expect.soft(flat.transform, `${label}: the zoom stopped at the move where one finger read 42.75 px`).toBe("scale(1.5)");
+		expect.soft(after.transform, `${label}: the zoom stayed stopped with that finger back at 32 px`).toBe("scale(1.2)");
+	});
+
+	it("the pen comes near mid-pinch: the fingers already down keep zooming", () => {
+		const rig = fresh();
+		const [r1, r2] = WIDE_TRIES[1] as [Radii, Radii];
+		const got = livePinch(rig, [{ before: () => hoverNow(rig), a: [325, r1], b: [475, r2] }]);
+		const near = got.steps[0]!;
+		expect(got.bridged, "precondition: two fingertips started a pinch").toBe(1);
+		expect(got.opened, "precondition: the PDF scaled as the fingers spread").toBe("scale(2)");
+		expect(near.stoppedAtWindow, "precondition: the window let the fingers already down through").toBe(false);
+		const label = `swallowed with the pen near: finger 1 ${near.swallowed[0]}, finger 2 ${near.swallowed[1]}`;
+		expect(near.transform, `${label}: the zoom stopped when the pen came near`).toBe("scale(1.5)");
+	});
+
+	it("control: a palm landing at 42.75 px on the wide line is swallowed, and its partner starts no pinch", () => {
+		const rig = fresh();
+		// Landing beside a fingertip in one event, so the window passes it and the shield judges it.
+		const palm = touch(4, 500, 578, [42.75, 32]);
+		const p = touch(5, 560, 505, [21.25, 21.25]);
+		const down = rig.fire("touchstart", [palm, p], [palm, p]);
+		expect(down.stoppedAtWindow, "precondition: the window let the landing through").toBe(false);
+		expect(down.defaultPrevented, "the palm landing is refused").toBe(true);
+		expect(swallowedNow(rig, 4), "the palm is swallowed").toBe(true);
+		const p1 = touch(5, 700, 505, [21.25, 21.25]);
+		rig.fire("touchmove", [palm, p1], [palm, p1]);
+		rig.fire("touchend", [p1], [palm]);
+		rig.fire("touchend", [palm], []);
+		vi.advanceTimersByTime(300);
+		expect(rig.bridge.bridged).toBe(0);
+		expect(rig.styles["transform"] ?? "").toBe("");
+		expect(rig.wheels.filter((w) => w.ctrlKey)).toEqual([]);
+	});
+
+	it("control: the pen near when two fingertips land: no pinch", () => {
+		const rig = fresh();
+		hoverNow(rig);
+		const got = pinchDelta(rig, ...(WIDE_TRIES[1] as [Radii, Radii]));
+		expect(got.bridged).toBe(0);
+		expect(got.transform).toBe("");
+		expect(got.wheels).toBe(0);
+		expect(got.zoomed).toBe(false);
+	});
+});
+
+/** The bug report row that starts with this label, read through the controller's own report. */
+function reportRow(rig: Rig, label: string): string {
+	const c = rig.controller as unknown as { root: unknown; describe(): string };
+	const bare = { querySelectorAll: () => [] };
+	c.root = { querySelector: () => bare };
+	return c.describe().split("\n").find((l) => l.startsWith(`  ${label}:`)) ?? `(no ${label} row)`;
+}
+const endsRow = (rig: Rig): string => reportRow(rig, "pinch ends by cause");
+const lastEndRow = (rig: Rig): string => reportRow(rig, "last pinch end that was not a lift");
+
+/** Two fingertips land 100 px apart and spread to 200 px; the touches as they now stand. */
+function openPinch(rig: Rig, [r1, r2] = WIDE_TRIES[1] as [Radii, Radii]): [Touch, Touch] {
+	const a0 = touch(2, 350, 300, r1);
+	const b0 = touch(3, 450, 300, r2);
+	rig.fire("touchstart", [a0], [a0]);
+	rig.fire("touchstart", [b0], [a0, b0]);
+	const a1 = touch(2, 300, 300, r1);
+	const b1 = touch(3, 500, 300, r2);
+	rig.fire("touchmove", [a1, b1], [a1, b1]);
+	return [a1, b1];
+}
+
+describe("a PDF pinch's hold on its two fingers: where it stops", () => {
+	let uninstallWindow: () => void = () => {};
+	beforeAll(() => {
+		uninstallWindow = installFakeWindow();
+	});
+	afterAll(() => uninstallWindow());
+
+	const rigs: Rig[] = [];
+	const fresh = (): Rig => {
+		const rig = buildRig();
+		rigs.push(rig);
+		return rig;
+	};
+	beforeEach(() => {
+		vi.useFakeTimers();
+		useLineStore(learnedStore().store);
+	});
+	afterEach(() => {
+		for (const rig of rigs.splice(0)) {
+			(rig.controller as unknown as { router: { dispose(): void } | null }).router?.dispose();
+		}
+		useLineStore(null);
+		vi.useRealTimers();
+	});
+
+	it("control: a device on line 16, a pinch finger reads 20 px on a move: swallowed, the zoom stops, no zoom at the lift", () => {
+		useLineStore(deviceStore(new Map<string, unknown>([[LINE_KEY, "16"]])).store);
+		const rig = fresh();
+		expect(lineOf(rig), "precondition: line 16").toBe(16);
+		const small: [Radii, Radii] = [
+			[8, 8],
+			[9, 7],
+		];
+		const zooms = (): number => rig.wheels.filter((w) => w.ctrlKey).length;
+		let zoomsBefore = -1;
+		const got = livePinch(rig, [{ before: () => (zoomsBefore = zooms()), a: [325, [20, 20]], b: [475, small[1]] }], small);
+		const step = got.steps[0]!;
+		expect(got.bridged, "precondition: two small fingertips started a pinch").toBe(1);
+		expect(got.opened, "precondition: the PDF scaled as the fingers spread").toBe("scale(2)");
+		expect(step.swallowed[0], "the finger at 20 px is swallowed").toBe(true);
+		expect(step.transform, "the zoom stopped at that move").toBe("scale(2)");
+		expect(zooms(), "no zoom at the lift").toBe(zoomsBefore);
+	});
+
+	it("after a third contact ends the pinch, its fingers meet the wide line again", () => {
+		const rig = fresh();
+		const [a1, b1] = openPinch(rig);
+		const c = touch(4, 400, 420, [21.25, 21.25]);
+		rig.fire("touchstart", [c], [a1, b1, c]);
+		expect(rig.styles["transform"] ?? "", "precondition: the third contact ended the pinch").toBe("");
+		const flat = touch(2, 320, 300, [42.75, 32]);
+		const b2 = touch(3, 480, 300, [b1.radiusX, b1.radiusY]);
+		rig.fire("touchmove", [flat, b2, c], [flat, b2, c]);
+		expect(swallowedNow(rig, 2), "the 42.75 px finger is swallowed").toBe(true);
+	});
+
+	it("after the pen lands and ends the pinch, its fingers meet the wide line again", () => {
+		const rig = fresh();
+		const [, b1] = openPinch(rig);
+		(rig.bridge as unknown as { cancel(): void }).cancel();
+		expect(rig.styles["transform"] ?? "", "precondition: the pen landing ended the pinch").toBe("");
+		const flat = touch(2, 320, 300, [42.75, 32]);
+		rig.fire("touchmove", [flat, b1], [flat, b1]);
+		expect(swallowedNow(rig, 2), "the 42.75 px finger is swallowed").toBe(true);
+	});
+});
+
+describe("the bug report counts how PDF pinches ended", () => {
+	let uninstallWindow: () => void = () => {};
+	beforeAll(() => {
+		uninstallWindow = installFakeWindow();
+	});
+	afterAll(() => uninstallWindow());
+
+	const rigs: Rig[] = [];
+	const fresh = (): Rig => {
+		const rig = buildRig();
+		rigs.push(rig);
+		return rig;
+	};
+	beforeEach(() => {
+		vi.useFakeTimers();
+		useLineStore(learnedStore().store);
+	});
+	afterEach(() => {
+		for (const rig of rigs.splice(0)) {
+			(rig.controller as unknown as { router: { dispose(): void } | null }).router?.dispose();
+		}
+		useLineStore(null);
+		vi.useRealTimers();
+	});
+
+	it("nothing pinched yet: both rows say none", () => {
+		const rig = fresh();
+		expect(endsRow(rig)).toBe("  pinch ends by cause: (none this session)");
+		expect(lastEndRow(rig)).toBe("  last pinch end that was not a lift: (none this session)");
+	});
+
+	it("a pinch that ends at a lift is counted, and no end that was not a lift is kept", () => {
+		const rig = fresh();
+		const [a1, b1] = openPinch(rig);
+		rig.fire("touchend", [b1], [a1]);
+		rig.fire("touchend", [a1], []);
+		vi.advanceTimersByTime(300);
+		expect(endsRow(rig)).toBe("  pinch ends by cause: lift 1");
+		expect(lastEndRow(rig)).toBe("  last pinch end that was not a lift: (none this session)");
+	});
+
+	it("each cause is counted, and the last end that was not a lift keeps its contacts' radii", () => {
+		const rig = fresh();
+		// 1: a lift.
+		let [a, b] = openPinch(rig);
+		rig.fire("touchend", [b], [a]);
+		rig.fire("touchend", [a], []);
+		vi.advanceTimersByTime(300);
+		// 2: a third contact lands.
+		[a, b] = openPinch(rig);
+		const c = touch(4, 400, 420, [21.25, 21.25]);
+		rig.fire("touchstart", [c], [a, b, c]);
+		expect(lastEndRow(rig)).toBe(
+			"  last pinch end that was not a lift: another contact down; contacts: finger rX=31.5 rY=32.0, finger rX=21.3 rY=31.8, other rX=21.3 rY=21.3"
+		);
+		rig.fire("touchend", [a, b, c], []);
+		// 3: the touch is cancelled.
+		[a, b] = openPinch(rig);
+		rig.fire("touchcancel", [a, b], []);
+		vi.advanceTimersByTime(300);
+		expect(lastEndRow(rig)).toBe(
+			"  last pinch end that was not a lift: touch cancelled; contacts: finger rX=31.5 rY=32.0, finger rX=21.3 rY=31.8"
+		);
+		// 4: a finger goes missing with no lift seen.
+		[a, b] = openPinch(rig);
+		const a2 = touch(2, 290, 300, [31.5, 32]);
+		rig.fire("touchmove", [a2], [a2]);
+		expect(lastEndRow(rig)).toBe(
+			"  last pinch end that was not a lift: a finger gone, no lift seen; contacts: finger rX=31.5 rY=32.0, finger not in the event, last rX=21.3 rY=31.8"
+		);
+		rig.fire("touchend", [a2], []);
+		// 5: the pen lands.
+		[a, b] = openPinch(rig);
+		(rig.bridge as unknown as { cancel(): void }).cancel();
+		expect(lastEndRow(rig)).toBe(
+			"  last pinch end that was not a lift: pen landed; contacts: finger rX=31.5 rY=32.0, finger rX=21.3 rY=31.8"
+		);
+		rig.fire("touchend", [a, b], []);
+		expect(endsRow(rig)).toBe(
+			"  pinch ends by cause: lift 1, touch cancelled 1, another contact down 1, a finger gone, no lift seen 1, pen landed 1"
+		);
+	});
+
+	it("line 16: a pinch finger swallowed on a move is named with its radius at the other finger's lift", () => {
+		useLineStore(deviceStore(new Map<string, unknown>([[LINE_KEY, "16"]])).store);
+		const rig = fresh();
+		openPinch(rig, [
+			[8, 8],
+			[9, 7],
+		]);
+		const wide = touch(2, 320, 300, [20, 20]);
+		const b2 = touch(3, 480, 300, [9, 7]);
+		rig.fire("touchmove", [wide, b2], [wide, b2]);
+		rig.fire("touchend", [b2], [wide]);
+		rig.fire("touchend", [wide], []);
+		expect(endsRow(rig)).toBe("  pinch ends by cause: a finger swallowed 1");
+		expect(lastEndRow(rig)).toBe(
+			"  last pinch end that was not a lift: a finger swallowed; contacts: finger rX=20.0 rY=20.0 swallowed, finger rX=9.0 rY=7.0"
+		);
+	});
+});

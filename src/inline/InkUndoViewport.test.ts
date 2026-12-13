@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EditorState, StateEffect, Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { history, invertedEffects, isolateHistory, redo, undo } from "@codemirror/commands";
@@ -12,6 +12,7 @@ function editor() {
  const view = {
   state: EditorState.create({doc:"hello",extensions:[history(),inkHistorySupport(),invertedEffects.of(tr=>tr.effects.filter(e=>e.is(other)).map(e=>other.of(-e.value)))]}),
   scrollSnapshot: () => snapshot.of(++snapshots),
+  requestMeasure: vi.fn(),
   dispatch(spec: TransactionSpec | Transaction) {
    const tr = spec instanceof Transaction ? spec : this.state.update(spec);
    const startState=this.state;this.state=tr.state;transactions.push(tr);

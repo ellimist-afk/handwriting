@@ -6,16 +6,14 @@ import { diagnosticsEnabled } from "../diag/DiagSwitch";
 import { HIGHLIGHTER_ALPHA } from "../ink/PenStyle";
 import { InkOp, snapHistoryOps } from "../inline/InkHistory";
 import { recolourEdits, recolourHex, recolourStands } from "../ink/InkRecolour";
-import { DWELL_MS, snapStroke } from "../ink/ShapeSnap";
 import type { InkStroke, InkTool } from "../ink/Stroke";
-import { shapeSnapOn } from "../inline/InkOverlayToolState";
+import { SNAP_PREVIEW_CLASS } from "../inline/SnapPreview";
 import { stripPenUp } from "../inline/StripPenChrome";
 import { toPagePoint } from "./PageMap";
 import { ProbedViewer, probeViewer } from "./PdfViewerProbe";
 import { installMethods } from "../inline/InstallMethods";
 import { isOwnLayerRecord } from "./PdfInkBand";
 import { type Attached, INK_OVER_CLASS, type OpMode, OWN_CLASSES, OWN_TOOLBAR_SELECTOR, type PenFrame, PROBE_MAX_AGE_MS, removedByHistory, SYNC_MIN_GAP_MS, type PdfInkController } from "./PdfInkController";
-import { SNAP_HOLD_PX } from "./PdfInkPenPath";
 
 declare module "./PdfInkController" {
 	interface PdfInkController {
@@ -23,7 +21,6 @@ declare module "./PdfInkController" {
 		dressWet(attached: Attached | undefined): void;
 		undressWet(attached: Attached | undefined): void;
 		addFinalPoint(ev: PointerEvent, frame: PenFrame): void;
-		snapHeld(ev: PointerEvent, frame: PenFrame): boolean;
 		landShape(id: string, freehand: InkStroke, shape: InkStroke): void;
 		emitOp(op: InkOp, mode?: OpMode): boolean;
 		recordOp(op: InkOp): void;
@@ -105,6 +102,8 @@ export function releaseHistory(controller: PdfInkController): void {
 		// two manual call sites below also route through this one method, so
 		// one call covers every teardown.
 		stripPenUp(this.tools);
+		// A pinch's settle the pen landed on runs now that it is off (PinchBridge.penLifted).
+		this.pinchBridge.penLifted();
 		// One line per gesture end, whichever branch below actually closes
 		// it out - traced here, before any of them can return, so pan and
 		// space (which return before `wasErasing` would otherwise be read)
@@ -164,13 +163,14 @@ export function releaseHistory(controller: PdfInkController): void {
 		// SAMPLED point and the tail between there and where the pen actually
 		// left the glass is missing - visible as ends being cut off
 		// (hardware, 2026-08-29). The note surface closes the same gap.
-		if (ev?.type === "pointerup" && frame && this.builder && !this.erasing) this.addFinalPoint(ev, frame);
-		// A pen held still to a real lift asks for its shape.
-		const held = ev?.type === "pointerup" && frame !== null && this.builder !== null && !this.erasing && this.snapHeld(ev, frame);
+		// Not once a shape showed: the stroke stopped growing then, and the lift point is not ink.
+		const snapped = this.snapPreview?.holding === true || this.snapSealed;
+		if (ev?.type === "pointerup" && frame && this.builder && !this.erasing && !snapped) this.addFinalPoint(ev, frame);
 		const builder = this.builder;
 		const page = this.strokePageNumber;
 		const id = this.documentId();
 		this.builder = null;
+		this.snapSealed = false;
 		this.wetFrom = null;
 		this.wetBegun = false;
 		const wasErasing = this.erasing;
@@ -211,8 +211,14 @@ export function releaseHistory(controller: PdfInkController): void {
 			this.persistLive();
 			return false;
 		}
-		if (!builder || page <= 0 || !id) return false;
+		if (!builder || page <= 0 || !id) {
+			this.clearSnapPreview();
+			return false;
+		}
 		const stroke = builder.finish();
+		// Any gesture end lands the shape exactly as it shows (SnapPreview.take); a change that would alter it took it off first.
+		const shown = stroke ? (this.snapPreview?.take([stroke]) ?? null) : null;
+		this.clearSnapPreview();
 		// The committed layer takes over now, so the wet trail comes off. Done
 		// after `emit` below would leave both drawn for a frame; done here, the
 		// repaint that emit triggers puts the committed stroke straight back.
@@ -228,8 +234,7 @@ export function releaseHistory(controller: PdfInkController): void {
 		}
 		// The page is the stroke's, from pen-down. Everything downstream - the
 		// store, the sidecar, the render filter - keys on this one field.
-		const shape = held ? snapStroke(stroke, true) : null;
-		if (shape) this.landShape(id, { ...stroke, page }, { ...shape, page });
+		if (shown) this.landShape(id, { ...stroke, page }, { ...shown, page, createdAt: stroke.createdAt });
 		else this.emit({ type: "add", path: id, strokes: [{ ...stroke, page }] });
 		// Committed first, wet second, both in THIS frame. Clearing first left a
 		// frame with neither drawn, because emit only schedules the repaint - and
@@ -368,14 +373,6 @@ export function releaseHistory(controller: PdfInkController): void {
 		const cam = this.cameraFor(box);
 		const pair = this.wetOn(box.pageNumber);
 		if (cam && pair) pair.wet.finishStroke(cam, this.strokeStyle);
-	}
-
-	/** True when a pen stroke's lift ends a hold: no move over SNAP_HOLD_PX for DWELL_MS, lift point included, on the event clock. */
-	function snapHeld(this: PdfInkController, ev: PointerEvent, frame: PenFrame): boolean {
-		if (!this.snapPen || !shapeSnapOn) return false;
-		const rect = frame.scroller.getBoundingClientRect();
-		if (Math.hypot(ev.clientX - rect.left - this.snapMoveX, ev.clientY - rect.top - this.snapMoveY) > SNAP_HOLD_PX) return false;
-		return ev.timeStamp - this.snapMoveT >= DWELL_MS;
 	}
 
 	/** The shape lands in the freehand's place: one add, then two undo steps as on a note (freehand back, then gone). */
@@ -584,6 +581,11 @@ export function releaseHistory(controller: PdfInkController): void {
 		) {
 			return true;
 		}
+		// The held shape's canvas coming onto or going off a page; a record that also holds a node of the viewer's is read.
+		if (record.type === "childList") {
+			const nodes = [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)];
+			if (nodes.length > 0 && nodes.every((n) => (n as Partial<Element>).classList?.contains(SNAP_PREVIEW_CLASS) === true)) return true;
+		}
 		// A page's highlight layer appearing or going, and the pair moving
 		// between that page and its layer: the page div is the target, so the
 		// class test above cannot see these as ours.
@@ -756,7 +758,6 @@ export function installPdfInkCommit(proto: PdfInkController): void {
 		dressWet,
 		undressWet,
 		addFinalPoint,
-		snapHeld,
 		landShape,
 		emitOp,
 		recordOp,

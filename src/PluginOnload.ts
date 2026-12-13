@@ -7,7 +7,7 @@ import { HANDWRITING_DIAGNOSTICS_VIEW_TYPE, PenDiagnosticsView } from "./input/P
 import { HANDWRITING_PEN_LAB_VIEW_TYPE, PenLabView } from "./view/PenLabView";
 import { onSlidesCssChange, scanForSlides, setSlidesInk } from "./slides/SlidesInkSurface";
 import { slidesNoteLeft, slidesNoteRenamed } from "./slides/SlidesPersistence";
-import { addStripSurface, inkOverlayExtension, inlineInk, inlineReloadBindings, paperCssChangeAll, refreshAllStrips, repaintAllInkOverlays } from "./inline/InkOverlay";
+import { addStripSurface, columnCssChangeAll, inkOverlayExtension, inlineInk, inlineReloadBindings, paperCssChangeAll, refreshAllStrips, refreshPenToolsAll, repaintAllInkOverlays } from "./inline/InkOverlay";
 import { armForegroundRepaint } from "./inline/ForegroundRepaint";
 import { syncUndoTraceForDiagnostics } from "./diag/UndoHistoryTrace";
 import { surfaceExtents } from "./inline/SurfaceExtent";
@@ -22,6 +22,9 @@ import { initEmbedInkPrintPaper } from "./inline/EmbedInkPrint";
 import { onInkChanged } from "./inline/InkEvents";
 import { setPenHardwareStore } from "./inline/PenToolsMode";
 import { setPalmLineStore } from "./input/PalmShield";
+import { onPenOnlyChange, setPenOnlyStore, wirePenOnlyReading } from "./inline/PenOnlyTouch";
+import { onStripFoldOrderChange } from "./inline/MobileTools";
+import { penInkEnabled } from "./inline/PenInk";
 import { setLegacyPressureStore } from "./settings/LegacyPressureLock";
 import { canvasForNote, CanvasNoteOverride } from "./inline/CanvasNoteOverride";
 import { PageStore, WRITE_ATTEMPTS } from "./persistence/PageStore";
@@ -34,11 +37,17 @@ import { installMethods } from "./inline/InstallMethods";
 import { PdfSeenPaths, seenPdf } from "./pdf/PdfSeenPaths";
 import type { HandwritingPlugin } from "./main";
 import { tl } from "./i18n/tl";
+import { AutoSvgCopy } from "./export/AutoSvgCopy";
+import { markOwedOnSaves, svgCopyHost, tellInkReads } from "./export/AutoSvgCopyHost";
 
 declare module "./main" {
 	interface HandwritingPlugin {
 		/** The PDF paths this device saw in the vault, and when (PdfSeenPaths); absent until onloadVaultEvents builds it. */
 		pdfSeen?: PdfSeenPaths;
+		/** The automatic svg copy of each note's ink (AutoSvgCopy); absent until onloadStore builds it. */
+		svgCopy?: AutoSvgCopy;
+		/** Whether the automatic svg copy is on; unset, it is off. */
+		svgCopyOn?: () => boolean;
 	}
 }
 
@@ -92,6 +101,19 @@ declare module "./main" {
 			load: (key) => this.app.loadLocalStorage(key) as unknown,
 			save: (key, value) => this.app.saveLocalStorage(key, value),
 		});
+		// Pen only: this device's store.
+		setPenOnlyStore({
+			load: (key) => this.app.loadLocalStorage(key) as unknown,
+			save: (key, value) => this.app.saveLocalStorage(key, value),
+		});
+		// Pen only on or off repaints every open toolbar.
+		onPenOnlyChange(refreshAllStrips);
+		// A new fold order can move the bottom row, which no toolbar builds: every open toolbar, notes and PDFs,
+		// rebuilds if its buttons changed.
+		onStripFoldOrderChange(() => {
+			refreshPenToolsAll();
+			for (const c of this.pdfInk.values()) c.ensureTools();
+		});
 		// What old ink draws under is this device's too: a lock in data.json could reach another device's old ink.
 		// Above loadSettings, which takes the lock through this seam.
 		setLegacyPressureStore({
@@ -131,6 +153,11 @@ declare module "./main" {
 		// reading a synced pair knows which side is its own. Kept in this
 		// device's local storage, never in data.json, which syncs.
 		this.store.useDeviceId(this.installId());
+		// The automatic svg copy: a note's page is owed one at each save this device asks of it.
+		const svgCopy = (this.svgCopy = new AutoSvgCopy(svgCopyHost(this, () => this.svgCopyOn?.() === true)));
+		markOwedOnSaves(this.store, svgCopy);
+		tellInkReads(this.store, svgCopy);
+		this.register(() => svgCopy.dispose());
 		// Persistence must never fail silently: a write that keeps failing
 		// after bounded retries, or an external revision preserved as a
 		// conflict file, is surfaced once in words the reader can act on.
@@ -260,6 +287,8 @@ declare module "./main" {
 		this.register(() => {
 			for (const win of [...popoutHides.keys()]) unwatchPopoutHide(win);
 		});
+		// The reading view gate's pop-out open and close, called from the one window-open and window-close handler below.
+		const readingWindow: { onOpen?: (win: Window) => void; onClose?: (win: Window) => void } = {};
 		// A popout is born without the paper class; stamp it as it opens.
 		this.registerEvent(
 			this.app.workspace.on("window-open", (_ww, win) => {
@@ -273,14 +302,35 @@ declare module "./main" {
 					doc.addEventListener("visibilitychange", onHide);
 					popoutHides.set(win, () => doc.removeEventListener("visibilitychange", onHide));
 				}
+				readingWindow.onOpen?.(win);
 				window.setTimeout(() => this.app.workspace.trigger("handwriting-slides-documents-change"), 0);
 			})
 		);
 		this.registerEvent(this.app.workspace.on("window-close", (_ww, win) => {
 			unwatchPopoutHide(win);
 			escapeWindows.close(win);
+			readingWindow.onClose?.(win);
 			window.setTimeout(() => this.app.workspace.trigger("handwriting-slides-documents-change"), 0);
 		}));
+		// Pen only in reading view: a gate on each window that holds a note, its edge strips re-read after each layout change.
+		const ws = this.app.workspace;
+		wirePenOnlyReading(window, () => !penInkEnabled(), {
+			onWindowOpen: (cb) => {
+				readingWindow.onOpen = cb;
+			},
+			onWindowClose: (cb) => {
+				readingWindow.onClose = cb;
+			},
+			onLayoutChange: (cb) => this.registerEvent(ws.on("layout-change", cb)),
+			leafWindows: () => {
+				const wins: Window[] = [];
+				ws.iterateAllLeaves((leaf) => {
+					const w = leaf.view?.containerEl?.ownerDocument?.defaultView;
+					if (w && !wins.includes(w)) wins.push(w);
+				});
+				return wins;
+			},
+		});
 		// Discovery for Boox mode: a slow present lag is the signal, checked
 		// on a plain interval rather than off the ink path so a machine that
 		// never writes still gets a periodic look. See checkEinkHint.
@@ -477,6 +527,8 @@ declare module "./main" {
 				if (inkReadableOnScreenEnabled()) embedInkRepaintAll();
 				// A paper pitch the old theme's stylesheet refused is tried again under the new one.
 				paperCssChangeAll();
+				// A held column's kept chrome was the old theme's: forgotten, and the hold asked again at rest.
+				columnCssChangeAll();
 				// The strip previews ink - the tinted palette button and the
 				// swatch pop - and a preview that disagrees with the stroke
 				// beside it is a swatch lying about which pen it is.
@@ -574,6 +626,11 @@ declare module "./main" {
 			)
 		);
 		this.registerEvent(this.app.workspace.on("file-open", updateStatusBarClass));
+		// The automatic svg copy: a note left gets its owed copy; a note opened has its own copy looked at.
+		this.registerEvent(
+			this.app.workspace.on("active-leaf-change", () => this.svgCopy?.activeChanged(this.app.workspace.getActiveFile()?.path ?? null))
+		);
+		this.registerEvent(this.app.workspace.on("file-open", (file) => this.svgCopy?.opened(file?.path ?? null)));
 		// A reading-view tab that opens a note with no content never runs the
 		// post-processor, so its layer would keep the previous note's ink.
 		this.registerEvent(
@@ -624,10 +681,16 @@ declare module "./main" {
 		// writes synchronously and never await, because nothing after a
 		// freeze runs to hear a promise resolve. onunload still covers the
 		// ordinary teardown path via finishPersistence().
+		// The svg copies owed start after the ink's writes, and nothing waits on them.
 		this.registerDomEvent(document, "visibilitychange", () => {
-			if (document.visibilityState === "hidden") this.flushOnHide();
+			if (document.visibilityState === "hidden") {
+				this.flushOnHide();
+				this.svgCopy?.hidden();
+			}
 		});
 		this.registerDomEvent(window, "pagehide", () => this.flushOnHide());
+		// Registered after the drain, so it runs after it.
+		this.registerDomEvent(window, "pagehide", () => this.svgCopy?.hidden());
 		// Closing the desktop app: Obsidian waits on quit tasks before the window
 		// goes, and onunload does not wait at all, so ink still saving at a close
 		// gets a capped task here. See flushOnQuit.

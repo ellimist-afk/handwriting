@@ -8,13 +8,14 @@
  * InkOverlay.ts re-exports every exported name here, so each importer keeps its
  * import line. Three names come back from InkOverlay.ts (`instances`,
  * `refreshAllStrips`, `prepareFingerInkEverywhere`), so the two modules form a
- * cycle. Every read of them is inside a function body or the tip-mode listener;
- * none runs while either module loads.
+ * cycle. InkOverlayRegistry.ts (`repaintAllInkOverlays`) and AutoAttach.ts
+ * (`autoAttachOn`) read this file too, two more cycles. Every read of them is
+ * inside a function body or the tip-mode listener; none runs while a module loads.
  */
 import { Notice } from "obsidian";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
 import { DEFAULT_ERASER_RADIUS_PX, clampEraserRadius } from "../ink/EraserSize";
-import { applyInkColor } from "../ink/InkColor";
+import { applyInkColor, setInkColorChangeListener } from "../ink/InkColor";
 import { clampInkSize } from "../ink/InkSize";
 import { InkTool } from "../ink/Stroke";
 import { markToolPicked } from "./MouseInk";
@@ -31,6 +32,9 @@ import {
 	normalizeToolbarCorner,
 } from "./ToolbarCorner";
 import { instances, prepareFingerInkEverywhere, refreshAllStrips } from "./InkOverlay";
+import { repaintAllInkOverlays } from "./InkOverlayRegistry";
+import { autoAttachOn } from "./AutoAttach";
+import { clearPdfHeldShapes } from "../pdf/PdfViewList";
 
 /**
  * What the pen TIP draws: pen or highlighter. This is a property of the nib
@@ -38,6 +42,21 @@ import { instances, prepareFingerInkEverywhere, refreshAllStrips } from "./InkOv
  * keep their hardware meanings regardless. Session-scoped; switched by command.
  */
 export let inlineTool: InkTool = "pen";
+
+/**
+ * A held shape shows at the tool, size and colour it began with; a change to one of them, or Shape snap going off,
+ * takes it off at the change, on every open note and every open PDF (PdfViewList.ts): one rule, both surfaces. The
+ * stroke lands as drawn and the rest of the contact is not ink.
+ */
+function clearHeldShapes(): void {
+	for (const overlay of instances) overlay.clearSnapPreview();
+	clearPdfHeldShapes();
+}
+
+// The colour of the tool in hand changed value: off. The other tool's colour, or the same colour again, leaves it.
+setInkColorChangeListener((tool) => {
+	if (tool === inlineTool) clearHeldShapes();
+});
 
 // ---- ink size (v0.13.6) -----------------------------------------------------
 //
@@ -53,12 +72,12 @@ export function getInkSizeMult(tool: InkTool): number {
 }
 
 export function setInkSizeMult(tool: InkTool, mult: number): void {
-	const size = clampInkSize(mult);
+	const size = clampInkSize(mult, tool);
 	if (inkSizeMult[tool] === size) return;
 	inkSizeMult[tool] = size;
 	// A held snap shows the shape at the old size; it goes. A size applied again
 	// unchanged (a settings sync applies both) leaves it.
-	for (const overlay of instances) overlay.clearSnapPreview();
+	clearHeldShapes();
 }
 
 export function getInlineTool(): InkTool {
@@ -69,7 +88,7 @@ export function setInlineTool(tool: InkTool): void {
 	// The tool already in use picked again changes nothing a held snap would commit, so the snap stays.
 	const changed = inlineTool !== tool;
 	inlineTool = tool;
-	if (changed) for (const overlay of instances) overlay.clearSnapPreview();
+	if (changed) clearHeldShapes();
 	// THE NIB HALF OF "a tool has been picked" (MouseInk.ts, `toolPicked`).
 	// Here rather than in the two tool commands, the strip's two nib buttons,
 	// the colour commands and the quick-pen chips, because every one of them
@@ -105,6 +124,8 @@ export function setInlineTool(tool: InkTool): void {
 setTipModeListener(() => {
 	for (const p of instances) p.refreshStrip();
 	refreshStripSurfaces();
+	// With automatic attaching on, the link icons show only with the lasso on: every note repaints its marks.
+	if (autoAttachOn()) repaintAllInkOverlays();
 	// §5o: switching the tip to anything but lasso dissolves the selection
 	// on every surface, immediately - a device finding 2026-09-02 (the
 	// lasso selector remained after a tool switch; before, only the NEXT
@@ -328,7 +349,7 @@ export let shapeSnapOn = true;
 export function setShapeSnap(on: boolean): void {
 	const was = shapeSnapOn;
 	shapeSnapOn = on;
-	if (was && !on) for (const overlay of instances) overlay.clearSnapPreview();
+	if (was && !on) clearHeldShapes();
 }
 
 export let scribbleEraseOn = false;

@@ -39,6 +39,7 @@ const MOVED = [
 	"setCanvasMomentumDisabled",
 	"beginAssist",
 	"yieldAssistToHost",
+	"palmStopsPan",
 	"cameraTransformChanged",
 	"assistMove",
 	"endAssist",

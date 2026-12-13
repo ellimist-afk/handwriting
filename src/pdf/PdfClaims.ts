@@ -16,6 +16,7 @@ import { readPdfHead, type HeadSource, type RangedHandle } from "./PdfHead";
 import { chooseInstance, familiesToReadForOpen, familyOf, followsAfterWait, mayPairOnOpen, nextInstanceId, pdfInkIdFromHead, type FreshPaths, type InstanceClaim, type WaitingDeletion } from "./PdfIdentity";
 import { takeBack, type TakeBackPlaces, type TakeBackSession } from "./PdfTakeBack";
 import { setViewTurnSource } from "./PdfInkBand";
+import { readPdfPageText, setPdfTextSource } from "./PdfTextHighlight";
 import { PdfInkController } from "./PdfInkController";
 import { holdHistory, releaseHistory } from "./PdfInkCommit";
 import { applyOp } from "./PdfInkHistory";
@@ -614,6 +615,7 @@ function takeBackSession(
 	ready: () => boolean,
 	family: string,
 	ends: (() => void)[],
+	candidates: readonly InstanceClaim[],
 	byteLength?: number
 ): TakeBackSession {
 	const resolving = (plugin.pdfResolving ??= new Map<HTMLElement, { id: string; path: string }>());
@@ -627,6 +629,13 @@ function takeBackSession(
 			[...resolving].some(([r, v]) => !mine.has(r) && (v.id === id || v.id === fresh || (plugin.pdfFiles.get(r) ?? v.path) === path)) ||
 			plugin.pdfStore.claimedInstances((i) => i === id).some((c) => c.paths.some((p) => p !== path)),
 		leftThisSession: (id) => plugin.pdfLeftForTrash?.(id) === true || plugin.pdfLeaving?.(id) === true,
+		// Another live ink's claims: the session's own for ids it holds, the open's listing for the rest.
+		heldElsewhere: (id, paths) => {
+			const held = plugin.pdfStore.claimedInstances((i) => i !== id);
+			const ids = new Set(held.map((c) => c.id));
+			const listed = candidates.filter((c) => c.id !== id && !ids.has(c.id));
+			return paths.filter((p) => p !== path && (held.some((c) => c.paths.includes(p)) || listed.some((c) => c.paths.includes(p))));
+		},
 		// Held past the take-back's own end: let go by `ends`, once the open's hold has the id given.
 		reserve: (id) => {
 			const key = {} as HTMLElement;
@@ -1129,6 +1138,8 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 			);
 			// The viewer's page turn, read off the leaf live at every paint.
 			setViewTurnSource(controller, () => readViewTurn(leaf.view, root));
+			// The page text a highlight fits its line boxes to, read off the leaf when it is asked.
+			setPdfTextSource(controller, (page) => readPdfPageText(leaf.view, root, page));
 			// Read only: the kept-aside tool of the file as last read, for a recolour to leave alone.
 			controller.unknownTool = (sid) => {
 				const id = this.pdfIds.get(root);
@@ -2900,7 +2911,7 @@ async function openRangedFile(fullPath: string): Promise<RangedHandle> {
 		const ends: (() => void)[] = [];
 		let taken: string | undefined;
 		try {
-			const back = await takeBack(this.app.vault.adapter, takeBackPlaces(this), takeBackSession(this, root, path, fresh, current, family, ends, byteLength), family, path);
+			const back = await takeBack(this.app.vault.adapter, takeBackPlaces(this), takeBackSession(this, root, path, fresh, current, family, ends, candidates, byteLength), family, path);
 			if ("taken" in back) taken = back.taken;
 			if (!current()) return undefined;
 			const id = "taken" in back ? back.taken : "blocked" in back && back.live === fresh ? nextInstanceId(family, takenIds(this, root, family, candidates, fresh)) : fresh;

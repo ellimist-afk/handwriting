@@ -97,35 +97,39 @@ it("only a stored true turns it on", async () => {
 	}
 });
 
-it("the settings tab lists it once, as a toggle", async () => {
+it("the settings tab lists it once, as a list of Automatic and Keep original colors", async () => {
 	const p = await loaded({});
 	const tab = Object.create(HandwritingSettingTab.prototype);
 	tab.plugin = p;
-	type Row = { name?: string; desc?: string; items?: Row[]; control?: { type: string; key: string } };
+	type Row = { name?: string; desc?: string; items?: Row[]; control?: { type: string; key: string; options?: Record<string, string> } };
 	const flatten = (items: Row[]): Row[] => items.flatMap((item) => (item.items ? flatten(item.items) : [item]));
 	const rows = flatten(tab.getSettingDefinitions()).filter((row) => row.control?.key === KEY);
 	expect(rows.length).toBe(1);
-	expect(rows[0]!.control!.type).toBe("toggle");
+	expect(rows[0]!.control!.type).toBe("dropdown");
+	expect(rows[0]!.control!.options).toEqual({ auto: "Automatic", keep: "Keep original colors" });
 	expect(typeof rows[0]!.name === "string" && rows[0]!.name.length > 0).toBe(true);
 	expect(typeof rows[0]!.desc === "string" && rows[0]!.desc.length > 0).toBe(true);
-	expect(tab.getControlValue(KEY)).toBe(false);
+	expect(tab.getControlValue(KEY)).toBe("keep");
+	expect(settingsOf(p)[KEY], "showing the list stores nothing new").toBe(false);
 });
 
-it("the tab's toggle flips it live both ways, redraws every overlay and embed, and saves", async () => {
+it("the tab's list turns it on and off live, redraws every overlay and embed, and saves", async () => {
 	const p = await loaded({});
 	const tab = Object.create(HandwritingSettingTab.prototype);
 	tab.plugin = p;
 	vi.mocked(repaintAllInkOverlays).mockClear();
 	vi.mocked(embedInkRepaintAll).mockClear();
-	tab.setControlValue(KEY, true);
+	tab.setControlValue(KEY, "auto");
 	expect(settingsOf(p)[KEY]).toBe(true);
+	expect(tab.getControlValue(KEY)).toBe("auto");
 	expect(theme.inkReadableOnScreenEnabled?.()).toBe(true);
 	expect(inkColorFor({ color: "#000000", tool: "pen" })).toBe("#E6E6E6");
 	expect(vi.mocked(repaintAllInkOverlays).mock.calls.length).toBeGreaterThan(0);
 	expect(vi.mocked(embedInkRepaintAll).mock.calls.length).toBeGreaterThan(0);
 	expect((p.saved as Record<string, unknown> | null)?.[KEY]).toBe(true);
-	tab.setControlValue(KEY, false);
+	tab.setControlValue(KEY, "keep");
 	expect(settingsOf(p)[KEY]).toBe(false);
+	expect(tab.getControlValue(KEY)).toBe("keep");
 	expect(theme.inkReadableOnScreenEnabled?.()).toBe(false);
 	expect(inkColorFor({ color: "#000000", tool: "pen" })).toBe("#000000");
 	expect((p.saved as Record<string, unknown> | null)?.[KEY]).toBe(false);

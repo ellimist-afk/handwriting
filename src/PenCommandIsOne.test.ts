@@ -16,7 +16,7 @@
  * would leave the keyboard button pressing nothing.
  *
  * THE SEMANTICS are behavioural, against the real `PenInk` and `MouseInk`
- * module state. `penOnOff` (PenCommand.ts) is the whole of the rule and needs
+ * module state. `keyboardOnOff` (PenCommand.ts) is the whole of the rule and needs
  * no Obsidian: what it cannot reach - the nib, the tip modes, the toolbars -
  * comes in through `PenCommandHost`, and the fake below is main.ts's own host
  * with the chrome counted instead of drawn. Its `pickPen` calls
@@ -36,7 +36,7 @@ import {
 	setRetiredCommandAction,
 } from "./CommandPaletteSplit";
 import { PEN_INK_TOGGLE } from "./inline/MobileTools";
-import { PenCommandHost, penIsLit, penOnOff, togglePenInput } from "./inline/PenCommand";
+import { PenCommandHost, keyboardOnOff, togglePenInput } from "./inline/PenCommand";
 import { penInkEnabled, resetPenInkForTest, setPenInk } from "./inline/PenInk";
 import {
 	clearToolPicked,
@@ -111,14 +111,16 @@ beforeEach(() => {
 });
 
 describe("the palette carries one pen command, named for what it does", () => {
-	it("`inline-tool-pen` is `Pen on / off`, beside `Mouse on / off`", () => {
+	it("`inline-tool-pen` is `Keyboard on / off`, beside `Mouse on / off`, and no `Pen on / off` is left", () => {
 		const byId = new Map(ALWAYS_COMMANDS.map((c) => [c.id, c.name]));
-		expect(byId.get("inline-tool-pen")).toBe("Pen on / off");
+		expect(byId.get("inline-tool-pen")).toBe("Keyboard on / off");
 		expect(byId.get("mouse-ink-toggle")).toBe("Mouse on / off");
+		expect(ALWAYS_COMMANDS.map((c) => c.name)).not.toContain("Pen on / off");
 		// And main.ts registers it under that name - the table is what the
 		// settings row prints, not what Obsidian shows.
 		expect(MAIN).toContain('id: "inline-tool-pen"');
-		expect(MAIN).toContain('name: tl("Pen on / off")');
+		expect(MAIN).toContain('name: tl("Keyboard on / off")');
+		expect(MAIN).not.toContain('name: tl("Pen on / off")');
 	});
 
 	it("keeps the id, so a hotkey bound to the old `Pen` still resolves", () => {
@@ -245,10 +247,8 @@ describe("the hotkey that cannot be migrated is documented instead", () => {
 		return s.replace(/`/g, "").replace(/\s+/g, " ").trim();
 	}
 
-	/** What is dead. */
-	const DEAD = "a hotkey bound to the old Pen: on / off does nothing";
-	/** What to do about it - the only move left, and it is the user's. */
-	const REBIND = "bind that key again to Pen on / off";
+	/** The manual's note line: the old Pen: on / off hotkey needs a rebind; a Pen hotkey runs Keyboard on / off. */
+	const NOTE = "note: rebind hotkeys from the old Pen: on / off to Keyboard on / off. hotkeys bound to Pen now run Keyboard on / off.";
 
 	// THE MANUAL ONLY, since 2026-09-06. This used to pin the sentence in
 	// the release notes as well, and the 1.4.12 entry is now Alan's own
@@ -267,7 +267,7 @@ describe("the hotkey that cannot be migrated is documented instead", () => {
 	// documented command nobody can find in the palette, on exactly the day
 	// someone is hunting for lost ink.
 	it("the split-ink check is named the same in main.ts and the manual", () => {
-		const NAME = "Check for ink split across folders";
+		const NAME = "Diagnostics: check for ink split across folders";
 		expect(MAIN, "the command name must be code, not a comment").toContain(
 			'"' + NAME + '"'
 		);
@@ -275,8 +275,7 @@ describe("the hotkey that cannot be migrated is documented instead", () => {
 	});
 
 	it("the manual says it, where it lists the palette", () => {
-		expect(flat(MANUAL)).toContain(DEAD);
-		expect(flat(MANUAL)).toContain(REBIND);
+		expect(flat(MANUAL)).toContain(NOTE);
 	});
 
 	it("and the mechanism the sentence promises is still wired", () => {
@@ -296,13 +295,10 @@ describe("the hotkey that cannot be migrated is documented instead", () => {
 });
 
 /**
- * THE FOUR STATES the command can be pressed in. Pen input on or off, crossed
- * with the pen being the lit tool or not: only the one corner where the pen is
- * genuinely in hand puts it down, and every other press picks it up. Pen input
- * OFF unpicks (PenInk.ts's `setPenInk(false)` calls `clearToolPicked`), so the
- * two off rows can only be reached by picking after the switch moved.
+ * The states the command can be pressed in. Any lit tool goes to keyboard mode,
+ * and the next press brings that same tool back: no press picks the pen.
  */
-describe("Pen on / off across the four states", () => {
+describe("Keyboard on / off across the states", () => {
 	/** The four things a press can move, read back off the host and the module. */
 	interface State {
 		readonly tool: string;
@@ -318,87 +314,50 @@ describe("Pen on / off across the four states", () => {
 		readonly tool: string;
 		readonly tipMode: boolean;
 		readonly lit: boolean;
-		/**
-		 * Where TWO presses actually leave it, written out rather than derived:
-		 * four of these six do not come back to where they started, and a rule
-		 * computing this column would hide exactly the rows worth reading.
-		 */
+		/** Where two presses leave it, written out rather than derived. */
 		readonly after: State;
 	}
 
-	/** Two presses end at the pen, no tip mode, and lit only if it started lit. */
+	/** Two presses from an unlit pen start end off and unpicked. */
 	const OFF_AND_UNPICKED: State = { tool: "pen", tipMode: false, picked: false, penInk: false };
 
 	const CASES: readonly Case[] = [
-		// ROUND TRIP. The pen was lit, so press one puts it down and press two
-		// picks it back up - the only row where the pair is a no-op.
 		{ what: "on, pen lit", penInk: true, picked: true, tool: "pen", tipMode: false, lit: true,
 			after: { tool: "pen", tipMode: false, picked: true, penInk: true } },
-		// Pen input was ON and comes back OFF: the pair began with the pick, so
-		// it has to end with the put-down.
 		{ what: "on, nothing picked", penInk: true, picked: false, tool: "pen", tipMode: false, lit: false,
 			after: OFF_AND_UNPICKED },
-		// The highlighter does not come back. Press one takes the pen out.
-		{ what: "on, highlighter lit", penInk: true, picked: true, tool: "highlighter", tipMode: false, lit: false,
-			after: OFF_AND_UNPICKED },
-		// Nor does the eraser: `pickPen` leaves every tip mode.
-		{ what: "on, eraser holding the tip", penInk: true, picked: true, tool: "pen", tipMode: true, lit: false,
-			after: OFF_AND_UNPICKED },
-		// ROUND TRIP, the other one: off and unpicked is where the pair lands.
+		{ what: "on, highlighter lit", penInk: true, picked: true, tool: "highlighter", tipMode: false, lit: true,
+			after: { tool: "highlighter", tipMode: false, picked: true, penInk: true } },
+		{ what: "on, eraser holding the tip", penInk: true, picked: true, tool: "pen", tipMode: true, lit: true,
+			after: { tool: "pen", tipMode: true, picked: true, penInk: true } },
 		{ what: "off, nothing picked", penInk: false, picked: false, tool: "pen", tipMode: false, lit: false,
 			after: OFF_AND_UNPICKED },
-		// The nominal pick does not survive: press two's `setPenInk(false)`
-		// clears it, and nothing was going to re-mark it.
 		{ what: "off, pen nominally in hand", penInk: false, picked: true, tool: "pen", tipMode: false, lit: false,
 			after: OFF_AND_UNPICKED },
+		{ what: "off, highlighter held", penInk: false, picked: false, tool: "highlighter", tipMode: false, lit: false,
+			after: { tool: "highlighter", tipMode: false, picked: false, penInk: false } },
 	];
 
 	for (const c of CASES) {
-		it(`${c.what}: ${c.lit ? "puts the pen down" : "picks it up"}`, () => {
+		it(`${c.what}: ${c.lit ? "goes to keyboard mode" : "turns pen input on with the same tool"}`, () => {
 			setPenInk(c.penInk);
 			if (c.picked) markToolPicked();
 			else clearToolPicked();
 			const h = fakeHost({ tool: c.tool, tipMode: c.tipMode });
 
-			expect(penIsLit(h)).toBe(c.lit);
-			expect(penOnOff(h)).toBe(!c.lit);
+			expect(toolIsLit(penInkEnabled())).toBe(c.lit);
+			expect(keyboardOnOff(h)).toBe(!c.lit);
 			expect(penInkEnabled()).toBe(!c.lit);
-			// The pick happens on the way UP and never on the way down.
-			expect(h.picks).toBe(c.lit ? 0 : 1);
+			// Never a pen pick, either way, and the held tool stays held.
+			expect(h.picks).toBe(0);
 			expect(h.flips).toEqual([!c.lit]);
-			if (!c.lit) {
-				expect(h.tool()).toBe("pen");
-				expect(h.tipMode()).toBe(false);
-				expect(toolPickedHere()).toBe(true);
-			} else {
-				// Off unpicks: keyboard mode is the user saying the tip does
-				// nothing here, and coming back through it must not come up
-				// still drawing with a tool nobody re-picked.
-				expect(toolPickedHere()).toBe(false);
-			}
+			expect(h.tool()).toBe(c.tool);
+			expect(h.tipMode()).toBe(c.tipMode);
+			expect(toolPickedHere()).toBe(!c.lit);
 		});
 	}
 
-	/**
-	 * TWO PRESSES, AND WHAT THEY ARE NOT.
-	 *
-	 * This used to be called "run twice from any of them and you are back where
-	 * you started", and asserted the return value and `penInkEnabled` - both
-	 * already forced by the per-case test above, so it checked nothing new, and
-	 * its title was false for FOUR of these six rows. From "on, highlighter
-	 * lit" two presses end with the PEN as the nib and pen input off; from
-	 * "on, eraser holding the tip" they end with the tip mode gone and pen
-	 * input off. The first press is a PICK as well as a switch (`penOnOff`), and
-	 * a pick is not something a second press undoes.
-	 *
-	 * What is actually true, and what the quadruple below pins: two presses
-	 * always leave the pen as the nib with no tip mode holding it, and leave it
-	 * inking only where it was inking to start with - the one row where the pen
-	 * was genuinely lit. Everywhere else the pair ends in keyboard mode with
-	 * nothing picked, because the second press is the one that puts down what
-	 * the first press picked up.
-	 */
-	it("twice over: the nib ends as the pen, and inks again only where it was lit", () => {
+	it("twice over: the tool never changes, and it inks again only where it was lit", () => {
 		const roundTripped: string[] = [];
 		for (const c of CASES) {
 			setPenInk(c.penInk);
@@ -406,10 +365,8 @@ describe("Pen on / off across the four states", () => {
 			else clearToolPicked();
 			const h = fakeHost({ tool: c.tool, tipMode: c.tipMode });
 
-			const first = penOnOff(h);
-			// The second press always answers the first - that much the old
-			// name got right, and it is all it got right.
-			expect(penOnOff(h), c.what).toBe(!first);
+			const first = keyboardOnOff(h);
+			expect(keyboardOnOff(h), c.what).toBe(!first);
 
 			const end = {
 				tool: h.tool(),
@@ -418,22 +375,21 @@ describe("Pen on / off across the four states", () => {
 				penInk: penInkEnabled(),
 			};
 			expect(end, c.what).toEqual(c.after);
-			// The pen is the nib either way: the "up" press of the pair picks
-			// it, whether that press is the first or the second.
-			expect(end.tool, c.what).toBe("pen");
-			expect(end.tipMode, c.what).toBe(false);
-			// And the pick tracks the switch, because `setPenInk(false)` is
-			// what clears it.
+			expect(end.tool, c.what).toBe(c.tool);
+			expect(end.tipMode, c.what).toBe(c.tipMode);
 			expect(end.picked, c.what).toBe(end.penInk);
-			// Lit at the start is exactly the condition for ending lit.
 			expect(end.penInk, c.what).toBe(c.lit);
 
 			const start = { tool: c.tool, tipMode: c.tipMode, picked: c.picked, penInk: c.penInk };
 			if (JSON.stringify(end) === JSON.stringify(start)) roundTripped.push(c.what);
 		}
-		// The two that DO come back, named, so a row quietly joining or leaving
-		// them has to be written down here.
-		expect(roundTripped).toEqual(["on, pen lit", "off, nothing picked"]);
+		expect(roundTripped).toEqual([
+			"on, pen lit",
+			"on, highlighter lit",
+			"on, eraser holding the tip",
+			"off, nothing picked",
+			"off, highlighter held",
+		]);
 	});
 });
 
@@ -457,17 +413,17 @@ describe("the mouse-only round trip", () => {
 		// selects text - `docs/manual.md`'s "By default, only the pen draws".
 		expect(mouseDrawsHere(NEVER_SEEN_A_PEN)).toBe(false);
 
-		expect(penOnOff(h)).toBe(true);
+		expect(keyboardOnOff(h)).toBe(true);
 		expect(penInkEnabled()).toBe(true);
 		expect(toolPickedHere()).toBe(true);
 		expect(mouseDrawsHere(NEVER_SEEN_A_PEN)).toBe(true);
 
-		expect(penOnOff(h)).toBe(false);
+		expect(keyboardOnOff(h)).toBe(false);
 		expect(penInkEnabled()).toBe(false);
 		expect(toolPickedHere()).toBe(false);
 		expect(mouseDrawsHere(NEVER_SEEN_A_PEN)).toBe(false);
 
-		expect(penOnOff(h)).toBe(true);
+		expect(keyboardOnOff(h)).toBe(true);
 		expect(penInkEnabled()).toBe(true);
 		expect(toolPickedHere()).toBe(true);
 		expect(mouseDrawsHere(NEVER_SEEN_A_PEN)).toBe(true);
@@ -479,8 +435,8 @@ describe("the mouse-only round trip", () => {
 		// override and stays exactly where the user left it.
 		const h = fakeHost();
 		const src = codeOnly(ALL_TS["/src/inline/PenCommand.ts"] ?? "");
-		penOnOff(h);
-		penOnOff(h);
+		keyboardOnOff(h);
+		keyboardOnOff(h);
 		expect(src).not.toContain("setMouseInk");
 		expect(src).not.toContain("armMouseInkQuietly");
 		expect(src).not.toContain("disarmMouseInkQuietly");
@@ -495,17 +451,17 @@ describe("on a device that has seen a pen, the command leaves the mouse alone", 
 		// Mouse ink off: lighting the pen is about the PEN. The mouse still
 		// selects text, because `mouseDrawsFromLitTool` answers false the
 		// moment a pen has been seen.
-		penOnOff(h);
+		keyboardOnOff(h);
 		expect(mouseDrawsHere(HAS_SEEN_A_PEN)).toBe(false);
-		penOnOff(h);
+		keyboardOnOff(h);
 		expect(mouseDrawsHere(HAS_SEEN_A_PEN)).toBe(false);
 
 		// Mouse ink on: it draws, and putting the pen down does not take it
 		// away - two switches, two questions.
 		setMouseInk(true);
-		penOnOff(h);
+		keyboardOnOff(h);
 		expect(mouseDrawsHere(HAS_SEEN_A_PEN)).toBe(true);
-		penOnOff(h);
+		keyboardOnOff(h);
 		expect(mouseDrawsHere(HAS_SEEN_A_PEN)).toBe(true);
 	});
 });
@@ -536,7 +492,8 @@ describe("the composed pieces are the ones already in the tree", () => {
 		// No module-level `let`, which is the shape every state module in this
 		// tree uses - so its absence is the claim that this one holds none.
 		expect(src).not.toMatch(/^let /m);
-		expect(occurrences(src, "setPenInk(")).toBe(3);
+		// Two in the Pen button's press, two in the keyboard command's, one in the keyboard button's.
+		expect(occurrences(src, "setPenInk(")).toBe(5);
 		expect(src).toContain("toolIsLit(penInkEnabled())");
 	});
 });

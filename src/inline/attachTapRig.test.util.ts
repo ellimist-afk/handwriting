@@ -133,6 +133,7 @@ export function tapRig(path: string, opts: RigOpts = {}) {
 	const selection = new SelectionModel();
 	const overlay = Object.create(InkOverlayPlugin.prototype) as InkOverlayPlugin;
 	Object.assign(overlay, {
+		pinchRefScale: null, pinchPreview: false,
 		lineAnchorState: anchors, view, tail, camera, selection,
 		filePath: () => path,
 		refreshStrip: () => void refreshes++,
@@ -146,7 +147,7 @@ export function tapRig(path: string, opts: RigOpts = {}) {
 		committedCtx: recordingCtx(), highlightCtx: recordingCtx(), committedCanvas: { width: 800, height: 600 },
 		committedBacking: 1, dpr: 1, extentMayBuild: false, extentArmAsked: false, standIn: null, extentBuild: null,
 		highlightPairDeferred: true, indexDirty: false, paintMoving: false, strokeIndex: { query: () => [] },
-		markCommittedPaint: () => {}, usableExtent: () => null, armExtentBuild: () => {}, paintAttached: () => {}, attachedLayer: null,
+		markCommittedPaint: () => {}, usableExtent: () => null, armExtentBuild: () => {}, armOverviewBuild: () => {}, paintAttached: () => {}, attachedLayer: null,
 		damage: { addRect: (r: BBox) => void damage.push({ ...r }), addAll: () => void damage.push({ x: -Infinity, y: -Infinity, width: Infinity, height: Infinity }) },
 		scheduleRepaint: () => void repaints++,
 	});

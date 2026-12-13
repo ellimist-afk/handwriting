@@ -3,8 +3,9 @@
  *
  * A group is a set of stroke ids with one record: the text it belongs to (a range of the note body, found by document
  * position plus its exact text and 32 characters of context each side), the reference point the ink follows, the
- * layout that point was read in, and a probe point of one member stroke. Pure functions on plain data: nothing here
- * reads the DOM, writes a stroke point or touches the overlay. The ink follows its text by a correction computed from
+ * layout that point was read in, and a probe point of one member stroke. Pure functions on plain data, but for one
+ * session store, never saved: a cut word's old line (keepCutLines). Nothing here reads the DOM, writes a stroke point or
+ * touches the overlay. The ink follows its text by a correction computed from
  * the reference point (followOffset); stored points settle only at a page write, wired with the overlay. There is no
  * "Check alignment" state: a target is resolved, or it needs reattachment, or its line is not measured yet.
  */
@@ -369,25 +370,148 @@ export interface InsertedText {
 	text: string;
 }
 
+/** The one whole line of `doc` holding exactly a paragraph target's text, without its line break; null for none or more than one. */
+function wholeLineMatch(target: AttachmentTarget, doc: string): AttachmentTarget | null {
+	const want = normalizeText(target.text);
+	let found: AttachmentTarget | null = null;
+	for (let start = 0; ; ) {
+		const br = doc.indexOf("\n", start), end = br === -1 ? doc.length : br;
+		if (normalizeText(doc.slice(start, end)) === want) {
+			if (found) return null;
+			found = { ...target, from: start, to: end };
+		}
+		if (br === -1) return found;
+		start = br + 1;
+	}
+}
+
+/**
+ * A range target's one place on a line moved whole: an occurrence of its text on one line, the line whole inside one
+ * inserted range and holding more than the text. Each side of the stored context matches in full, or, where it ran past
+ * the word's line when stored, up to the line's edge (the break and the line's indent or trailing spaces read as one
+ * space). Counted over the whole document: null for none or more than one, or when the one is not on an inserted line.
+ * A place's line is read to its ends only once both sides match. With the word's old line given (kept from the cut), a
+ * place counts only on a line equal to it either side of the word.
+ */
+export function movedLineMatch(target: AttachmentTarget, doc: string, flat: FlatText, inserted: readonly InsertedText[], old?: CutLine): AttachmentTarget | null {
+	const text = normalizeText(target.text), before = normalizeText(target.before), after = normalizeText(target.after);
+	if (text === "" || text.trim() !== text) return null;
+	let found: AttachmentTarget | null = null, line = { from: 0, to: 0 };
+	for (let i = flat.flat.indexOf(text); i !== -1; i = flat.flat.indexOf(text, i + 1)) {
+		const from = flat.starts[i]!, to = flat.ends[i + text.length - 1]!;
+		if (doc.slice(from, to).includes("\n") || !beforeMatches(doc, from, before) || !afterMatches(doc, to, after)) continue;
+		const ls = doc.lastIndexOf("\n", from - 1) + 1, br = doc.indexOf("\n", to), le = br === -1 ? doc.length : br;
+		const left = normalizeText(doc.slice(ls, from)), right = normalizeText(doc.slice(to, le));
+		if ((left + right).trim() === "") continue;
+		// Part of the old line, or another line holding the word, is not the line moved.
+		if (old && (left.trimStart() !== old.left || right.trimEnd() !== old.right)) continue;
+		if (found) return null;
+		found = { ...target, from, to };
+		line = { from: ls, to: le };
+	}
+	return found && inserted.some((t) => t.from <= line.from && line.to <= t.to) ? found : null;
+}
+
+/** The stored side before `from` matches in full, or up to the line's start (or the note's) when it lies inside that side's reach. */
+function beforeMatches(doc: string, from: number, before: string): boolean {
+	const lo = Math.max(0, from - ATTACHMENT_CONTEXT), near = doc.slice(lo, from);
+	if (normalizeText(near) === before) return true;
+	const ls = lo + near.lastIndexOf("\n") + 1;
+	if (from - ls >= ATTACHMENT_CONTEXT) return false;
+	const left = normalizeText(doc.slice(ls, from)), edgeL = left.startsWith(" ") ? left : " " + left;
+	return before.length > left.length && before.endsWith(edgeL);
+}
+
+/** The stored side after `to` matches in full, or up to the line's end (or the note's) when it lies inside that side's reach. */
+function afterMatches(doc: string, to: number, after: string): boolean {
+	const near = doc.slice(to, to + ATTACHMENT_CONTEXT);
+	if (normalizeText(near) === after) return true;
+	const br = near.indexOf("\n"), le = to + (br === -1 ? near.length : br);
+	if (le - to >= ATTACHMENT_CONTEXT) return false;
+	const right = normalizeText(doc.slice(to, le)), edgeR = right.endsWith(" ") ? right : right + " ";
+	return after.length > right.length && after.startsWith(edgeR);
+}
+
 /**
  * Targets an edit collapsed (their text deleted), looked for again when a change inserts text holding their words: the
  * undo of the delete, or the cut text pasted elsewhere. The one place holding the old text with its context, when it lies
  * whole inside a range the change inserted: the target takes it, so the group follows its words again in the session.
  * The same words left standing outside the change (a second week's copy of a rewritten line) are not taken: the target
- * stays collapsed. A change whose text holds no collapsed target's words costs no search.
+ * stays collapsed. A paragraph target with no such place takes the one whole line holding exactly its text, on the same
+ * range rule; a range target with its old line kept from the cut (`cutLine`) takes its one place on a line moved whole,
+ * equal to that line (movedLineMatch), and one with none kept only the exact place. A place found these two ways for
+ * targets of more than one source (text, before and after) is taken by none of them.
+ * A change whose text holds no collapsed target's words costs no search.
  */
-export function refindCollapsed(list: readonly AttachmentData[], inserted: readonly InsertedText[], doc: () => string): readonly AttachmentData[] {
+export function refindCollapsed(list: readonly AttachmentData[], inserted: readonly InsertedText[], doc: () => string, cutLine: (id: string) => CutLine | undefined = () => undefined): readonly AttachmentData[] {
 	let out: AttachmentData[] | null = null, text: string | null = null, built: FlatText | null = null;
+	const whole: { i: number; a: AttachmentRecord; found: AttachmentTarget }[] = [];
 	for (let i = 0; i < list.length; i++) {
 		const a = list[i]!;
 		if (isOpaqueAttachment(a) || a.target.from !== a.target.to) continue;
 		const core = normalizeText(a.target.text).trim();
 		if (core === "" || !inserted.some((t) => normalizeText(t.text).includes(core))) continue;
 		const d = (text ??= doc());
-		const found = resolveTarget(a.target, d, () => (built ??= flatText(d)));
-		if (found && found.to > found.from && inserted.some((t) => t.from <= found.from && found.to <= t.to)) (out ??= list.slice())[i] = { ...a, target: found };
+		const exact = resolveTarget(a.target, d, () => (built ??= flatText(d)));
+		const old = a.target.kind === "paragraph" ? undefined : cutLine(a.id);
+		const found = exact ?? (a.target.kind === "paragraph" ? wholeLineMatch(a.target, d) : old ? movedLineMatch(a.target, d, (built ??= flatText(d)), inserted, old) : null);
+		if (found && found.to > found.from && inserted.some((t) => t.from <= found.from && found.to <= t.to)) {
+			if (exact) (out ??= list.slice())[i] = { ...a, target: found };
+			else whole.push({ i, a, found });
+		}
+	}
+	for (const w of whole) {
+		const sources = new Set(whole.filter((v) => v.found.from === w.found.from).map((v) => sourceKey(v.a.target)));
+		if (sources.size === 1) (out ??= list.slice())[w.i] = { ...w.a, target: w.found };
 	}
 	return out ?? list;
+}
+
+/** Groups attached to one paragraph share text, before and after. */
+function sourceKey(t: AttachmentTarget): string {
+	return JSON.stringify([t.text, t.before, t.after]);
+}
+
+/** A cut word's old line either side of it: whitespace runs as one space, the line's indent and trailing spaces left out. */
+export interface CutLine {
+	left: string;
+	right: string;
+}
+
+/** Each note's kept cut lines by group id: this session only, never saved. */
+const cutLines = new Map<string, Map<string, CutLine>>();
+
+/** Each range target collapsed in `next` but not in `prior` keeps its old line from `old`, while its old offsets hold its text. */
+export function keepCutLines(path: string, prior: readonly AttachmentData[], next: readonly AttachmentData[], old: { length: number; lineAt(pos: number): { from: number; text: string } }): void {
+	let was: Map<string, AttachmentTarget> | null = null;
+	for (const a of next) {
+		if (isOpaqueAttachment(a) || a.target.kind !== "range" || a.target.from !== a.target.to) continue;
+		was ??= new Map(prior.flatMap((p) => (isOpaqueAttachment(p) ? [] : [[p.id, p.target] as const])));
+		const t = was.get(a.id);
+		if (!t || t.from === t.to) continue;
+		const line = t.to <= old.length ? old.lineAt(t.from) : null;
+		const s = t.from - (line?.from ?? 0), e = t.to - (line?.from ?? 0);
+		const kept = cutLines.get(path) ?? new Map<string, CutLine>();
+		if (line && e <= line.text.length && normalizeText(line.text.slice(s, e)) === normalizeText(t.text)) {
+			kept.set(a.id, { left: normalizeText(line.text.slice(0, s)).trimStart(), right: normalizeText(line.text.slice(e)).trimEnd() });
+		} else kept.delete(a.id);
+		if (kept.size > 0) cutLines.set(path, kept);
+		else cutLines.delete(path);
+	}
+}
+
+/** A note's kept lines dropped for groups no longer collapsed: found again, or gone. */
+export function dropCutLines(path: string, list: readonly AttachmentData[]): void {
+	const kept = cutLines.get(path);
+	if (!kept) return;
+	const collapsed = new Set(list.flatMap((a) => (!isOpaqueAttachment(a) && a.target.from === a.target.to ? [a.id] : [])));
+	for (const id of kept.keys()) if (!collapsed.has(id)) kept.delete(id);
+	if (kept.size === 0) cutLines.delete(path);
+}
+
+/** A note's kept cut line for a group, or undefined for none. */
+export function cutLineOf(path: string): (id: string) => CutLine | undefined {
+	return (id) => cutLines.get(path)?.get(id);
 }
 
 /** One cell of a markdown table as its source holds it: its shown row (0 the header), its column, its text trimmed. */

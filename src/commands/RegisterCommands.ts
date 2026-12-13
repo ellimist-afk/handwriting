@@ -24,11 +24,12 @@ import { registerInkPresetCommands } from "../ink/InkPresetCommands";
 import { colorsFor, getInkColorHex, HIGHLIGHTER_COLORS, inkColorLabel, nextInkColor } from "../ink/InkColor";
 import { routineNoticesVisible } from "../diag/RoutineNotices";
 import { mouseInkEnabled, setMouseInk } from "../inline/MouseInk";
+import { togglePenOnly } from "../inline/PenOnlyTouch";
 import { nextPaperStyle } from "../inline/Paper";
 import { markPenSeen, penSeenThisSession, PenToolsMode, penToolsVisible, setPenToolsMode } from "../inline/PenToolsMode";
 import type { NoteCanvasChoice } from "../inline/CanvasNoteOverride";
 import { PEN_INK_TOGGLE } from "../inline/MobileTools";
-import { PenCommandHost, penOnOff, togglePenInput } from "../inline/PenCommand";
+import { keyboardOnOff, PenCommandHost, penOnOff, togglePenInput } from "../inline/PenCommand";
 import { FORK_COPY_PLACEHOLDER, ForkHost, forkHostFor, refreshForks } from "../persistence/ForkResolution";
 import { ForkResolutionModal } from "../persistence/ForkResolutionModal";
 import { FIND_INK_WORDS } from "../recover/FindInk";
@@ -75,11 +76,11 @@ interface RegisterCommandsDeps {
 		// this command IS that toggle now, so it does not get a seventh.
 		this.addCommand({
 			id: "inline-tool-pen",
-			name: tl("Pen on / off"),
+			name: tl("Keyboard on / off"),
 			callback: () => {
-				// The toggle itself is NOT gated - `penOnOff` is what flips the
+				// The toggle itself is NOT gated - `keyboardOnOff` is what flips the
 				// pen and it returns the new state. Only the toast is routine.
-				const on = penOnOff(penInkCommandHost);
+				const on = keyboardOnOff(penInkCommandHost);
 				if (routineNoticesVisible()) showPenToggleNotice(penToggleNoticeText(on));
 			},
 		});
@@ -332,6 +333,14 @@ interface RegisterCommandsDeps {
 				if (routineNoticesVisible()) new Notice(`Handwriting: toolbar ${next === "hide" ? "off" : "on"}`);
 			},
 		});
+		// Pen only on / off: the same state the Settings row flips.
+		this.addCommand({
+			id: "pen-only-toggle",
+			name: tl("Toggle pen only mode on / off"),
+			callback: () => {
+				togglePenOnly();
+			},
+		});
 		// THE SPLIT (1.4.12). "Extra commands for hotkeys" gates REGISTRATION -
 		// what the palette lists and what a hotkey can bind - and nothing else.
 		// EXACTLY ONE of the two routes is live per command: registered here, or
@@ -367,6 +376,11 @@ interface RegisterCommandsDeps {
 		setRetiredCommandAction(PEN_INK_TOGGLE, () => {
 			// As above: `togglePenInput` performs the toggle. Gate the toast only.
 			const on = togglePenInput(penInkCommandHost);
+			if (routineNoticesVisible()) showPenToggleNotice(penToggleNoticeText(on));
+		});
+		// The toolbar Pen button: every toolbar tries this before the registry, so it still picks the pen.
+		setRetiredCommandAction("inline-tool-pen", () => {
+			const on = penOnOff(penInkCommandHost);
 			if (routineNoticesVisible()) showPenToggleNotice(penToggleNoticeText(on));
 		});
 		const addGatedCommand = (cmd: Command): void => {

@@ -2,6 +2,7 @@ import { App, Modal, Notice, Platform } from "obsidian";
 import { endRecordingForReport } from "./DiagSwitch";
 import { createFreshFile } from "../export/CreateFreshFile";
 import { tl } from "../i18n/tl";
+import { ConfirmNewNoteModal } from "./ConfirmNewNoteModal";
 
 /**
  * How long an upload may hang before the button is handed back.
@@ -181,7 +182,7 @@ export class DiagnosticTextModal extends Modal {
 
 		const save = controls.createEl("button", { text: tl("Save to vault") });
 		save.addEventListener("click", () => {
-			void this.saveToVault();
+			this.confirmSaveToVault();
 		});
 
 		if (this.upload) {
@@ -258,36 +259,28 @@ export class DiagnosticTextModal extends Modal {
 		new Notice(tl("Handwriting: could not copy. Use save to vault instead."), 8000);
 	}
 
+	/** Save to vault: a box names the new note first, and only its Create writes it. */
+	private confirmSaveToVault(): void {
+		const base = reportBase();
+		const text = this.text;
+		new ConfirmNewNoteModal(this.app, freeReportPath(this.app, base), () => void this.saveToVault(base, text)).open();
+	}
+
 	/**
 	 * The fallback that cannot fail silently: the report becomes a note. A
 	 * tester who can reach their vault can always get the file out, and it
 	 * survives the modal being closed by accident.
 	 */
-	private async saveToVault(): Promise<void> {
-		// Both taken before the turn below: two reports saved inside one second
-		// share a base name, so the scan has to run inside the turn - but the
-		// second it stamps, and the text it saves, are this invocation's own.
-		const base = `handwriting-diagnostics-${stamp()}`;
-		const text = this.text;
+	private async saveToVault(base: string, text: string): Promise<void> {
+		// Both taken at the press of Save to vault: two reports saved inside one
+		// second share a base name, so the scan has to run inside the turn - but
+		// the second it stamps, and the text it saves, are that press's own.
 		try {
 			const { path: saved } = await createFreshFile(
-				async () => {
-					// The whole scan, inside the turn. Choosing outside it is what
-					// let two saves in one second pick the same name and the second
-					// replace the first, both of them reporting delivery.
-					let path = `${base}.md`;
-					let n = 2;
-					// getFileByPath answers null for a FOLDER at this path, not just a
-					// free one - commit 56e981b's swap made this loop call a folder
-					// free and hand it to vault.create, which then throws (1.4.6-
-					// design.md 5m/AF3). This is a plain existence test, not "is
-					// there a file to read", so it needs the abstract getter, which
-					// answers non-null for either kind.
-					while (this.app.vault.getAbstractFileByPath(path)) {
-						path = `${base}-${n++}.md`;
-					}
-					return path;
-				},
+				// The whole scan, inside the turn. Choosing outside it is what
+				// let two saves in one second pick the same name and the second
+				// replace the first, both of them reporting delivery.
+				async () => freeReportPath(this.app, base),
 				(path) => this.app.vault.create(path, text),
 				// One attempt, as this caller always made: a save that fails still
 				// fails once and says so, rather than quietly trying eight names.
@@ -313,6 +306,27 @@ function stamp(): string {
 		`${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}` +
 		`-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 	);
+}
+
+/** A report's note name before any -2, stamped now. */
+export function reportBase(): string {
+	return `handwriting-diagnostics-${stamp()}`;
+}
+
+/** The first free note path for a report: the name the box shows and the write takes. */
+function freeReportPath(app: App, base: string): string {
+	let path = `${base}.md`;
+	let n = 2;
+	// getFileByPath answers null for a FOLDER at this path, not just a
+	// free one - commit 56e981b's swap made this loop call a folder
+	// free and hand it to vault.create, which then throws (1.4.6-
+	// design.md 5m/AF3). This is a plain existence test, not "is
+	// there a file to read", so it needs the abstract getter, which
+	// answers non-null for either kind.
+	while (app.vault.getAbstractFileByPath(path)) {
+		path = `${base}-${n++}.md`;
+	}
+	return path;
 }
 
 export function showDiagnosticText(app: App, heading: string, text: string): void {

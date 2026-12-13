@@ -99,6 +99,7 @@ export function findInkLookups(plugin: HandwritingPlugin): FindInkLookups {
 		},
 		pending: pendingFor(plugin),
 		pdfWaiting: (path) => plugin.pdfStore.waitingDeletions().has(path),
+		shownPath: (pageId) => plugin.store.resolvePath(pageId),
 	};
 }
 
@@ -194,7 +195,7 @@ export class FindInkModal extends Modal {
 	onOpen(): void {
 		const { contentEl } = this;
 		contentEl.empty();
-		this.setTitle(FIND_INK_WORDS.command);
+		this.setTitle(FIND_INK_WORDS.title);
 		if (this.result.rows.length > 0) contentEl.createEl("p", { text: FIND_INK_WORDS.tagline, cls: "handwriting-recover-ink-tagline" });
 		const notice = listNotice(this.result);
 		if (notice !== null) contentEl.createEl("p", { text: notice, cls: "handwriting-recover-ink-notice" });

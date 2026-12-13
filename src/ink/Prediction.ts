@@ -165,6 +165,15 @@ export function adaptiveCaps(presentLagMs: number | undefined): PredictionCaps {
 	};
 }
 
+/** Real points a stroke needs before the browser's guessed points are drawn. */
+export const BROWSER_GUESS_MIN_REAL = 4;
+
+/** The caps with the tail's reach held on the screen above 100% zoom; at 100% and below they come back unchanged. */
+export function glassCaps(caps: PredictionCaps, cssScale: number): PredictionCaps {
+	if (!(Number.isFinite(cssScale) && cssScale > 1)) return caps;
+	return { ...caps, maxDistPx: caps.maxDistPx / cssScale };
+}
+
 export interface PredictionResult {
 	/** Tail points to draw after the last real sample, in order. Never persisted. */
 	points: PenSample[];

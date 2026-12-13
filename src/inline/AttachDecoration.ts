@@ -1,15 +1,19 @@
-import { StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+import { Prec, StateEffect, StateField, type EditorSelection, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { armWordPick, keepTintShown, setTint, takeWordPick, tintOf, tintStillOn, tintedIds, wordGroups, type WordTint } from "./AttachSelection";
 import type { BBox, InkStroke } from "../ink/Stroke";
 import type { CameraState } from "../camera/coordinates";
 import { isOpaqueAttachment, type AttachmentData } from "./InkAttachments";
-import { Notice } from "obsidian";
+import { Notice, editorInfoField } from "obsidian";
 import { drawPin, drawTagPill, PIN_HEAD_PX, PIN_LIFT_PX } from "../ink/TailRenderer";
 
 export { PIN_HEAD_PX, PIN_LIFT_PX };
 import type { Point2 } from "../ink/Smoothing";
 import { HANDLE_TOUCH_PX, type HandleInput } from "./LassoTransform";
 import { tl } from "../i18n/tl";
+import { themeRepaints } from "./AttachThemeEpoch";
+import { autoAttachHidesIcons } from "./AutoAttach";
+import { instances } from "./InkOverlayRegistry";
 
 /**
  * Attached ink on screen: the strip's Attach and Detach states, the outline round a selected group, the "Attached" label
@@ -150,7 +154,7 @@ export function groupBoxes(
 export interface AttachMark {
 	id: string;
 	box: BBox;
-	kind: "needs" | "icon";
+	kind: "needs" | "icon" | "tint";
 	/** A record this build cannot read: its tag shows with no pin. */
 	opaque?: true;
 }
@@ -158,14 +162,42 @@ export interface AttachMark {
 /**
  * The marks for these boxes: the tag on every group that needs reattachment, selected or not; the link icon on every
  * other group that is not selected. A selected group shows today's chrome instead, and a held one its tag, never an icon.
+ * A group in `tinted` that follows its text also gets the word's tint, under its icon.
  */
-export function attachMarks(boxes: readonly GroupBox[], selectedGroupIds: readonly string[]): AttachMark[] {
+export function attachMarks(boxes: readonly GroupBox[], selectedGroupIds: readonly string[], tinted: readonly string[] = []): AttachMark[] {
 	const out: AttachMark[] = [];
 	for (const g of boxes) {
 		if (g.needs) out.push({ id: g.id, box: g.box, kind: "needs", ...(g.opaque ? { opaque: true as const } : {}) });
-		else if (!selectedGroupIds.includes(g.id)) out.push({ id: g.id, box: g.box, kind: "icon" });
+		else {
+			if (tinted.includes(g.id)) out.push({ id: g.id, box: g.box, kind: "tint" });
+			if (!selectedGroupIds.includes(g.id)) out.push({ id: g.id, box: g.box, kind: "icon" });
+		}
 	}
 	return out;
+}
+
+/** The marks the committed layer shows: no link icon while automatic attaching hides them (the lasso off). */
+function shownMarks(marks: AttachMark[]): AttachMark[] {
+	return autoAttachHidesIcons() ? marks.filter((m) => m.kind !== "icon") : marks;
+}
+
+/** How far the tint reaches past its group's box, css px, on every side. */
+const TINT_PAD_PX = 2;
+
+/** The world rect the tint fills: the group's box, TINT_PAD_PX css px wider on every side. */
+function tintRect(box: BBox, zoom: number, cssScale: number): BBox {
+	const k = TINT_PAD_PX / (zoom * cssScale);
+	return { x: box.x - k, y: box.y - k, width: box.width + 2 * k, height: box.height + 2 * k };
+}
+
+/** The tint over a group's box in the selection colour; a colour with no alpha of its own is laid at a third. */
+function drawTint(ctx: CanvasRenderingContext2D, cam: CameraState, box: BBox, color: string, cssScale: number): void {
+	const r = tintRect(box, cam.zoom, cssScale);
+	ctx.save();
+	ctx.fillStyle = color;
+	if (String(ctx.fillStyle).startsWith("#")) ctx.globalAlpha = 0.33;
+	ctx.fillRect((r.x - cam.x) * cam.zoom, (r.y - cam.y) * cam.zoom, r.width * cam.zoom, r.height * cam.zoom);
+	ctx.restore();
 }
 
 /** The link icon's side, css px, at every zoom. */
@@ -315,11 +347,15 @@ export interface ChromeColours {
 	background: string;
 	/** The Attach button's fill on a loose selection (--text-muted). */
 	muted: string;
+	/** A double-clicked word's tint over its ink (--text-selection); TINT_FALLBACK when not read. */
+	selection?: string;
 }
 
-/** Read once per overlay: getPropertyValue is a style read, never a layout read, and never per frame. */
+const TINT_FALLBACK = "#409fff40";
+
+/** Read once per overlay and again after a full repaint: getPropertyValue is a style read, never a layout read, and never per frame. */
 export function themeColours(el: Element | null): ChromeColours {
-	const fallback = { text: "#dcddde", needs: "#fb464c", background: "#1e1e1e", muted: "#999999" };
+	const fallback = { text: "#dcddde", needs: "#fb464c", background: "#1e1e1e", muted: "#999999", selection: TINT_FALLBACK };
 	if (!el || typeof getComputedStyle !== "function") return fallback;
 	const css = getComputedStyle(el), v = (name: string, or: string) => css.getPropertyValue(name).trim() || or;
 	return {
@@ -327,6 +363,7 @@ export function themeColours(el: Element | null): ChromeColours {
 		needs: v("--text-error", fallback.needs),
 		background: v("--background-primary", fallback.background),
 		muted: v("--text-muted", fallback.muted),
+		selection: v("--text-selection", fallback.selection),
 	};
 }
 
@@ -373,8 +410,105 @@ export const attachTargetField = StateField.define<DecorationSet>({
 	provide: (f) => EditorView.decorations.from(f),
 });
 
+/** What the overlay does with a double-clicked word (InkOverlayClipboard.ts): each true when it took the event. */
+interface WordEdits {
+	deleteTintedWord?(forward: boolean): boolean;
+	cutTintedWord?(data: DataTransfer | null): boolean;
+	pasteCutWord?(data: DataTransfer | null): boolean;
+}
+
+/** The overlay the editor holds now, the newest live one on it, for the word tint and the word edits; null when none. */
+function overlayOf(view: EditorView): (ChromeOverlay & WordEdits) | null {
+	let held: (ChromeOverlay & WordEdits) | null = null;
+	for (const o of instances) if (o.view === view) held = o;
+	return held;
+}
+
+/** At the overlay's mousedown: a mouse double-click arms the word pick for the selection it makes; any other press disarms it. */
+export function armWordTint(o: ChromeOverlay & WordEdits, on: boolean): void {
+	armWordPick(o, on);
+}
+
+/** The marks are worked out again at the next committed repaint, which is asked for now. */
+function tintChanged(o: ChromeOverlay): void {
+	const k = overlayKept.get(o) ?? (overlayKept.set(o, {}), overlayKept.get(o)!);
+	k.tagsStale = true;
+	o.scheduleRepaint("partial");
+}
+
+/** The tint a double-clicked word gets: its groups (wordGroups) on the follow's list, or null when it has none. */
+function pickTint(o: ChromeOverlay, sel: EditorSelection): WordTint | null {
+	const path = o.filePath(), main = sel.main, follow = o.lineAnchors.follow;
+	if (!path || sel.ranges.length !== 1 || main.empty) return null;
+	const ids = wordGroups(follow.attachments ?? [], main.from, main.to, (id) => follow.followsText(id));
+	return ids.length > 0 ? { path, from: main.from, to: main.to, ids } : null;
+}
+
+/** The word tint's lifetime: set by the armed selection, cleared by any other selection, a text change, a note switch or Escape. */
+const wordTintPlugin = ViewPlugin.fromClass(
+	class {
+		constructor(readonly view: EditorView) {}
+		update(u: ViewUpdate): void {
+			const o = overlayOf(u.view);
+			if (!o) return;
+			const t = tintOf(o);
+			let next = t && (u.docChanged || o.filePath() !== t.path) ? null : t;
+			if (u.selectionSet) {
+				const sel = u.state.selection, main = sel.main;
+				if (takeWordPick(o)) next = pickTint(o, sel);
+				else if (next && (sel.ranges.length !== 1 || main.from !== next.from || main.to !== next.to)) next = null;
+			}
+			if (next !== t && setTint(o, next)) tintChanged(o);
+			// Shows tinted only the groups still on the word, read again at every update.
+			const f = o.lineAnchors.follow;
+			if (next && keepTintShown(o, tintStillOn(next, f.attachments ?? [], (id) => f.followsText(id)))) tintChanged(o);
+		}
+	},
+	{
+		// Observers: seen even when a handler takes the key.
+		eventObservers: {
+			keydown(event, view) {
+				if (event.key !== "Escape") return;
+				const o = overlayOf(view);
+				if (o && setTint(o, null)) tintChanged(o);
+			},
+			mouseup(_event, view) {
+				const o = overlayOf(view);
+				if (o) takeWordPick(o);
+			},
+		},
+	},
+);
+
+/** Obsidian's vim setting, read at each key so a switch takes effect at once. */
+function vimOn(view: EditorView): boolean {
+	const app = view.state.field(editorInfoField, false)?.app as { vault?: { getConfig?(key: string): unknown } } | undefined;
+	return app?.vault?.getConfig?.("vimMode") === true;
+}
+
+/** Backspace, Delete and cut on a tinted word take its ink; a paste of that cut's own clipboard in the same note brings it back. With vim on, the keys are vim's. */
+const wordEditHandlers = Prec.highest(EditorView.domEventHandlers({
+	keydown(event, view) {
+		if ((event.key !== "Backspace" && event.key !== "Delete") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+		if (vimOn(view)) return false;
+		if (!overlayOf(view)?.deleteTintedWord?.(event.key === "Delete")) return false;
+		event.preventDefault();
+		return true;
+	},
+	cut(event, view) {
+		if (!overlayOf(view)?.cutTintedWord?.(event.clipboardData)) return false;
+		event.preventDefault();
+		return true;
+	},
+	paste(event, view) {
+		if (!overlayOf(view)?.pasteCutWord?.(event.clipboardData)) return false;
+		event.preventDefault();
+		return true;
+	},
+}));
+
 export function attachTargetExtension(): Extension {
-	return attachTargetField;
+	return [attachTargetField, wordTintPlugin, wordEditHandlers];
 }
 
 /** What the strip and the chrome read off an overlay: its note, its follow and its selection. */
@@ -425,12 +559,14 @@ export interface ChromeOverlay extends AttachSurface {
 }
 
 /**
- * Per overlay: the theme's colours (read once), the chip state the strip last showed, the target last marked, and the
+ * Per overlay: the theme's colours (read once, again after a full repaint), the chip state the strip last showed, the target last marked, and the
  * marks the committed layer shows, tags and link icons (with their key, so an unchanged set costs one compare).
  */
 const overlayKept = new WeakMap<object, OverlayKept>();
 interface OverlayKept {
 	colours?: ChromeColours;
+	/** themeRepaints() when the colours were read. */
+	coloursAt?: number;
 	chips?: ChipState;
 	target?: string;
 	tags?: readonly AttachMark[];
@@ -439,15 +575,24 @@ interface OverlayKept {
 	tagsStale?: boolean;
 	/**
 	 * What the marks were last checked against with nothing selected: the held ids, the following ids, the list, the
-	 * stroke list and its generation, the follow's generation and the selection's revision.
+	 * stroke list and its generation, the follow's generation, the selection's revision and whether icons were hidden.
 	 */
-	held?: { ids: string; icons: string; list: readonly AttachmentData[]; strokes: readonly InkStroke[]; gen: number; fgen: number; rev: number };
+	held?: { ids: string; icons: string; list: readonly AttachmentData[]; strokes: readonly InkStroke[]; gen: number; fgen: number; rev: number; hide: boolean };
 	/**
 	 * What the committed repaint's check last saw with nothing selected (staleTagsOnPaint), with each record's place in the
 	 * marks: its id, whether it follows its text and, when it does not, its kept correction; or the opaque record itself
 	 * (showsOf). Null when the follow had not taken the list.
 	 */
-	painted?: { list: readonly AttachmentData[]; strokes: readonly InkStroke[]; gen: number; fgen: number; rev: number; shows: readonly Show[] | null };
+	painted?: { list: readonly AttachmentData[]; strokes: readonly InkStroke[]; gen: number; fgen: number; rev: number; hide: boolean; shows: readonly Show[] | null };
+}
+/** The theme's colours kept on this overlay, read again when a full repaint has run since. */
+function keptColours(o: ChromeOverlay, kept: OverlayKept): ChromeColours {
+	const at = themeRepaints();
+	if (!kept.colours || kept.coloursAt !== at) {
+		kept.colours = themeColours(o.view.dom);
+		kept.coloursAt = at;
+	}
+	return kept.colours;
 }
 /**
  * Each stroke list's ids, built only for an opaque record's members, kept with the list's generation: the store changes a
@@ -477,7 +622,7 @@ export function attachChromeOf(o: ChromeOverlay, list: readonly AttachmentData[]
 	// Every group carries a mark (a tag or the link icon), so every group's box is read: kept per members map.
 	const boxes = groupBoxes(list, anchors.freeFor(path, strokes).members, (id) => follow.groupOffset(id), (id) => follow.followsText(id), byId);
 	syncAfterRedraw(o, list, chips);
-	keepTags(o, attachMarks(boxes, chips.groupIds));
+	keepTags(o, shownMarks(attachMarks(boxes, chips.groupIds, tintedIds(o))));
 	const chrome = attachChrome(boxes, chips.groupIds), pin = selectedPin(o, list, boxes, chips);
 	return pin ? { ...chrome, pins: [pin] } : chrome;
 }
@@ -545,10 +690,10 @@ export function syncWithoutChrome(o: ChromeOverlay, list: readonly AttachmentDat
 		if (isHeld(follow, a)) ids += a.id + ";";
 		else icons += a.id + ";";
 	}
-	const h = k.held, fgen = follow.generation ?? 0, rev = o.selection.revision;
-	const sameMarks = !!h && h.ids === ids && h.icons === icons && h.list === list && h.fgen === fgen && h.rev === rev;
+	const h = k.held, fgen = follow.generation ?? 0, rev = o.selection.revision, hide = autoAttachHidesIcons();
+	const sameMarks = !!h && h.ids === ids && h.icons === icons && h.list === list && h.fgen === fgen && h.rev === rev && h.hide === hide;
 	if (sameMarks && h.strokes === strokes && h.gen === gen) return;
-	k.held = { ids, icons, list, strokes, gen, fgen, rev };
+	k.held = { ids, icons, list, strokes, gen, fgen, rev, hide };
 	// No group now and no mark shown: nothing to work out.
 	if (ids === "" && icons === "" && !(k.tags && k.tags.length > 0)) return;
 	k.tagsStale = true;
@@ -571,8 +716,8 @@ export function staleTagsOnPaint(o: ChromeOverlay, list: readonly AttachmentData
 	const kept = overlayKept.get(o);
 	if (list.length === 0 && !(kept?.tags && kept.tags.length > 0)) return;
 	markCounts.checks++;
-	const follow = o.lineAnchors.follow, fgen = follow.generation ?? 0, rev = o.selection.revision, seen = kept?.painted;
-	if (seen && seen.strokes === strokes && seen.gen === gen && seen.fgen === fgen && seen.rev === rev) {
+	const follow = o.lineAnchors.follow, fgen = follow.generation ?? 0, rev = o.selection.revision, seen = kept?.painted, hide = autoAttachHidesIcons();
+	if (seen && seen.strokes === strokes && seen.gen === gen && seen.fgen === fgen && seen.rev === rev && seen.hide === hide) {
 		if (seen.list === list) {
 			markCounts.same++;
 			return;
@@ -584,7 +729,7 @@ export function staleTagsOnPaint(o: ChromeOverlay, list: readonly AttachmentData
 		}
 	}
 	const k = kept ?? (overlayKept.set(o, {}), overlayKept.get(o)!);
-	k.painted = { list, strokes, gen, fgen, rev, shows: follow.attachments === list ? showsOf(follow, list) : null };
+	k.painted = { list, strokes, gen, fgen, rev, hide, shows: follow.attachments === list ? showsOf(follow, list) : null };
 	k.tagsStale = true;
 	markCounts.stale++;
 }
@@ -645,10 +790,11 @@ export function refreshHeldTags(o: ChromeOverlay, list: readonly AttachmentData[
 	kept.tagsStale = false;
 	const follow = o.lineAnchors.follow;
 	follow.setList(list);
-	const tags = list.length === 0 ? [] : attachMarks(
+	const tags = list.length === 0 ? [] : shownMarks(attachMarks(
 		groupBoxes(list, o.lineAnchors.freeFor(path, strokes).members, (id) => follow.groupOffset(id), (id) => follow.followsText(id), strokeByIdIn(strokes, gen)),
 		selectionChips(o, list).groupIds,
-	);
+		tintedIds(o),
+	));
 	const key = marksKey(tags);
 	if (key === (kept.tagKey ?? "")) return work;
 	const old = kept.tags ?? [];
@@ -664,6 +810,7 @@ function marksKey(marks: readonly AttachMark[]): string {
 
 /** The world rect a mark may cover at this zoom: the tag's pill, or the link icon with one css px round it. */
 function markRect(m: AttachMark, zoom: number, cssScale: number): BBox {
+	if (m.kind === "tint") return tintRect(m.box, zoom, cssScale);
 	if (m.kind === "needs") {
 		const t = tagRect(m.box, zoom, cssScale);
 		if (m.opaque) return t;
@@ -709,14 +856,15 @@ export function paintHeldTags(o: ChromeOverlay, ctx: CanvasRenderingContext2D, c
 	if (!kept || !tags || tags.length === 0) return;
 	const view = { x: cam.x, y: cam.y, width: viewW / cam.zoom, height: viewH / cam.zoom };
 	const meets = (a: BBox, b: BBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-	const colours = (kept.colours ??= themeColours(o.view.dom));
+	const colours = keptColours(o, kept);
 	for (const m of tags) {
 		const r = markRect(m, cam.zoom, o.cssScale);
 		if (!meets(r, view) || (work !== "all" && !work.some((w) => meets(r, w)))) continue;
 		if (m.kind === "needs") {
 			drawTagPill(ctx, cam, m.box, ATTACH_STRINGS.needs, colours.needs, colours.background, o.cssScale);
 			if (!m.opaque) drawPin(ctx, cam, heldPinPoint(m.box, cam.zoom, o.cssScale), colours.needs, colours.background, o.cssScale);
-		} else drawLinkIcon(ctx, cam, m.box, colours.muted, o.cssScale);
+		} else if (m.kind === "tint") drawTint(ctx, cam, m.box, colours.selection ?? TINT_FALLBACK, o.cssScale);
+		else drawLinkIcon(ctx, cam, m.box, colours.muted, o.cssScale);
 	}
 }
 
@@ -826,12 +974,12 @@ function syncAfterRedraw(o: ChromeOverlay, list: readonly AttachmentData[], chip
 	});
 }
 
-/** Draw this redraw's chrome on the tail: the theme's colours read once per overlay. */
+/** Draw this redraw's chrome on the tail, in the theme's colours kept on the overlay. */
 export function paintAttachChrome(o: ChromeOverlay, tail: ChromeTail, cam: CameraState, chrome: AttachChrome, outline: string, cssScale: number): void {
 	if (chrome === NO_CHROME) return;
 	let kept = overlayKept.get(o);
 	if (!kept) overlayKept.set(o, (kept = {}));
-	const colours = (kept.colours ??= themeColours(o.view.dom));
+	const colours = keptColours(o, kept);
 	drawAttachChrome(tail, cam, chrome, outline, colours, cssScale);
 }
 
@@ -851,11 +999,11 @@ export function narrowedTo(o: ChromeOverlay, list: readonly AttachmentData[], st
 	return ms && ms.length > 0 ? ms.map((s) => s.id) : null;
 }
 
-/** The theme's colours on this overlay, read once (themeColours) and kept with the rest of its chrome. */
+/** The theme's colours on this overlay (keptColours), kept with the rest of its chrome. */
 export function overlayColours(o: ChromeOverlay): ChromeColours {
 	let kept = overlayKept.get(o);
 	if (!kept) overlayKept.set(o, (kept = {}));
-	return (kept.colours ??= themeColours(o.view.dom));
+	return keptColours(o, kept);
 }
 
 /** What the Attach button's tap runs: the same calls the palette commands make. */

@@ -39,7 +39,13 @@ declare const process: { env: Record<string, string | undefined> };
 let browser: Browser, bundle: string;
 beforeAll(async () => {
 	const result = await build({
-		entryPoints: [fileURLToPath(new URL("./pdfHighlightPage.ts", import.meta.url))],
+		// The shared page, with shape snap off: a held pen shows no shape preview over the trail in any shot.
+		stdin: {
+			contents: `import "./pdfHighlightPage"; import { setShapeSnap } from "../../src/inline/InkOverlayToolState"; setShapeSnap(false);`,
+			resolveDir: fileURLToPath(new URL(".", import.meta.url)),
+			loader: "ts",
+			sourcefile: "pdfPlainWashHeadDotPage.ts",
+		},
 		bundle: true,
 		write: false,
 		format: "iife",

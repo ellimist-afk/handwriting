@@ -32,7 +32,7 @@ import { stripEscapeVerdict } from "./StripEscape";
 import { getPenToolsMode } from "./PenToolsMode";
 import { describeEl } from "./PenHitProbe";
 import { traceStripClick } from "./InlinePenRouter";
-import { DEFAULT_FOLD_ORDER, normalizeFoldOrder, type ButtonSpec } from "./MobileToolsButtons";
+import { DEFAULT_FOLD_ORDER, normalizeFoldOrder, offToolbarId, type ButtonSpec } from "./MobileToolsButtons";
 import { installMobileToolsBuild } from "./MobileToolsBuild";
 import { installMobileToolsDrag } from "./MobileToolsDrag";
 import { installMobileToolsPaint } from "./MobileToolsPaint";
@@ -41,6 +41,8 @@ import { installMobileToolsBuildRest } from "./MobileToolsBuildRest";
 import type { MobileToolsHost } from "./MobileToolsHost";
 import { NoteZoomControls, StepAside } from "./NoteZoomControls";
 import { installMobileToolsPops } from "./MobileToolsPops";
+import { diagnosticsEnabled } from "../diag/DiagSwitch";
+import { traceToolbarPress } from "../diag/InkActionRows";
 export { collapsedSession } from "./MobileToolsPops";
 export { refreshNoteZoomControlsAll, NoteZoomControls, ensureNoteZoomControls, destroyNoteZoomControls } from "./NoteZoomControls";
 export type { MobileToolsHost } from "./MobileToolsHost";
@@ -156,8 +158,7 @@ export interface MobileToolsOptions {
 	 * A strip built to be LOOKED AT rather than used: the settings tab's
 	 * fold-order preview, and nothing else today.
 	 *
-	 * It changes exactly two things, and both are about what a strip reaches
-	 * OUTSIDE its own parent:
+	 * It changes these things, and nothing else:
 	 *
 	 *  - the collapsed state is neither inherited nor, and this is the half
 	 *    that matters, WRITTEN. `setCollapsed` is the session's setter - it
@@ -175,6 +176,12 @@ export interface MobileToolsOptions {
 	 *    skipped everywhere: `setCorner` calls it unguarded, so a preview does
 	 *    run it once, harmlessly - it returns at the missing `.view-actions`
 	 *    before it measures anything.
+	 *
+	 *  - neither the grip nor the pill arms a drag: the preview cannot be
+	 *    picked up, and no drop asks the host to place every real toolbar.
+	 *
+	 *  - no pen-toolbar mode watch, no note zoom controls, and a tap or
+	 *    scroll elsewhere does not close its More row.
 	 *
 	 * Everything else is the real strip ON PURPOSE: the same buttons, the same
 	 * `layoutOverflow`, the same `overflowPlan`. A preview drawn any other way
@@ -212,9 +219,18 @@ export const liveStrips = new Set<MobileTools>();
  * strip, as before. Cleared when the eraser goes off or its strip is destroyed. */
 export const eraserEdge: { owner: MobileTools | null } = { owner: null };
 
+let foldOrderChanged: (() => void) | null = null;
+
 export function setStripFoldOrder(order: readonly string[]): void {
 	foldOrder = normalizeFoldOrder(order);
 	for (const strip of liveStrips) strip.applyFoldOrder();
+	// Last: a new order can move the bottom row, which no toolbar builds, and only a surface can rebuild its strip.
+	foldOrderChanged?.();
+}
+
+/** Sets the one listener setStripFoldOrder runs last: the plugin's surfaces rebuild any strip whose buttons changed. */
+export function onStripFoldOrderChange(fn: (() => void) | null): void {
+	foldOrderChanged = fn;
 }
 
 
@@ -281,6 +297,17 @@ export class MobileTools {
 	 * without this field learning anything about it.
 	 */
 	readonly built = new Set<string>();
+	/** Whether this strip can carry pen only, and so loses the fold list's bottom row; set at build. */
+	carriesPenOnly = false;
+	/** The bottom row this strip was built without, or null; `stale()` compares it with the order now. */
+	offId: string | null = null;
+	/**
+	 * The bottom row as the fold order stands now, or null. Asked here because the order lives in this file:
+	 * the build and the stale check call it rather than import the order.
+	 */
+	offNow(): string | null {
+		return this.carriesPenOnly ? offToolbarId(foldOrder, this.host) : null;
+	}
 	/**
 	 * The second row, and the "More" button that opens it (item 4).
 	 *
@@ -579,6 +606,9 @@ export class MobileTools {
 		const t = ev.target as Node | null;
 		if (!t || !(this.el.contains(t) || this.pill.contains(t))) return;
 		traceStripClick(t as Element);
+		if (!diagnosticsEnabled()) return;
+		const pressed = this.pill.contains(t) ? "pill" : this.buttons.find(({ el }) => el.contains(t))?.spec.commandId;
+		if (pressed) traceToolbarPress(pressed);
 	};
 
 	/**

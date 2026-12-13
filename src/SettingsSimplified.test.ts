@@ -12,7 +12,7 @@
  *                         pressure max) and keeps the Developer row it was
  *                         given here (Alan: A3).
  *   Toolbar placement     KEPT. Its removal was reverted on Alan's word: the
- *                         dropdown is the only keyboard route to placement (the
+ *                         row's picture is the only keyboard route to placement (the
  *                         drag grip is hidden from assistive tech on purpose,
  *                         MobileTools.ts). It and drag-to-anchor share one road,
  *                         `applyToolbarPlacement`, and the stored placement loads
@@ -31,6 +31,7 @@
 
 import { describe, expect, it } from "vitest";
 import HandwritingPlugin, { HandwritingSettingTab } from "./main";
+import { SETTINGS_LABEL_CLS } from "./settings/HandwritingSettingTab";
 import mainSource from "./main.ts?raw";
 import commandsSource from "./commands/RegisterCommands.ts?raw";
 import pluginSettingsSource from "./settings/PluginSettings.ts?raw";
@@ -93,6 +94,7 @@ async function loaded(raw: unknown): Promise<Plugin> {
 type Row = {
 	type?: string;
 	heading?: string;
+	cls?: string;
 	name?: string;
 	desc?: string;
 	aliases?: string[];
@@ -115,6 +117,15 @@ function tabFor(plugin: Plugin): Tab {
 }
 
 const flatten = (rows: Row[]): Row[] => rows.flatMap((r) => (r.items ? flatten(r.items) : [r]));
+
+/** The one group with this heading on the main page, a big label of its own; there is no Advanced page. */
+function onMainPage(defs: Row[], heading: string): Row {
+	expect(defs.filter((g) => g.items?.some((r) => r.type === "page")), "no page entry").toEqual([]);
+	const box = defs.filter((g) => g.type === "group" && g.heading === heading);
+	expect(box, `one ${heading} big label on the main page`).toHaveLength(1);
+	expect(box[0]!.cls, `${heading} is a big label`).toBe(SETTINGS_LABEL_CLS);
+	return box[0]!;
+}
 
 /** A Setting that records what a `render` row adds to it. */
 function recordingSetting(): { setting: unknown; buttons: { text: string; click: () => void }[]; toggles: number } {
@@ -153,15 +164,18 @@ describe("the removed rows are gone from the settings tab", () => {
 		for (const key of ["mouseInk"]) expect(keys, key).not.toContain(key);
 	});
 
-	it("keeps the Toolbar placement dropdown, the keyboard route to placement, in the Toolbar group", async () => {
-		const groups = tabFor(await loaded({})).getSettingDefinitions();
+	it("keeps the Toolbar placement picture, the keyboard route to placement, in the Toolbar group", async () => {
+		const tab = tabFor(await loaded({}));
+		const keys: unknown[] = [];
+		(tab as unknown as { drawPicture: (setting: unknown, key: unknown) => void }).drawPicture = (_setting, key) => void keys.push(key);
+		const groups = tab.getSettingDefinitions();
 		const toolbar = groups.filter((g) => g.heading === "Toolbar");
 		expect(toolbar, "one Toolbar group").toHaveLength(1);
-		const rows = flatten(groups).filter((r) => r.control?.key === "toolbarCorner");
+		const rows = flatten(groups).filter((r) => r.name === "Toolbar placement");
 		expect(rows, "one placement row").toHaveLength(1);
 		expect(flatten(toolbar[0]!.items ?? [])).toContain(rows[0]);
-		expect(rows[0]!.name).toBe("Toolbar placement");
-		expect(rows[0]!.control?.type).toBe("dropdown");
+		rows[0]!.render?.({});
+		expect(keys, "the row draws the placement picture, which arrow keys work").toEqual(["toolbarCorner"]);
 	});
 
 	it("leaves no empty group behind", async () => {
@@ -173,21 +187,18 @@ describe("the removed rows are gone from the settings tab", () => {
 	});
 });
 
-describe("Boox mode and Recalibrate live in the Developer group", () => {
+describe("Boox mode and Recalibrate live in Pen, on the main page", () => {
 	it("holds each exactly once, and nowhere else", async () => {
 		const groups = tabFor(await loaded({})).getSettingDefinitions();
-		const developer = groups.filter((g) => g.heading === "Developer");
-		expect(developer, "one Developer group").toHaveLength(1);
-		const inDev = flatten(developer[0]!.items ?? []);
 		const all = flatten(groups);
 		const boox = all.filter((r) => r.control?.key === "booxMode");
 		expect(boox, "one Boox mode row").toHaveLength(1);
-		expect(inDev).toContain(boox[0]);
+		expect(onMainPage(groups, "Pen").items ?? []).toContain(boox[0]);
 		expect(boox[0]!.name).toBe("Boox mode");
 		const recal = all.filter((r) => r.name === "Recalibrate pen pressure");
 		expect(recal, "one Recalibrate row").toHaveLength(1);
-		expect(inDev).toContain(recal[0]);
-		expect(inDev.map((r) => r.control?.key)).toContain("devDiagnostics");
+		expect(onMainPage(groups, "Pen").items ?? []).toContain(recal[0]);
+		expect(flatten(onMainPage(groups, "Developer").items ?? []).map((r) => r.control?.key)).toContain("devDiagnostics");
 	});
 
 	it("keeps the old pressure row findable by settings search", async () => {
@@ -256,16 +267,14 @@ describe("pressure sensitivity is stored, not pinned", () => {
 		}
 	});
 
-	it("keeps the row in the Pen group, as a toggle and nothing else", async () => {
+	it("keeps the row in Pen on the main page, as a toggle and nothing else", async () => {
 		const groups = tabFor(await loaded({})).getSettingDefinitions();
-		const pen = groups.filter((g) => g.heading === "Pen");
-		expect(pen, "one Pen group").toHaveLength(1);
 		const rows = flatten(groups).filter((r) => r.control?.key === "pressureSensitivity");
 		expect(rows, "one pressure row").toHaveLength(1);
-		expect(pen[0]!.items ?? []).toContain(rows[0]);
+		expect(onMainPage(groups, "Pen").items ?? []).toContain(rows[0]);
 		expect(rows[0]!.name).toBe("Pressure sensitivity");
 		expect(rows[0]!.control?.type).toBe("toggle");
-		// Recalibrate keeps its own Developer row; this one carries no button.
+		// Recalibrate keeps its own row; this one carries no button.
 		expect(rows[0]!.render, "no render hook on the pressure row").toBeUndefined();
 	});
 

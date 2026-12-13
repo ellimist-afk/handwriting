@@ -13,6 +13,7 @@ import { scrollProbeExtent } from "./ScrollProbe";
 import { installMethods } from "./InstallMethods";
 import { settleHostBlank, settlePaintedHost } from "./InkOverlayPanSettle";
 import { CONTENT_ORIGIN_EPSILON, type InkOverlayPlugin } from "./InkOverlay";
+import { noteZoomGesture } from "../diag/InkActionRows";
 
 /**
  * The line under the fingers when a pinch takes over: its document position and its top in CodeMirror's height map, in
@@ -38,6 +39,8 @@ declare module "./InkOverlay" {
 		captureRasterColumn(scale: number): void;
 		applyPreviewInkOffset(next: number): void;
 		writeInkLayerTransform(): void;
+		inkLayerX(): number;
+		inkLayerY(): number;
 		onContentResize(width?: number): void;
 		endPreviewPaper(reason: PreviewPaperEnd): void;
 		panSizer(): HTMLElement | null;
@@ -95,6 +98,7 @@ declare module "./InkOverlay" {
 			// Invalidate an earlier navigation's pending measure write.
 			this.viewportGeneration++;
 			this.pinchRefScale = this.pinchScaleNow;
+			if (diagnosticsEnabled()) noteZoomGesture(this, this.wheelZoomRun.isLive ? this.wheelZoomRun.runKind : "pinch");
 			// The anchor is captured ONCE, here. Every frame of the gesture
 			// is then computed from this state, so the view cannot chase the
 			// fingers as they drift and rounding cannot accumulate.
@@ -155,7 +159,10 @@ declare module "./InkOverlay" {
 			}
 			// Capture the geometry once before coalescing can discard an input.
 			// Preparing the layout records its dimensions; it does not paint a zoom.
-			if (this.panSizer() && this.prepareViewportLayout()) this.refreshPinchConstraint(columnLocal, contentTopLocal);
+			if (this.panSizer() && this.prepareViewportLayout()) {
+				this.refreshPinchConstraint(columnLocal, contentTopLocal);
+				this.followHeldScroll();
+			}
 			return;
 		}
 		const anchor = this.pinchAnchor;
@@ -221,7 +228,11 @@ declare module "./InkOverlay" {
 				// A cancelled preview drops the snap's residual it was carrying.
 				if (this.paperPanWritten) this.writePaperPan();
 				this.releaseMeasures();
+				// A theme switch during the gesture: its chrome forget runs here, at rest (columnCssChanged).
+				if (this.columnChromeOwed) this.applyColumnHold();
 				if (this.viewportStyleDirty) this.scheduleViewportStyleRefresh();
+				// The pinch no longer holds the viewport: attached ink is read in the layout this end left.
+				this.followPinchEnded();
 			}
 			return;
 		}
@@ -506,6 +517,8 @@ declare module "./InkOverlay" {
 			// frame that takes one, the deferred re-stamp above would otherwise go unpainted - exactly the frame at
 			// the previous scale's quotient the re-stamp exists to prevent. No-op when anchorPanTo already wrote.
 			if (this.previewPaperBoxDirty) { this.writePaperPan(); this.previewPaperBoxDirty = false; }
+			// The held picture to the scroll this frame read, after its last scroll read; a pan write above already placed it.
+			this.followHeldScroll();
 			// This frame painted: record where it held the fingers, for the lift.
 			const held = anchor.constraint;
 			this.pinchPaintedX = held ? held.clientX : anchor.targetX ?? anchor.focalX;
@@ -784,14 +797,23 @@ declare module "./InkOverlay" {
 	function writeInkLayerTransform(this: InkOverlayPlugin): void {
 		const layer = this.inkLayer;
 		if (!layer?.style) return;
-		const k = this.cssScale;
-		const s = Number.isFinite(k) && k > 0 ? 1 / k : 0;
-		const x = this.previewInkOffset + this.panX() * s - (this.rasterPan?.x ?? 0);
-		const y = (this.previewInkOffsetY || 0) + this.panY() * s - (this.rasterPan?.y ?? 0);
+		const x = this.inkLayerX(), y = this.inkLayerY();
 		layer.style.transform = x === 0 && y === 0 ? "" : `translate(${x}px,${y}px)`;
 		// The held raster's element takes the same numbers, from this one writer.
 		if (this.heldRaster) this.writeHeldRaster(x, y);
 		this.releaseWetIfIdle();
+	}
+
+	/** The ink layer's translate across, layer px: the column offset plus the pan, less what the raster camera holds. */
+	function inkLayerX(this: InkOverlayPlugin): number {
+		const k = this.cssScale;
+		return this.previewInkOffset + this.panX() * (Number.isFinite(k) && k > 0 ? 1 / k : 0) - (this.rasterPan?.x ?? 0);
+	}
+
+	/** The ink layer's translate down, layer px. */
+	function inkLayerY(this: InkOverlayPlugin): number {
+		const k = this.cssScale;
+		return (this.previewInkOffsetY || 0) + this.panY() * (Number.isFinite(k) && k > 0 ? 1 / k : 0) - (this.rasterPan?.y ?? 0);
 	}
 
 	/**
@@ -906,6 +928,8 @@ export function installPinch(proto: InkOverlayPlugin): void {
 		captureRasterColumn,
 		applyPreviewInkOffset,
 		writeInkLayerTransform,
+		inkLayerX,
+		inkLayerY,
 		onContentResize,
 		endPreviewPaper,
 		panSizer,

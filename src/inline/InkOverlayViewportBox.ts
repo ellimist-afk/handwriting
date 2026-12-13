@@ -31,12 +31,25 @@ declare module "./InkOverlay" {
 		columnGutterReserve?: number;
 		applyColumnHold(): void;
 		releaseColumnHold(): void;
+		columnCssChanged(): void;
+		/** A theme or snippet switch owes the kept chrome a forget, taken at rest (columnCssChanged). */
+		columnChromeOwed?: boolean;
+		/** Taken over, a theme or snippet switch owes a read of the theme's chrome, taken in the next unowned layout (refreshViewportColumn). */
+		columnChromeReread?: boolean;
+		/** Set only while that read runs: the scale its rects are painted at, in the unowned layout. */
+		columnChromeReadScale?: number;
 		/** The column width written on the pane (applyColumnHold); null or absent when none is held. */
 		columnHeld?: number | null;
 		/** True when that width is written as a cap (canvas off, the pane has room for it) rather than a hold (canvas on). */
 		columnCapped?: boolean;
 		/** The sizer width written with a cap (the width plus the sizer's own inner chrome); null when none. */
 		columnCapSizer?: number | null;
+		/** True when a held column also caps the sizer (canvas on, a theme that centres its own lines). */
+		columnHeldSizer?: boolean;
+		/** That theme's chrome left of the content, read once per hold; null for a theme that does not centre its lines, absent before the read. */
+		columnCentredChrome?: number | null;
+		/** That read was asked while the pane had no box; the hold is asked again when the box is back (handleResize). */
+		columnChromeUnread?: boolean;
 		/**
 		 * Canvas off with a width: the sizes the cap decision reads, from this observer's entries only, never a layout read.
 		 * room: the scroller's content box; sizer and content: their border boxes; chrome: their difference, taken while
@@ -162,6 +175,15 @@ declare module "./InkOverlay" {
   if(!layout||this.frame.locked||!this.container)return false;
   const scroller=this.view.scrollDOM;
   const savedLeft=scroller.scrollLeft,savedTop=scroller.scrollTop;
+  // A theme or snippet switch while taken over: the old theme's chrome is forgotten, the new one read in this unowned
+  // layout and the hold written again, so the column below is measured under the sizer cap the theme still asks for.
+  if(this.columnChromeReread){
+   this.columnChromeReread=false;
+   this.columnCentredChrome=undefined;
+   this.measureNaturalColumn({width:layout.width,height:layout.height});
+   this.columnChromeReadScale=this.zoomFormAt(this.pinchScaleNow)?this.cssScale/this.pinchScaleNow:this.cssScale;
+   try{this.applyColumnHold();}finally{this.columnChromeReadScale=undefined;}
+  }
   const {column,columnBox,lineContent,gutterX,sizerColumn,columnInset,ownLines,left,right,columnLocal,columnReserve,columnPad,columnAuto}=this.measureNaturalColumn({width:layout.width,height:layout.height});
   // columnBox and sizerColumn are in the compare because a theme change can move the column without moving `.cm-content`
   // - that is exactly what Minimal does, and it is why neither the ResizeObserver nor the content-origin compare fired.
@@ -273,7 +295,9 @@ declare module "./InkOverlay" {
   // - the sizer sits at the scroller's left edge while the line does not. Minimal, measured unowned: sizer offsetLeft 0,
   // line inset 367.25, column 648 in 1383. Obsidian's own theme fails it (sizer 341 = the inset) and keeps the freeze;
   // Readable line length off fails it (no inset). Under it `applyViewportBox` does not freeze `.cm-content`'s width.
-  const ownLines=columnInset&&sizerLeft!==null&&Math.abs(sizerLeft)<=PAN_FIT_SLACK_PX&&columnLocal!==null&&columnLocal>PAN_FIT_SLACK_PX;
+  // A held column whose sizer is capped and centred by the theme (applyColumnHold) is this kind too, from its capped place.
+  const heldSizer=this.view.dom.parentElement?.classList?.contains?.(COLUMN_HELD_SIZER_CLASS)===true;
+  const ownLines=columnInset&&sizerLeft!==null&&(Math.abs(sizerLeft)<=PAN_FIT_SLACK_PX||heldSizer)&&columnLocal!==null&&columnLocal>PAN_FIT_SLACK_PX;
   // THE GUTTER'S RESERVE, host-local, read where the column is: at the takeover and in each unowned layout, never per frame.
   // Minimal makes `.cm-gutters` `position: absolute !important`: out of the flow, so the content starts at the
   // gutter's own left and the theme keeps the text clear of the numbers only by the readable-line-length margin. Zoomed
@@ -282,6 +306,8 @@ declare module "./InkOverlay" {
   // left; the own-lines margin never goes below it (applyViewportBox, appliedColumnMargin). A gutter in the flow - CodeMirror's
   // sticky, Obsidian's default theme - ends where the content starts, and its reserve is 0.
   {const g=this.view.dom.querySelector?.<HTMLElement>(".cm-gutters"),gr=g?.getBoundingClientRect?.(),cr=this.view.contentDOM.getBoundingClientRect?.();const reach=gr&&cr&&gr.width>0&&rectScale>0?(gr.right-cr.left)/rectScale:0;this.columnGutterReserve=Number.isFinite(reach)&&reach>0?reach:0;}
+  // Under the capped sizer: a gutter out of the flow reserves its own width, one in the flow reserves 0.
+  if(heldSizer){const g=this.view.dom.querySelector?.<HTMLElement>(".cm-gutters"),gr=g?.getBoundingClientRect?.(),out=!!g&&this.winRef.getComputedStyle(g).position==="absolute";const own=out&&gr&&gr.width>0&&rectScale>0?gr.width/rectScale:0;this.columnGutterReserve=Number.isFinite(own)&&own>0?own:0;}
   return {column,columnBox:columnBoxLocal,lineContent,gutterX:Number.isFinite(gutterX)?gutterX:0,sizerColumn,columnInset,ownLines,left:style.marginLeft,right:style.marginRight,columnLocal,columnReserve,columnPad,columnAuto:this.measureColumnAuto(box?box.width:layout.width,ownLines?columnBoxLocal:null)};
  }
 
@@ -620,6 +646,7 @@ declare module "./InkOverlay" {
 /** The pane's tokens and width for a held column and a capped one (styles.css, "THE HELD COLUMN", "THE CAPPED COLUMN"). */
 const COLUMN_HELD_CLASS = "handwriting-note-column-held";
 const COLUMN_CAPPED_CLASS = "handwriting-note-column-capped";
+const COLUMN_HELD_SIZER_CLASS = "handwriting-note-column-held-sizer";
 const COLUMN_HOLD_VAR = "--handwriting-note-column-hold";
 const COLUMN_CAP_SIZER_VAR = "--handwriting-note-column-cap-sizer";
 
@@ -665,7 +692,7 @@ export function contentMeasureFlagState(): string {
   * written and the column is the editor's own.
   *
   * Asked when a note opens and when its ink arrives, when the canvas answer changes and when the note's ink changes (its
-  * first anchored stroke gives a new note its width). It reads no layout: a store lookup, and writes only when the width
+  * first anchored stroke gives a new note its width). Canvas on it reads layout once a hold, and writes only when the width
   * to hold changes. A change asks the next measure for the line signature, which runs before the next repaint, so the
   * anchors are read under the held width before the ink is painted under it.
   */
@@ -673,6 +700,15 @@ export function contentMeasureFlagState(): string {
   // A unit rig may carry no editor DOM.
   const pane = this.view?.dom?.parentElement;
   if (!pane) return;
+  // An editor the plugin did not mount (a hover pop-up's, a Canvas card's) holds no column and asks no line signature.
+  if (this.container === null) return;
+  // A theme or snippet switch: the kept chrome was the old theme's. Forgotten at rest only, never in a gesture frame.
+  if (this.columnChromeOwed && !this.pinchPreview) {
+   this.columnChromeOwed = false;
+   this.columnCentredChrome = undefined;
+   // Taken over (a switch in a gesture), the theme's chrome is read in the next unowned layout (refreshViewportColumn).
+   if (this.viewportLayout) this.columnChromeReread = true;
+  }
   const path = this.filePath();
   const ref = path ? inlineInk.columnRefPx(path) : null;
   // At another text size the column is the note's width times the size ratio the ink is drawn at, so the words wrap as where
@@ -680,25 +716,34 @@ export function contentMeasureFlagState(): string {
   const z = this.fontZoom;
   const width = ref !== null && typeof z === "number" && Number.isFinite(z) && z > 0 && z !== 1 ? ref * z : ref;
   const off = width !== null && !this.canvasMode;
+  // Canvas off: the plugin's column classes come off before the seed reads the theme's layout.
+  if (off && !this.columnFit) pane.classList.remove(COLUMN_HELD_CLASS, COLUMN_CAPPED_CLASS, COLUMN_HELD_SIZER_CLASS);
   watchColumnFit(this, off);
   const fit = off ? this.columnFit : null;
   // The chrome inside the sizer (a line-number gutter, a padded container) sits beside the content at every width.
   const chrome = fit ? fit.chrome : 0;
   const capped = !!fit && fit.room !== null && fit.room - chrome >= width!;
+  // Canvas on, a theme that centres its own lines: the sizer is capped as the canvas off caps it.
+  const centred = width !== null && !off ? centredLinesChrome(this, pane) : null;
+  // Canvas off forgets the chrome, except under a taken-over viewport, whose layout is the plugin's own and is not read again.
+  if (width === null || (off && !this.viewportLayout)) this.columnCentredChrome = undefined;
   // Canvas off without the room: today's layout, so nothing at all is written.
   const want = off && !capped ? null : width;
-  const sizer = capped ? width! + chrome : null;
-  if (want === (this.columnHeld ?? null) && capped === (this.columnCapped ?? false) && sizer === (this.columnCapSizer ?? null)) return;
+  const heldSizer = want !== null && !capped && centred !== null;
+  const sizer = capped ? width! + chrome : heldSizer ? width! + centred : null;
+  if (want === (this.columnHeld ?? null) && capped === (this.columnCapped ?? false) && sizer === (this.columnCapSizer ?? null) && heldSizer === (this.columnHeldSizer ?? false)) return;
   this.columnHeld = want;
   this.columnCapped = capped;
   this.columnCapSizer = sizer;
+  this.columnHeldSizer = heldSizer;
   if (want === null) {
-   pane.classList.remove(COLUMN_HELD_CLASS, COLUMN_CAPPED_CLASS);
+   pane.classList.remove(COLUMN_HELD_CLASS, COLUMN_CAPPED_CLASS, COLUMN_HELD_SIZER_CLASS);
    pane.style.removeProperty(COLUMN_HOLD_VAR);
   } else {
    pane.style.setProperty(COLUMN_HOLD_VAR, `${want}px`);
    pane.classList.toggle(COLUMN_HELD_CLASS, !capped);
    pane.classList.toggle(COLUMN_CAPPED_CLASS, capped);
+   pane.classList.toggle(COLUMN_HELD_SIZER_CLASS, heldSizer);
   }
   if (sizer === null) pane.style.removeProperty(COLUMN_CAP_SIZER_VAR);
   else pane.style.setProperty(COLUMN_CAP_SIZER_VAR, `${sizer}px`);
@@ -717,10 +762,61 @@ export function contentMeasureFlagState(): string {
   this.columnHeld = null;
   this.columnCapped = false;
   this.columnCapSizer = null;
+  this.columnHeldSizer = false;
+  this.columnCentredChrome = undefined;
   const pane = this.view?.dom?.parentElement;
-  pane?.classList.remove(COLUMN_HELD_CLASS, COLUMN_CAPPED_CLASS);
+  pane?.classList.remove(COLUMN_HELD_CLASS, COLUMN_CAPPED_CLASS, COLUMN_HELD_SIZER_CLASS);
   pane?.style.removeProperty(COLUMN_HOLD_VAR);
   pane?.style.removeProperty(COLUMN_CAP_SIZER_VAR);
+ }
+
+ /**
+  * A theme or snippet switch (css-change). Not taken over: the chrome is forgotten and the hold asked again, at rest now,
+  * else at the gesture's end, where the chrome is read again at once. Taken over at rest: the hold and its cap stand, and
+  * the theme's chrome is read in the next unowned layout (refreshViewportColumn), which a theme that no longer centres its
+  * lines leaves unknown and uncapped. Taken over in a gesture: forgotten at the gesture's end, then read the same way.
+  */
+ function columnCssChanged(this: InkOverlayPlugin): void {
+  if (this.viewportLayout && !this.pinchPreview) {
+   this.columnChromeReread = true;
+   return;
+  }
+  this.columnChromeOwed = true;
+  if (!this.pinchPreview) this.applyColumnHold();
+ }
+
+ /** A border box's width, fractional where the element has a rect. */
+ function boxWidth(el: { offsetWidth: number; getBoundingClientRect?: () => { width: number } }): number {
+  const w = el.getBoundingClientRect?.().width;
+  return typeof w === "number" && Number.isFinite(w) ? w : el.offsetWidth;
+ }
+
+ /** Canvas on, a theme that centres its lines in a pane-wide sizer: the chrome left of the content, else null; read once per hold. */
+ function centredLinesChrome(o: InkOverlayPlugin, pane: HTMLElement): number | null {
+  if (!pane.classList.contains?.("is-readable-line-width")) return null;
+  if (o.columnCentredChrome !== undefined) return o.columnCentredChrome;
+  // Taken over, the layout is the plugin's own: read only in the unowned layout a theme switch asked for, its rects scaled.
+  const s = o.viewportLayout ? o.columnChromeReadScale : 1;
+  if (!(typeof s === "number" && Number.isFinite(s) && s > 0)) return null;
+  const scroller = o.view?.scrollDOM, content = o.view?.contentDOM;
+  if (!scroller || !content || typeof content.getBoundingClientRect !== "function") return null;
+  const sizer = content.closest?.(".cm-sizer");
+  // The note's own first line: a line of an editor nested in a block (a table cell being edited) is not the theme's.
+  const line = content.querySelector?.(":scope > .cm-line");
+  const ss = o.view.dom?.ownerDocument?.defaultView?.getComputedStyle(scroller);
+  if (!(sizer instanceof HTMLElement) || !line || !ss) return null;
+  // A pane with no box (its tab is at the back): nothing is read or kept, and the hold is asked again when the box is back.
+  o.columnChromeUnread = !(scroller.clientWidth > 0);
+  if (o.columnChromeUnread) return null;
+  pane.classList.remove(COLUMN_CAPPED_CLASS, COLUMN_HELD_SIZER_CLASS);
+  // The cap is off for the read, so the hold writes it again even when the read finds the same chrome.
+  o.columnHeldSizer = false;
+  const room = scroller.clientWidth - (Number.parseFloat(ss.paddingLeft) || 0) - (Number.parseFloat(ss.paddingRight) || 0);
+  const sr = sizer.getBoundingClientRect(), cr = content.getBoundingClientRect(), lr = line.getBoundingClientRect();
+  const centred = Math.abs(sr.width / s - room) <= PAN_FIT_SLACK_PX && (lr.left - cr.left) / s > PAN_FIT_SLACK_PX;
+  // Taken over, a theme that does not centre its lines leaves the chrome unknown, as it was before the read.
+  o.columnCentredChrome = centred ? Math.max(0, (cr.left - sr.left) / s) : o.viewportLayout ? undefined : null;
+  return centred ? o.columnCentredChrome! : null;
  }
 
  /**
@@ -784,8 +880,9 @@ export function contentMeasureFlagState(): string {
   // the other two. Nothing is capped yet, so the chrome is read too.
   const ss = o.view.dom.ownerDocument.defaultView?.getComputedStyle(scroller);
   if (ss) fit.room = scroller.clientWidth - (Number.parseFloat(ss.paddingLeft) || 0) - (Number.parseFloat(ss.paddingRight) || 0);
-  if (sizer instanceof HTMLElement) fit.sizer = sizer.offsetWidth;
-  fit.content = content.offsetWidth;
+  // Fractional widths, as the entries give them: whole px cost the chrome up to a px and a second observer round.
+  if (sizer instanceof HTMLElement) fit.sizer = boxWidth(sizer);
+  fit.content = boxWidth(content);
   if (fit.sizer !== null) fit.chrome = Math.max(0, fit.sizer - fit.content);
   o.columnFit = fit;
   fit.ro.observe(scroller);
@@ -797,6 +894,7 @@ export function installInkOverlayViewportBox(proto: InkOverlayPlugin): void {
 	installMethods(proto, {
 		applyColumnHold,
 		releaseColumnHold,
+		columnCssChanged,
 		restoreViewportLayout,
 		prepareViewportLayout,
 		scheduleViewportStyleRefresh,

@@ -1,18 +1,19 @@
 /**
- * The small live pen layers across note zoom, in Chromium: pinned on at every arm, from 100 percent to the pinch
+ * The small live pen layers across note zoom, in Chromium: pinned per arm (ARMS), from 100 percent to the pinch
  * ceiling of 800 percent.
+ * Where the note zoom leaves no exact grid (ratio 1.8257 above 100 percent, ratio 2 at 1.79) the wet tile is off and the tail tile is on.
  *
  * The raster scale is b = dpr x min(zoom, MAX_ZOOM_BACKING). That cap was 2 when this cell was written: above 200
  * percent b stayed at 2 x dpr, f = zoom x dpr / b = zoom / 2 was not 1, and at a ratio with no exact grid the live
  * layers stayed full size. It is now the pinch ceiling (6 when written, 8 now), so f is 1 at every arm here, as it is up to 200 percent:
- * a backing px is a displayed device px, and the wet tile and compact tail are on (an exact grid, or the grid 1
- * fallback). The area cap never binds on this pane. The cell pins that state at every arm, so a later change to the
+ * a backing px is a displayed device px, the compact tail is on, and the wet tile is on where its arm holds it on.
+ * The area cap never binds on this pane. The cell pins that state at every arm, so a later change to the
  * live layers, or to how much of the zoom is spent on resolution, has to move these numbers on purpose.
  *
- * Asserted per arm: the wet tile is on, the tail has a compact tile, a 160-move stroke draws at most 10 times into the
- * full wet canvas, and the backing is ratio x zoom (f = 1). The backing check comes last, so at ratio 2, where the tile
- * still finds a grid with the cap at 2, it is the line that reads a lost zoom; at ratio 1.8257 the tile line reads it
- * first. 2.5 and 3.5 were printed and not pinned while the cap was 2, when that range was the full size state at ratio
+ * Asserted per arm: the wet tile on or off as written, the tail has a compact tile, a 160-move stroke draws into the full
+ * wet canvas at most 10 times (tile on) or 160 times, once per pen event (tile off), and the backing is ratio x zoom
+ * (f = 1). The backing check comes last, so at ratio 2, where the tile still finds a grid with the cap at 2, it is the
+ * line that reads a lost zoom. 2.5 and 3.5 were printed and not pinned while the cap was 2, when that range was the full size state at ratio
  * 1.8257; 2, 4 and 8 are the boundary, a middle arm and the ceiling, and 6 the old ceiling.
  *
  * Arms: ratio 2 and ratio 1.8257, each at note zoom 1.5, 1.79, 1.95, 2, 2.5, 3.5, 4, 6 and 8, and 1 as the base case (the
@@ -79,9 +80,29 @@ const ODD_DPR = 1.8257418870925903;
  * puts the cap in force and no tile is the right answer there (the first run of this cell, pane 1596 x 1236, read it).
  */
 const pane = { w: 1322, h: 911 };
-/** 1 is the base case: the band reads 1778 x 1367 css there. */
-const ZOOMS = [1, 1.5, 1.79, 1.95, 2, 2.5, 3.5, 4, 6, 8];
-const RATIOS = [2, ODD_DPR];
+/** Every arm and its wet tile, written as read. Zoom 1 is the base case: the band reads 1778 x 1367 css there. */
+const ARMS: ReadonlyArray<{ dsf: number; zoom: number; tile: "on" | "off" }> = [
+	{ dsf: 2, zoom: 1, tile: "on" },
+	{ dsf: 2, zoom: 1.5, tile: "on" },
+	{ dsf: 2, zoom: 1.79, tile: "off" },
+	{ dsf: 2, zoom: 1.95, tile: "on" },
+	{ dsf: 2, zoom: 2, tile: "on" },
+	{ dsf: 2, zoom: 2.5, tile: "on" },
+	{ dsf: 2, zoom: 3.5, tile: "on" },
+	{ dsf: 2, zoom: 4, tile: "on" },
+	{ dsf: 2, zoom: 6, tile: "on" },
+	{ dsf: 2, zoom: 8, tile: "on" },
+	{ dsf: ODD_DPR, zoom: 1, tile: "on" },
+	{ dsf: ODD_DPR, zoom: 1.5, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 1.79, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 1.95, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 2, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 2.5, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 3.5, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 4, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 6, tile: "off" },
+	{ dsf: ODD_DPR, zoom: 8, tile: "off" },
+];
 
 type Layers = {
 	dpr: number; cssScale: number; pinchScaleNow: number; backing: number; hostZoom: boolean;
@@ -125,17 +146,27 @@ async function arm(dsf: number, zoom: number) {
 	}
 }
 
-for (const dsf of RATIOS) for (const zoom of ZOOMS) it(`ratio ${dsf}, note zoom ${zoom}: the small pen layers are on`, async () => {
+for (const { dsf, zoom, tile } of ARMS) it(tile === "on"
+	? `ratio ${dsf}, note zoom ${zoom}: the small pen layers are on`
+	: `ratio ${dsf}, note zoom ${zoom}: the wet tile is off and every pen event draws into the full wet canvas; the tail tile is on`, async () => {
 	const { layers: L, meter } = await arm(dsf, zoom);
 	// eslint-disable-next-line no-console
 	console.log(`ZOOM LAYERS [real flag --force-device-scale-factor=${dsf}] zoom ${zoom}: layers ${JSON.stringify(L)} cost ${JSON.stringify(meter)}`);
 	expect(L.dpr, "the rig does not hold the device ratio").toBe(dsf);
 	expect(L.pinchScaleNow, "the note did not reach the zoom").toBeCloseTo(zoom, 12);
-	expect(L.tile.w > 1 && L.tile.h > 1, `the wet tile is off at ${zoom}: every pen event draws into the full wet canvas`).toBe(true);
+	if (tile === "on") {
+		expect(L.tile.w > 1 && L.tile.h > 1, `the wet tile is off at ${zoom}: every pen event draws into the full wet canvas`).toBe(true);
+	} else {
+		expect({ w: L.tile.w, h: L.tile.h, grid: L.tile.grid }, `the wet tile is on at ${zoom}: this arm holds it off (a 1 x 1 bitmap, no grid)`).toEqual({ w: 1, h: 1, grid: null });
+	}
 	expect(L.tail.tileW, "the tail has no compact tile").toBeGreaterThan(0);
 	// A meter that saw no pen event passes the draw bound with 0: the stroke must have reached it.
 	expect(meter.events, "the meter saw no pen event: the draw count below proves nothing").toBeGreaterThan(0);
-	expect(meter.fullDraws, `a 160-move stroke drew ${meter.fullDraws} times into the full wet canvas`).toBeLessThanOrEqual(10);
+	if (tile === "on") {
+		expect(meter.fullDraws, `a 160-move stroke drew ${meter.fullDraws} times into the full wet canvas`).toBeLessThanOrEqual(10);
+	} else {
+		expect(meter.fullDraws, `a 160-move stroke drew ${meter.fullDraws} times into the full wet canvas: this arm holds 160, one per pen event`).toBe(160);
+	}
 	// f = 1: all of the zoom is spent on resolution, so a backing px is a displayed device px. Last on purpose: at
 	// ratio 2 a capped backing still leaves the tile a grid, and this is the line that reads it.
 	expect(L.backing, `the backing is ${L.backing} at ratio ${dsf}, zoom ${zoom}: not ratio x zoom, so the ink is a smaller raster stretched to the zoom`).toBeCloseTo(dsf * zoom, 9);

@@ -19,7 +19,8 @@ import { FakeAdapter } from "../persistence/FakeAdapter";
 import { PdfInkStore } from "./PdfInkStore";
 import type { InkStroke } from "../ink/Stroke";
 import { createFreshFile } from "../export/CreateFreshFile";
-import { inkToExportPdf, inkToPdf } from "../ink/InkPdf";
+import { EXPORT_PAGE_DARK, exportPageNow, inkToExportPdf, inkToPdf, PDF_PAGE_WHITE } from "../ink/InkPdf";
+import { noticeUnseenInk } from "../inline/EmbedInkPrint";
 import { bytesOf } from "./PdfSyntax";
 import { isMarkdownPath, stripMarkdownExtension } from "../util/MarkdownPath";
 import { tl } from "../i18n/tl";
@@ -65,6 +66,10 @@ const registerExportPdf = new Function(
 	"runDetached",
 	"Notice",
 	"tl",
+	"exportPageNow",
+	"noticeUnseenInk",
+	"EXPORT_PAGE_DARK",
+	"PDF_PAGE_WHITE",
 	transformSync(source.slice(exportAt, exportStop + "\n\t\t});".length), { loader: "ts", target: "es2022" }).code
 );
 
@@ -408,7 +413,11 @@ it("the plugin's own writes - flatten, snip, export - leave an open pane's docum
 			createFreshFile,
 			(work: Promise<unknown>) => s.detached.push(work),
 			Notice,
-			tl
+			tl,
+			exportPageNow,
+			noticeUnseenInk,
+			EXPORT_PAGE_DARK,
+			PDF_PAGE_WHITE
 		);
 		exportPdf!.checkCallback(false);
 		await Promise.all(s.detached);
@@ -427,8 +436,12 @@ it("the plugin writes PDFs only as new files, so its own writes never reach the 
 	const all = import.meta.glob("/src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 	const sources = Object.fromEntries(Object.entries(all).filter(([file]) => !file.endsWith(".test.ts")));
 	expect(Object.keys(sources).length, "the source scan found the source").toBeGreaterThan(50);
+	// The svg copy's host writes over its own .svg with vault.modify, once; no other file may.
+	const svgHost = "/src/export/AutoSvgCopyHost.ts";
+	expect(sources[svgHost], "the svg copy's host is where the scan looks for it").toBeDefined();
 	for (const [file, text] of Object.entries(sources)) {
-		expect(text, `${file} modifies a file's bytes in place`).not.toMatch(/\b(modifyBinary|writeBinary)\s*\(|\bvault\.modify\s*\(/);
+		expect(text, `${file} modifies a file's bytes in place`).not.toMatch(/\b(modifyBinary|writeBinary)\s*\(/);
+		expect(text.match(/\bvault\.modify\s*\(/g)?.length ?? 0, `${file} modifies a file in place`).toBe(file === svgHost ? 1 : 0);
 	}
 	const snips = sources["/src/export/Snips.ts"]!.replace(/\r\n/g, "\n");
 	const start = snips.indexOf("async function flattenPdf(");
@@ -437,4 +450,14 @@ it("the plugin writes PDFs only as new files, so its own writes never reach the 
 	const flatten = snips.slice(start, end);
 	expect(flatten, "flatten writes a fresh file").toMatch(/createFreshFile\(/);
 	expect(flatten).toMatch(/createBinary\(/);
+});
+
+it("the modify handler takes PDFs only: an svg changed in place never reaches it, a PDF does", () => {
+	const s = session(vault());
+	const heard = vi.spyOn(s.plugin, "schedulePdfModified").mockImplementation(() => {});
+	s.send("modify", vaultFile("Notes.ink.svg"));
+	expect(heard).not.toHaveBeenCalled();
+	s.send("modify", vaultFile("Paper.pdf"));
+	expect(heard).toHaveBeenCalledTimes(1);
+	expect(heard.mock.calls[0]![0]).toBe("Paper.pdf");
 });

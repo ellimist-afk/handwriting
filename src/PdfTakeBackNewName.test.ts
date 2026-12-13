@@ -866,6 +866,31 @@ it("PDF-BACK-NEW-NAME (claims off the road): another ink of these bytes claims R
 	await finish(v);
 });
 
+// The held claim comes back as the opened path and `from` loses it; the unheld one rides `from`.
+it("PDF-BACK-NEW-NAME (claims off the road): another ink of these bytes claims R and P; P's ink claims P and a gone name Z; P2 takes it back: it claims P2 once, its trash copy set aside byte-same", async () => {
+	const { disk, local, problems, v } = cellState("new-name-held-beside-unheld");
+	const ink = await realInk([INK_B]);
+	const s = await start(disk, local, problems, [[P], [R, OTHER_BYTES]]);
+	const set = await inkRetired(s, disk, v);
+	const both = as(set.bytes, set.id, [P, Z]);
+	disk.files.set(set.trash, both);
+	const other = `${INK}/${set.id}-3.json`;
+	const otherText = as(ink.texts[0]!, `${set.id}-3`, [R, P]);
+	disk.files.set(other, otherText);
+	v.steps.push(`${set.trash} set to claim ${P}|${Z}; ${other} (${INK_B.length} strokes) claims ${R}|${P}`);
+	await s.host.createPdf(P2);
+	const seen = await s.look(P2);
+	await s.plugin.store.flush();
+	const claims = claimsIn(disk, set.live);
+	const aside = [...disk.files.keys()].filter((k) => k.includes("/trash/") && (k.split("/").pop() ?? "").startsWith(`${set.id}-`) && k.endsWith("-superseded.json"));
+	v.steps.push(`open ${P2}: id ${seen.idAfter}, ${seen.after} strokes after 11 min; ${set.live} claims ${claims?.join("|") ?? "(no file)"}; set aside: ${aside.join(", ") || "none"}`);
+	if (seen.after !== INK_A.length) v.red.push(`the open at P2 shows ${seen.after} of ${INK_A.length} strokes`);
+	if (JSON.stringify(claims) !== JSON.stringify([P2])) v.red.push(`${set.live} claims ${claims?.join("|") ?? "(no file)"}, not ${P2} once`);
+	if (aside.length !== 1 || disk.files.get(aside[0]!) !== both) v.red.push(`the trash copy is not set aside byte-same (set aside: ${aside.join(", ") || "none"})`);
+	stays(v, other, otherText, "the other ink");
+	await finish(v);
+});
+
 for (const [row, to] of [["file", "Docs/Lecture copy moved.pdf"], ["folder", "Moved/Lecture copy.pdf"]] as const) {
 	it(`PDF-BACK-NEW-NAME (stood, renamed after, ${row}): Q stood at P's deletion and is renamed after the wait; opened under its new name: blank, P's ink stays in trash/`, async () => {
 		const { disk, local, problems, v } = cellState(`new-name-stood-renamed-${row}`);

@@ -131,3 +131,27 @@ describe("where the shield is allowed to run", () => {
 		).toBe(true);
 	});
 });
+
+describe("a palm's touch the browser will not let be cancelled", () => {
+	for (const cancelable of [false, true]) {
+		it(`is stopped at start, move and end, and cancelled only when it can be (cancelable ${cancelable})`, () => {
+			const handlers = new Map<string, (e: TouchEvent) => void>();
+			const el = {
+				addEventListener: (name: string, fn: (e: TouchEvent) => void) => handlers.set(name, fn),
+				removeEventListener: (name: string) => handlers.delete(name),
+			};
+			const shield = new PalmShield();
+			shield.attach(el as unknown as HTMLElement);
+			const calls = { prevented: 0, stopped: 0 };
+			const fire = (name: string) => {
+				const event = { changedTouches: [palm(1)], touches: [palm(1)], cancelable, preventDefault: () => { calls.prevented++; }, stopImmediatePropagation: () => { calls.stopped++; } };
+				handlers.get(name)!(event as unknown as TouchEvent);
+			};
+			fire("touchstart");
+			fire("touchmove");
+			fire("touchend");
+			expect(calls).toEqual({ prevented: cancelable ? 3 : 0, stopped: 3 });
+			shield.dispose();
+		});
+	}
+});

@@ -96,12 +96,12 @@ function harness(global = false, initialPresence: "ink" | "none" | "unknown" = "
 	const controlDeps = { ...deps, setScrollExpansionEnabled: () => {}, setZoomBarCanvasEnabled: () => {}, refreshNoteZoomControlsAll: () => {} };
 	const controlCode = transformSync(`return (${controlBody})`, { loader: "ts", target: "es2022" }).code;
 	const control = new Function(...Object.keys(controlDeps), controlCode)(...Object.values(controlDeps)) as (this: { plugin: typeof plugin; rerender(): void }, key: string, value: unknown) => void;
-	const paintStart = "\tprivate paint(el: HTMLElement, items: readonly LegacySettingItem[]): void {";
+	const paintStart = "\tprivate paint(el: HTMLElement, items: readonly LegacySettingItem[], nested = false): void {";
 	const paintAt = tabText.indexOf(paintStart);
 	expect(paintAt, "the settings painter exists").toBeGreaterThanOrEqual(0);
 	const paintStop = tabText.indexOf(end, paintAt);
 	expect(paintStop).toBeGreaterThan(paintAt);
-	const paintBody = tabText.slice(paintAt, paintStop + end.length).replace(paintStart, "function (el: HTMLElement, items: readonly LegacySettingItem[]) {");
+	const paintBody = tabText.slice(paintAt, paintStop + end.length).replace(paintStart, "function (el: HTMLElement, items: readonly LegacySettingItem[], nested = false) {");
 	const toggleCallback = { onChange: null as ((value: boolean) => void) | null };
 	class RecordingSetting {
 		constructor(_el: unknown) {}

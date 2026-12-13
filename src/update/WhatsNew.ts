@@ -265,6 +265,18 @@ export const RELEASE_NOTES: Record<string, string[]> = {
 		"ink recovery ui changes",
 		"ink sync fixes",
 	],
+	"1.5.5": [
+		"pen only mode feature",
+		"settings remodeling (settings page will look different -alan)",
+		"ink color in notes and pdfs setting works",
+		"copy and highlight text popup for pdfs",
+		"pdf pinch zoom and shape snap fix",
+		"ink fixes + ink smoothing fix",
+		"palm rejection + touch fixes",
+		"smaller pen size (0.2px)",
+		"exports match their theme",
+		"pen on / off command renamed to keyboard on / off",
+	],
 };
 
 /** One release's own notes, kept apart so the toast can label them honestly. */

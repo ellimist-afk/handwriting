@@ -6,7 +6,7 @@ import { IncrementalSmoother, Point2 } from "./Smoothing";
 import { RibbonPt, flattenSegment, flattenSegmentHw } from "./Ribbon";
 import { IncrementalShaper, centerlineSmoothed, inkShapingEnabled } from "./InkShape";
 import { fillRibbon } from "./RibbonRenderer";
-import { liveInkColorFor, setLiveInkAsSaved } from "./InkTheme";
+import { liveInkColorFor, setLiveInkAsSaved, setLiveInkPage } from "./InkTheme";
 import { drawSegment } from "./StrokeRenderer";
 import { strokeWidthPolicy, type PressureProfile } from "./StrokeWidth";
 import { canvasLayerBox } from "../inline/ZoomScale";
@@ -24,6 +24,9 @@ const WET_TILE_CSS_PX = 256;
  * tile smaller than the band instead of the tile clamping to the band.
  */
 const WET_TILE_MAX_ZOOM = 2;
+
+/** fillRibbon's tap answer for every strip piece: never a tap (see discScreen). */
+const STRIP_IS_NO_TAP = false;
 
 /** Tile side in backing px before the grid round: 256 css px up to 200%, then the 200% size. */
 function wetTileSidePx(backing: number, dpr: number): number {
@@ -45,9 +48,9 @@ function wetTileGrid(backing: number, cssScale: number, dpr: number, hostZoom: b
 	}
 	// No exact grid: the backing has no whole multiple of 1/64 px, as at a device
 	// ratio of 1.8257 (200% display, 91% page zoom). When the box is not
-	// transform-scaled and a backing px is a displayed device px, only the CSS
-	// layout rule failed, so whole backing px are a grid.
-	if ((hostZoom || cssScale >= 1) && Math.abs(cssScale * dpr / backing - 1) <= 1e-9) return 1;
+	// transform-scaled (a zoom host, or scale 1) and a backing px is a displayed
+	// device px, only the CSS layout rule failed, so whole backing px are a grid.
+	if ((hostZoom || Math.abs(cssScale - 1) <= 1e-9) && Math.abs(cssScale * dpr / backing - 1) <= 1e-9) return 1;
 	return null;
 }
 
@@ -62,6 +65,8 @@ function wetTileAxis(lo: number, hi: number, tile: number, full: number, grid: n
 type WetTileConfig = {
 	width: number; height: number; backing: number; cssScale: number; hostZoom: boolean;
 	grid: number | null; tileW: number; tileH: number;
+	/** The device ratio read when this backing was set; with backing it sets the strip's disc floor. */
+	dpr: number;
 };
 
 /**
@@ -126,6 +131,13 @@ export class WetInkRenderer {
 	/** The tile's pixel grid as last configured; null with no grid (no tile) or before the first configure. */
 	get tileGrid(): number | null { return this.tileConfig?.grid ?? null; }
 	/**
+	 * The backing and dpr that set the strip's disc floor: the inline band's, none elsewhere.
+	 * Every strip fill also passes STRIP_IS_NO_TAP: a strip piece is never a tap. A piece whose points all sit in one
+	 * save step (a hairpin flattened to one chord) would otherwise take the 0.25 tap disc above 100% on the inline band,
+	 * where the saved stroke paints its own thin width there. The pen-down dot is the head's, not the strip's.
+	 */
+	private get discScreen(): { backing: number; dpr: number } | undefined { return this.tileConfig ?? undefined; }
+	/**
 	 * Size the wet tile for a band, once, outside strokes (resize and scale
 	 * changes only). No joint grid: no tile; strips draw into the full canvas.
 	 */
@@ -145,7 +157,7 @@ export class WetInkRenderer {
 			tileH = Math.min(side, Math.floor(fullH / grid) * grid);
 			if (!(tileW > 0 && tileH > 0 && tileW * tileH < fullW * fullH)) tileW = tileH = 0;
 		}
-		this.tileConfig = { width: cssWidth, height: cssHeight, backing, cssScale, hostZoom, grid, tileW, tileH };
+		this.tileConfig = { width: cssWidth, height: cssHeight, backing, cssScale, hostZoom, grid, tileW, tileH, dpr };
 		// A tile that cannot be used keeps a small bitmap rather than none.
 		const w = tileW || 1, h = tileH || 1;
 		if (tile.width !== w) tile.width = w;
@@ -392,6 +404,8 @@ export class WetInkRenderer {
 	private strokeStyle: PenStyle | undefined;
 	/** Paint this layer's strokes as saved whatever the readable-ink switch says; set on PDF pages. */
 	asSaved = false;
+	/** On a PDF page: the page's answer for a pen stroke, asked at its start (true dark, false light, null as saved). */
+	pageDark: (() => boolean | null) | null = null;
 
 	/**
 	 * Start a stroke. `flat` is the TOOL's flatness - true for the
@@ -410,6 +424,7 @@ export class WetInkRenderer {
 		const profile = pressureProfile;
 		// The head, tail and this layer paint the live stroke as saved for a highlighter or a PDF page.
 		setLiveInkAsSaved(this.asSaved || flat);
+		setLiveInkPage(flat || this.pageDark === null ? null : this.pageDark());
 		this.strokeStyle = style && !flat && profile === "exp7"
 			? strokeWidthPolicy(style, undefined, profile).style
 			: undefined;
@@ -452,7 +467,7 @@ export class WetInkRenderer {
 					hw: widthForPressure(style, p.pressure) / 2,
 				});
 				const strip: RibbonPt[] = [this.lastRibbon ?? rp(prev), rp(point)];
-				fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style));
+				fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style), false, undefined, false, this.discScreen, STRIP_IS_NO_TAP);
 				this.growDirtyStrip(cam, strip);
 				this.lastRibbon = strip[strip.length - 1];
 			} else if (this.smooth) {
@@ -487,7 +502,7 @@ export class WetInkRenderer {
 						this.lastRibbon ?? { x: seg.from.x, y: seg.from.y, hw: startHw },
 						...flatSeg,
 					];
-					fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style));
+					fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style), false, undefined, false, this.discScreen, STRIP_IS_NO_TAP);
 					this.growDirtyStrip(cam, strip);
 					this.lastRibbon = strip[strip.length - 1];
 				}
@@ -650,7 +665,7 @@ export class WetInkRenderer {
 		this.markPaint();
 		const incomplete = this.incompletePaint;
 		this.incompletePaint = true;
-		fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style));
+		fillRibbon(this.stripTarget(cam, strip), cam, strip, liveInkColorFor(style), false, undefined, false, this.discScreen, STRIP_IS_NO_TAP);
 		this.growDirtyStrip(cam, strip);
 		this.lastRibbon = strip[strip.length - 1];
 		this.incompletePaint = incomplete;

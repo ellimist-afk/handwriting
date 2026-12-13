@@ -1,19 +1,19 @@
 import { CameraState } from "../camera/coordinates";
-import {
-	PenStyle,
-	enterStrokePressure,
-	leaveStrokePressure,
-	pressureSensitivityEnabled,
-	shapeFor,
-	widthForPressure,
+import {
+	PenStyle,
+	enterStrokePressure,
+	leaveStrokePressure,
+	pressureSensitivityEnabled,
+	shapeFor,
+	widthForPressure,
 } from "./PenStyle";
 import { SmoothSegment } from "./Smoothing";
 import { flattenStroke, RibbonPt } from "./Ribbon";
 import { centerlineSmoothed, flattenStrokeShaped, inkShapingEnabled } from "./InkShape";
-import { fillRibbon, MAX_RASTER_PATH_EXTENT } from "./RibbonRenderer";
-import { InkPoint, InkStroke, InkTool } from "./Stroke";
+import { fillRibbon, isDot, MAX_RASTER_PATH_EXTENT } from "./RibbonRenderer";
+import { InkPoint, InkStroke, InkTool, isNewInk } from "./Stroke";
 import { paintPurgeSentinel } from "./PurgeSentinel";
-import { strokeRev } from "./StrokeRev";
+import { sourceOf, strokeRev } from "./StrokeRev";
 import { inkColorFor, liveInkColorFor } from "./InkTheme";
 import { strokeWidthPolicy } from "./StrokeWidth";
 
@@ -318,6 +318,10 @@ function drawStrokeUnderItsPressure(
 		// the setting-off pen and nothing else.
 		const perSegment = !smooth;
 		const small = ribbonKnownSmall(stroke, style, cam.zoom, floor);
+		// New ink takes its end and joint disc floor from the committed floor's screen; older ink keeps the 0.25 floor.
+		const disc = isNewInk(stroke) ? floor : undefined;
+		// New ink's tap test reads the store stroke's points (a moved copy's source), which a save keeps on its grid.
+		const tap = disc ? isDot(sourceOf(stroke).points) : undefined;
 		if (!cacheRibbon || styleOverride !== undefined) {
 			fillRibbon(
 				ctx,
@@ -326,7 +330,9 @@ function drawStrokeUnderItsPressure(
 				strokeStyleFor(stroke),
 				perSegment,
 				floor,
-				small
+				small,
+				disc,
+				tap
 			);
 			return;
 		}
@@ -345,7 +351,7 @@ function drawStrokeUnderItsPressure(
 			hit.pressureProfile === stroke.pressureProfile
 		) {
 			cacheHits++;
-			fillRibbon(ctx, cam, hit.ribbon, strokeStyleFor(stroke), perSegment, floor, small);
+			fillRibbon(ctx, cam, hit.ribbon, strokeStyleFor(stroke), perSegment, floor, small, disc, tap);
 			return;
 		}
 		cacheMisses++;
@@ -361,7 +367,7 @@ function drawStrokeUnderItsPressure(
 			pressureProfile: stroke.pressureProfile,
 			ribbon: pts2,
 		});
-		fillRibbon(ctx, cam, pts2, strokeStyleFor(stroke), perSegment, floor, small);
+		fillRibbon(ctx, cam, pts2, strokeStyleFor(stroke), perSegment, floor, small, disc, tap);
 		return;
 	}
 	for (let i = 1; i < pts.length; i++) {

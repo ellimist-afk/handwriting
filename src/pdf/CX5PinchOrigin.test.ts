@@ -164,7 +164,7 @@ class Viewer {
 const CY = 300;
 const START_SCROLL = 20000; // about page 19-20 of a letter PDF at 100%
 
-describe("PDF the mid-pinch probe vs the fixed preview origin", () => {
+describe("PDF the preview origin holds with no wheel mid-pinch", () => {
 	beforeEach(() => vi.useFakeTimers());
 	afterEach(() => vi.useRealTimers());
 
@@ -180,44 +180,32 @@ describe("PDF the mid-pinch probe vs the fixed preview origin", () => {
 		v.fingersDown();
 		// The document point under the pinch centre at touchdown.
 		const docY = (v.sy + CY - PANE.top) / v.scale;
-		return { v, docY };
+		return { v, docY, bridge };
 	}
 
-	it("mechanism: a viewer that honours the probe - the pinched point stays under the fingers", () => {
+	it("the pinched point stays under the fingers through the whole preview, and no wheel goes out", () => {
 		const { v, docY } = start("gain");
 		expect(v.sy).toBe(START_SCROLL);
-		expect(v.drawnY(docY)).toBeCloseTo(CY, 6); // precondition: model agrees before any preview
-		v.fingersApart(1.05); // inside the probe's 8% dead zone
+		expect(v.drawnY(docY)).toBeCloseTo(CY, 6);
+		for (const r of [1.05, 1.1, 2]) {
+			v.fingersApart(r);
+			expect(v.drawnY(docY)).toBeCloseTo(CY, 6);
+		}
 		expect(v.wheels).toHaveLength(0);
-		const at105 = v.drawnY(docY);
-		expect(at105).toBeCloseTo(CY, 6); // precondition: locked centre holds before the probe
-		v.fingersApart(1.1); // crosses 8%: the probe fires
-		expect(v.wheels).toHaveLength(1);
-		expect(v.wheels[0]!.after / v.wheels[0]!.before).toBeGreaterThan(1.02); // precondition: probe re-laid out
-		const at110 = v.drawnY(docY);
-		v.fingersApart(2);
-		const at200 = v.drawnY(docY);
-		const drift = { at110: at110 - CY, at200: at200 - CY, probeF: v.wheels[0]!.after / v.wheels[0]!.before };
-		expect(Math.abs(drift.at200), JSON.stringify(drift)).toBeLessThan(2);
-		expect(Math.abs(drift.at110), JSON.stringify(drift)).toBeLessThan(2);
 	});
 
-	it("finding's trigger on the pdf.js wheel path: fresh viewer, first pinch at page ~20", () => {
+	it("on the pdf.js wheel path at page ~20, the preview holds the point with no wheel", () => {
 		const { v, docY } = start("pdfjs", 0);
 		v.fingersApart(1.1);
-		expect(v.wheels).toHaveLength(1); // precondition: the probe fired
-		expect(Math.abs(v.wheels[0]!.deltaY)).toBeCloseTo(0.03 / 0.0035, 6);
-		const probeF = v.wheels[0]!.after / v.wheels[0]!.before;
 		v.fingersApart(2);
-		const drift = { at200: v.drawnY(docY) - CY, probeF, unusedTicks: v.unusedTicks };
-		expect(Math.abs(drift.at200), JSON.stringify(drift)).toBeLessThan(2);
+		expect(v.wheels).toHaveLength(0);
+		expect(Math.abs(v.drawnY(docY) - CY)).toBeLessThan(2);
 	});
 
-	it("narrow case on the pdf.js wheel path: a same-direction tick leftover from one earlier user ctrl+wheel", () => {
+	it("a tick leftover from an earlier user ctrl+wheel moves nothing during the preview", () => {
 		const v = new Viewer("pdfjs");
 		v.el.scrollTop = START_SCROLL;
-		// The user's own ctrl+wheel zoom-in of 24 px (a fast touchpad pinch event):
-		// 0.8 tick, truncated to no zoom, 0.8 carried.
+		// The user's own ctrl+wheel zoom-in of 24 px: 0.8 tick, truncated to no zoom, 0.8 carried.
 		v.wheel(-24, 400, CY);
 		expect(v.scale).toBe(1);
 		expect(v.unusedTicks).toBeCloseTo(0.8, 9);
@@ -229,45 +217,24 @@ describe("PDF the mid-pinch probe vs the fixed preview origin", () => {
 		v.fingersDown();
 		const docY = (v.sy + CY - PANE.top) / v.scale;
 		v.fingersApart(1.1);
-		expect(v.wheels).toHaveLength(2);
-		const probeF = v.wheels[1]!.after / v.wheels[1]!.before;
-		expect(probeF).toBeCloseTo(1.1, 9); // precondition: the probe landed one pdf.js step
 		v.fingersApart(2);
-		const midPinch = v.drawnY(docY) - CY;
-		v.fingersOff();
-		vi.advanceTimersByTime(200);
-		const afterLift = v.drawnY(docY) - CY;
-		const drift = { midPinch, afterLift, probeF, finalScale: v.scale };
-		// Landing reported alongside; the claim is the preview drift.
-		expect(Math.abs(drift.midPinch), JSON.stringify(drift)).toBeLessThan(2);
+		expect(v.wheels).toHaveLength(1);
+		expect(Math.abs(v.drawnY(docY) - CY)).toBeLessThan(2);
 	});
-	it("refreshes origin after delayed layout without another finger move", () => {
-		const v = new Viewer("gain", true);
+
+	it.each(["end", "rebind", "dispose"])("the preview comes off after %s", (exit) => {
+		const v = new Viewer("gain");
 		v.el.scrollTop = START_SCROLL;
 		const bridge = new PinchBridge(() => true, () => v.scale);
-		bridge.attach(v.el); v.fingersDown();
-		const docY = (v.sy + CY - PANE.top) / v.scale;
+		bridge.attach(v.el);
+		v.fingersDown();
 		v.fingersApart(2);
-		expect(v.wheels).toHaveLength(0);
-		vi.advanceTimersByTime(16);
-		expect(v.wheels).toHaveLength(1);
-		expect(v.styles.transform).toBe("scale(2)");
-		expect(v.drawnY(docY)).toBeCloseTo(CY, 6);
-		vi.advanceTimersByTime(150);
-		expect(v.wheels).toHaveLength(1);
-		v.fingersOff(); vi.advanceTimersByTime(200);
-		expect(v.wheels).toHaveLength(2);
-	});
-	it.each(["end", "rebind", "dispose"])("pending origin refresh cannot repaint after %s", (exit) => {
-		const v = new Viewer("gain", true);
-		v.el.scrollTop = START_SCROLL;
-		const bridge = new PinchBridge(() => true, () => v.scale);
-		bridge.attach(v.el); v.fingersDown(); v.fingersApart(2);
 		if (exit === "end") v.fingersOff();
 		else if (exit === "rebind") bridge.attach(new Viewer("gain").el);
 		else bridge.dispose();
 		vi.advanceTimersByTime(400);
 		expect(v.styles.transform).toBe("");
 		expect(v.styles.transformOrigin).toBe("");
-		expect(v.wheels).toHaveLength(exit === "end" ? 2 : 1);
-	});});
+		expect(v.wheels.length > 0).toBe(exit === "end");
+	});
+});

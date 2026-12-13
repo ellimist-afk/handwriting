@@ -2969,6 +2969,7 @@ describe("the palm shield on the deck (a hand on the glass with no pen in the ro
 		let prevented = false;
 		rig.reveal.dispatch({
 			type: "touchstart",
+			cancelable: true,
 			changedTouches: [{ identifier: 1, radiusX: 30, radiusY: 30 }],
 			preventDefault: () => void (prevented = true),
 			stopPropagation: () => undefined,
@@ -2977,6 +2978,24 @@ describe("the palm shield on the deck (a hand on the glass with no pen in the ro
 		expect(prevented).toBe(true);
 		rig.deck.dispose();
 		expect(rig.reveal.listeners.filter((l) => l.type === "touchstart")).toHaveLength(0);
+	});
+
+	it("a touchstart the browser will not let be cancelled is not prevented, and is still stopped", () => {
+		resetPenToolsForTest();
+		const rig = makeRig({ navigator: WINDOWS });
+		let prevented = false;
+		let stopped = false;
+		rig.reveal.dispatch({
+			type: "touchstart",
+			cancelable: false,
+			changedTouches: [{ identifier: 1, radiusX: 30, radiusY: 30 }],
+			preventDefault: () => void (prevented = true),
+			stopPropagation: () => undefined,
+			stopImmediatePropagation: () => void (stopped = true),
+		} as unknown as AnyEvent);
+		expect(prevented, "not prevented").toBe(false);
+		expect(stopped, "still stopped").toBe(true);
+		rig.deck.dispose();
 	});
 });
 

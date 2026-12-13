@@ -124,8 +124,7 @@ declare module "./InkOverlay" {
 		// which runs synchronously before paint on the one caller that passes true (the live pinch frame).
 		if (deferPaper) this.previewPaperBoxDirty = true;
 		else this.writePaperPan();
-		// The page guides' box takes the sizer's translate on every pan write, deferred or not: it writes nothing while
-		// the box is blank under a preview, and the preview's end brings it current (InkOverlayPaperPinch).
+		// The page guides' box takes the sizer's translate on every pan write, deferred or not, a preview's frames too.
 		this.writePageGuidePan();
 		this.writeInkLayerTransform();
 	}

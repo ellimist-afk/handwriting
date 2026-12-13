@@ -33,7 +33,7 @@ export interface PaletteCommand {
 }
 
 /**
- * The fifteen that stay registered whatever the setting says: everything the
+ * The nineteen that stay registered whatever the setting says: everything the
  * pen toolbar cannot do, plus the two nibs and the two input toggles, which
  * are the way BACK when the strip is hidden, and the toolbar and zoom bar
  * toggle, which is the way back when both bars are hidden.
@@ -48,28 +48,31 @@ export interface PaletteCommand {
  * untouched - the strip's keyboard button still flips `penInkEnabled`, and
  * still reaches it by that same id through `setRetiredCommandAction` below.
  *
+ * `pen-only-toggle`: pen only on / off for this device.
  * Not exhaustive of the palette: `Bug report: record / send / show as text`
  * are always registered too and are deliberately outside this table - they
  * are reporting instruments, not ink commands, and nothing gates them.
  */
 export const ALWAYS_COMMANDS: readonly PaletteCommand[] = [
-	{ id: "inline-tool-pen", name: tl("Pen on / off") },
+	{ id: "inline-tool-pen", name: tl("Keyboard on / off") },
 	{ id: "inline-tool-highlighter", name: tl("Highlighter") },
 	{ id: "mouse-ink-toggle", name: tl("Mouse on / off") },
 	{ id: "paper-cycle", name: tl("Paper: none / lines / grid / dots") },
 	{ id: "toolbar-zoom-bar-toggle", name: tl("Toolbar on / off") },
-	{ id: "export-ink-svg", name: tl("Export ink as SVG (drawing only)") },
-	{ id: "export-ink-pdf", name: tl("Export ink as PDF (drawing only)") },
+	{ id: "export-ink-svg", name: tl("Export ink as an SVG (handwriting only)") },
+	{ id: "export-ink-pdf", name: tl("Export ink as a PDF (handwriting only)") },
 	{ id: "flatten-pdf-ink", name: tl("Flatten ink into a copy of this PDF") },
 	{ id: "snip-pdf-selection", name: tl("Snip the selection to an image") },
 	{ id: "delete-all-ink", name: tl("Delete all ink on this note") },
 	{ id: "delete-all-pdf-ink", name: tl("Delete all ink on this PDF") },
+	{ id: "highlight-pdf-text-selection", name: tl("Highlight selected PDF text") },
 	{ id: "copy-selected-ink", name: tl("Lasso: copy selection") },
 	{ id: "cut-selected-ink", name: tl("Lasso: cut selection") },
 	{ id: "delete-selected-ink", name: tl("Lasso: delete selection") },
 	{ id: "paste-ink", name: tl("Lasso: paste") },
 	{ id: "attach-ink-to-text", name: tl("Lasso: attach ink to text") },
 	{ id: "detach-ink", name: tl("Lasso: detach ink from text") },
+	{ id: "pen-only-toggle", name: tl("Toggle pen only mode on / off") },
 ];
 
 /**

@@ -12,7 +12,8 @@ const ALL_TS = import.meta.glob("/src/**/*.ts", {
 const COMMANDS = codeOnly(ALL_TS["/src/commands/RegisterCommands.ts"] ?? "");
 
 const TYPED: [key: FindInkTypedKey, text: string][] = [
-	["command", "Recover ink"],
+	["command", "Ink recovery window (recover lost ink)"],
+	["title", "Recover ink"],
 	["tagline", "Orphaned ink: ink that is not on a note or PDF right now."],
 	["empty", "There is no ink to recover."],
 	["restore", "Restore"],
@@ -116,7 +117,7 @@ describe("the command palette", () => {
 	});
 
 	it("registers his command name under the old id, so a hotkey bound to it keeps working", () => {
-		expect(COMMANDS).toMatch(idThenName(`FIND_INK_WORDS\\.command|"Recover ink"`));
+		expect(COMMANDS).toMatch(idThenName(`FIND_INK_WORDS\\.command|"Ink recovery window \\(recover lost ink\\)"`));
 	});
 });
 

@@ -143,6 +143,36 @@ function dragSamples(pen: Pen, x0: number, y: number): void {
 	}
 }
 
+/** Per far-ink size: the median call and each drag's slowest call, in ms. */
+type PerCallRun = Record<number, { median: number; slowest: number[] }>;
+
+/** What grew from 1k to 50k far strokes within one run, as ratios with no ms limit; [] when nothing grew. */
+function perCallGrowth(run: PerCallRun): string[] {
+	const near = run[1000]!;
+	const far = run[50000]!;
+	const grew: string[] = [];
+	if (!(far.median < 2 * Math.max(near.median, 0.005))) grew.push(`median call ${far.median} ms at 50k, ${near.median} ms at 1k`);
+	// The slowest call of the quietest drag at each size.
+	const nearSlowest = Math.min(...near.slowest);
+	const farSlowest = Math.min(...far.slowest);
+	if (!(farSlowest < 4 * Math.max(nearSlowest, 0.025))) grew.push(`slowest call ${farSlowest} ms at 50k, ${nearSlowest} ms at 1k`);
+	return grew;
+}
+
+const mapRun = (run: PerCallRun, f: (far: number, r: PerCallRun[number]) => PerCallRun[number]): PerCallRun =>
+	Object.fromEntries(Object.entries(run).map(([far, r]) => [far, f(Number(far), r)]));
+
+/** Check (20) of CI run 47364513137, red under the old 2 ms limit. */
+const SLOW_RUNNER: PerCallRun = {
+	1000: { median: 0.0225, slowest: [3.8584, 5.0851, 0.0437, 3.6713, 2.938, 0.0445, 2.8441] },
+	10000: { median: 0.0235, slowest: [0.0641, 0.4843, 0.0537, 2.8166, 2.1212, 0.6225, 0.0493] },
+	50000: { median: 0.0238, slowest: [0.6655, 3.0568, 5.901, 0.0711, 3.073, 3.6516, 0.5659] },
+};
+/** The slow runner plus one call a drag costing 20 ns per far stroke. */
+const GROWING_SLOWEST = mapRun(SLOW_RUNNER, (far, r) => ({ median: r.median, slowest: r.slowest.map((ms) => Math.max(ms, 0.04 + 2e-5 * far)) }));
+/** The slow runner with every call costing 2 ns more per far stroke. */
+const GROWING_MEDIAN = mapRun(SLOW_RUNNER, (far, r) => ({ median: r.median + 2e-6 * far, slowest: r.slowest.map((ms) => ms + 2e-6 * far) }));
+
 describe("L-perf-4: PDF eraser per-sample cost vs ink on other pages", () => {
 	beforeEach(() => {
 		resetTipModeForTest();
@@ -214,7 +244,7 @@ describe("L-perf-4: PDF eraser per-sample cost vs ink on other pages", () => {
 		expect(out.hit50000!).toBeLessThan(5 * Math.max(out.hit0!, 0.01));
 	});
 
-	it("per call: each erase sample, pen-down excluded, stays flat from 1k to 50k strokes and under 2 ms at 50k", () => {
+	it("per call: each erase sample, pen-down excluded, stays flat from 1k to 50k strokes, the slowest call too", () => {
 		setEraserWholeStrokes(false);
 		const DRAGS = 7;
 		/**
@@ -241,24 +271,34 @@ describe("L-perf-4: PDF eraser per-sample cost vs ink on other pages", () => {
 		};
 		const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
 		calls(farInk(1000, false)); // warm up the JIT
-		const rows: string[] = [];
-		const med: Record<number, number> = {};
-		const slowest: Record<number, number> = {};
-		for (const far of [1000, 10000, 50000]) {
-			const shared = farInk(far, false);
-			// Untimed full drags first: what the build of this size left to collect is collected here, not under a timed call.
-			calls(shared);
-			calls(shared);
-			const runs = Array.from({ length: DRAGS }, () => calls(shared));
-			const maxes = runs.map((r) => Math.max(...r));
-			med[far] = Math.min(...runs.map(median));
-			// The median of the per-drag slowest call: one stalled drag cannot read as cost, a cost every call carries still does.
-			slowest[far] = median(maxes);
-			rows.push(`far=${far}: median ${(med[far]! * 1000).toFixed(1)} us/call, slowest per drag ${maxes.map((m) => (m * 1000).toFixed(1)).join(" ")} us/call`);
+		const sizes = [1000, 10000, 50000];
+		const inks = sizes.map((far) => farInk(far, false));
+		// Two untimed full drags per size first.
+		for (const ink of inks) {
+			calls(ink);
+			calls(ink);
 		}
+		// Sizes take turns, one drag each.
+		const runs: number[][][] = sizes.map(() => []);
+		for (let d = 0; d < DRAGS; d++) inks.forEach((ink, s) => runs[s]!.push(calls(ink)));
+		const run: PerCallRun = {};
+		const rows: string[] = [];
+		sizes.forEach((far, s) => {
+			const maxes = runs[s]!.map((r) => Math.max(...r));
+			run[far] = { median: Math.min(...runs[s]!.map(median)), slowest: maxes };
+			rows.push(`far=${far}: median ${(run[far]!.median * 1000).toFixed(1)} us/call, slowest per drag ${maxes.map((m) => (m * 1000).toFixed(1)).join(" ")} us/call`);
+		});
 		setEraserWholeStrokes(true);
 		console.log(`[L-perf-4 per call]\n${rows.join("\n")}`);
-		expect(med[50000]!, "median call at 50k within 2x of 1k").toBeLessThan(2 * Math.max(med[1000]!, 0.005));
-		expect(slowest[50000]!, `median over ${DRAGS} drags of the slowest call at 50k, the first of the gesture included`).toBeLessThan(2);
+		expect(perCallGrowth(run), "per-call cost at 50k against 1k, same run").toEqual([]);
+	});
+
+	it("per-call verdict: a slow runner's numbers pass", () => {
+		expect(perCallGrowth(SLOW_RUNNER)).toEqual([]);
+	});
+
+	it("per-call verdict: a per-call cost that grows with far ink fails", () => {
+		expect(perCallGrowth(GROWING_SLOWEST)).toEqual([expect.stringMatching(/^slowest call/)]);
+		expect(perCallGrowth(GROWING_MEDIAN)).toContainEqual(expect.stringMatching(/^median call/));
 	});
 });

@@ -62,6 +62,26 @@ function visibleBounds(ctx: CanvasRenderingContext2D, bounds: Rect): Rect | null
 	return intersect(bounds, { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) });
 }
 
+/** End and joint disc radius floor in canvas px: 0.25 at 100% zoom and below, 0.25 css px on screen above it. */
+export function discFloor(screen?: { backing: number; dpr: number }): number {
+	const zoom = screen ? screen.backing / screen.dpr : 1;
+	return Number.isFinite(zoom) && zoom > 1 + 1e-9 ? 0.25 / zoom : 0.25;
+}
+
+/** A coordinate's step on the 0.01 grid a saved page keeps (PageData packPoints, packPointsV2). */
+const saveStep = (v: number): number => Math.round(v * 100);
+
+/** True when every point sits within one save-grid step of the first on each axis: a tap, painted at the 100% floor. */
+export function isDot(pts: readonly { readonly x: number; readonly y: number }[]): boolean {
+	const a = pts[0]!;
+	const ax = saveStep(a.x), ay = saveStep(a.y);
+	for (let i = 1; i < pts.length; i++) {
+		const p = pts[i]!;
+		if (Math.abs(saveStep(p.x) - ax) > 1 || Math.abs(saveStep(p.y) - ay) > 1) return false;
+	}
+	return true;
+}
+
 function ribbonBounds(cam: CameraState, pts: readonly RibbonPt[]): Rect {
 	const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
 	for (const p of pts) {
@@ -181,7 +201,7 @@ function clippedDisc(ctx: CanvasRenderingContext2D, d: Disc, box: Rect): boolean
 	return true;
 }
 
-function fillBoundedRibbon(ctx: CanvasRenderingContext2D, cam: CameraState, pts: readonly RibbonPt[], perSegment: boolean, bounds: Rect): void {
+function fillBoundedRibbon(ctx: CanvasRenderingContext2D, cam: CameraState, pts: readonly RibbonPt[], perSegment: boolean, bounds: Rect, capR: number): void {
 	const visible = visibleBounds(ctx, bounds);
 	if (!visible) return;
 	const polys: XY[][] = [], discs: Disc[] = [];
@@ -197,7 +217,7 @@ function fillBoundedRibbon(ctx: CanvasRenderingContext2D, cam: CameraState, pts:
 		closePath() {},
 		arc(x: number, y: number, r: number) { discs.push({ x, y, r }); }, fill() {},
 	} as unknown as CanvasRenderingContext2D;
-	paintRibbon(sink, cam, pts, perSegment);
+	paintRibbon(sink, cam, pts, perSegment, capR);
 	// Bucket only intersected cells. Slice each primitive into grid rows first,
 	// so a sparse diagonal costs crossed rows/cells, not its bbox's full area.
 	// Offscreen points above still determine the original visible normals.
@@ -306,32 +326,35 @@ export function fillRibbon(
 	 * The wet strip, the tail and drawSegment's long-segment route call this
 	 * directly, pass nothing, and are always measured.
 	 */
-	extentKnownSmall = false
+	extentKnownSmall = false,
+	/** The canvas backing and dpr that set the end and joint disc floor (discFloor); absent, the 0.25 floor. */
+	screen?: { backing: number; dpr: number },
+	/** The tap answer drawStroke takes from the stroke's own points; absent, the ribbon's points decide. */
+	tap?: boolean
 ): void {
 	const n = pts.length;
 	if (n === 0) return;
 	ctx.fillStyle = color;
 	// Floor every point's half-width once, up front, so the quad body and
-	// both disc cases below all read the same already-floored value. The
-	// disc's own `Math.max(0.25, ...)` stays untouched - a dot-visibility
-	// constant at 100%, not a second floor - and now simply operates on hw
-	// after this pass instead of before it.
+	// both disc cases below all read the same already-floored value.
 	if (floor) {
 		pts = pts.map(p => ({ ...p, hw: flooredHalfWidth(p.hw, floor.backing, floor.dpr) }));
 	}
+	const floorR = discFloor(screen);
+	const capR = floorR < 0.25 && (tap ?? isDot(pts)) ? 0.25 : floorR;
 	if (!extentKnownSmall) {
 		boundsPasses++;
 		const bounds = ribbonBounds(cam, pts);
 		if (!Object.values(bounds).every(Number.isFinite)) throw new RangeError("Non-finite bounded ribbon geometry");
 		if (bounds.right - bounds.left > MAX_RASTER_PATH_EXTENT || bounds.bottom - bounds.top > MAX_RASTER_PATH_EXTENT) {
-			fillBoundedRibbon(ctx, cam, pts, perSegment, bounds);
+			fillBoundedRibbon(ctx, cam, pts, perSegment, bounds, capR);
 			return;
 		}
 	}
-	paintRibbon(ctx, cam, pts, perSegment);
+	paintRibbon(ctx, cam, pts, perSegment, capR);
 }
 
-function paintRibbon(ctx: CanvasRenderingContext2D, cam: CameraState, pts: readonly RibbonPt[], perSegment: boolean): void {
+function paintRibbon(ctx: CanvasRenderingContext2D, cam: CameraState, pts: readonly RibbonPt[], perSegment: boolean, capR: number): void {
 	const n = pts.length;
 
 	// A dot: one disc.
@@ -422,7 +445,7 @@ function paintRibbon(ctx: CanvasRenderingContext2D, cam: CameraState, pts: reado
 	// negatively-signed loop, matching the quads' enforced winding, so a disc
 	// can only add.
 	const disc = (p: RibbonPt) => {
-		const r = Math.max(0.25, p.hw * cam.zoom);
+		const r = Math.max(capR, p.hw * cam.zoom);
 		const sx = toScreenX(cam, p.x);
 		const sy = toScreenY(cam, p.y);
 		ctx.moveTo(sx + r, sy);

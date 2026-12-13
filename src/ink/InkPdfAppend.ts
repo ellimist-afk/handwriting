@@ -550,7 +550,8 @@ export function appendInkToPdf(
 		// read (`highlightGroup`).
 		const highlighted = on.some((s) => s.tool === "highlighter");
 		const lightPage = assumption !== "lighten" && highlighted && pageShade(doc, page) === "light";
-		const fills = highlighted ? highlightFills(on, destination) : "";
+		// The flatten's own row decides its colours, whatever the export row says.
+		const fills = highlighted ? highlightFills(on, destination, true) : "";
 		const pen = on.filter((s) => s.tool !== "highlighter");
 		const group = fills === "" ? null : highlightGroup(page, fills, cm, flipHeight, lightPage);
 		if (group !== null && "reason" in group) return { ok: false, reason: group.reason };
@@ -558,7 +559,7 @@ export function appendInkToPdf(
 		let stream: string;
 		if (group !== null && "draw" in group) {
 			resources = group.resources;
-			const ink = pen.length === 0 ? "" : inkPdfContent(pen, flipHeight, "GSa", destination);
+			const ink = pen.length === 0 ? "" : inkPdfContent(pen, flipHeight, "GSa", destination, true);
 			stream = ink === "" ? group.draw : `${group.draw} ${cm === null ? ink : `q ${cm} cm ${ink} Q`}`;
 		} else {
 			// No group. Pen ink only, or highlights whose outlines draw nothing:
@@ -572,7 +573,7 @@ export function appendInkToPdf(
 				gsName = placed.name;
 				resources = placed.resources;
 			}
-			const inner = inkPdfContent(group === null ? pen : on, flipHeight, gsName, destination);
+			const inner = inkPdfContent(group === null ? pen : on, flipHeight, gsName, destination, true);
 			stream = cm === null ? inner : `q ${cm} cm ${inner} Q`;
 		}
 		const contentNum = add(streamObject(stream));

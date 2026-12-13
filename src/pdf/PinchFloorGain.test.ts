@@ -47,7 +47,8 @@ class FakePane {
 			scrollLeft: 0,
 			scrollTop: 0,
 			dispatchEvent: (e: { ctrlKey?: boolean; deltaY?: number }) => {
-				if (e.ctrlKey && typeof e.deltaY === "number") {
+				// Small wheels move nothing here, so every landing goes the one-wheel road.
+				if (e.ctrlKey && typeof e.deltaY === "number" && Math.abs(e.deltaY) > 5) {
 					const gain = e.deltaY < 0 ? self.trueKIn : self.trueKOut;
 					const want = self.cur * Math.exp(-e.deltaY * gain);
 					const got = Math.max(MIN_SCALE, Math.min(MAX_SCALE, want));
@@ -60,7 +61,10 @@ class FakePane {
 				defaultView: {
 					setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms) as unknown as number,
 					clearTimeout: (id: number) => clearTimeout(id),
-					requestAnimationFrame: (fn: () => void) => setTimeout(fn, 16) as unknown as number,
+					requestAnimationFrame: (fn: (t: number) => void) => setTimeout(() => fn(Date.now()), 16) as unknown as number,
+					cancelAnimationFrame: (id: number) => clearTimeout(id),
+					addEventListener: () => {},
+					removeEventListener: () => {},
 				},
 			},
 		}) as unknown as HTMLElement;
@@ -122,29 +126,23 @@ describe("a pinch clamped at the 10% limit (real --scale-factor units)", () => {
 		expect(pane.cur, `landed at ${(pane.cur * 100).toFixed(1)}% for a x0.5 preview from 200%`).toBeCloseTo(1, 2);
 	});
 
-	it("a probe partially clamped at 10% does not teach a gain", () => {
+	it("a landing partially clamped at 10% does not teach a gain", () => {
 		const bridge = bind();
 		pane.cur = 0.1005;
-		pane.fire("touchstart", [[1, 350, 300], [2, 450, 300]]);
-		pane.fire("touchmove", [[1, 375, 300], [2, 425, 300]]);
+		pinch(0.5);
 		expect(pane.clamps).toBe(1);
-		vi.advanceTimersByTime(150);
-		const k = bridge as unknown as { kOut: number; calibrated: boolean };
+		const k = bridge as unknown as { kOut: number };
 		expect(k.kOut).toBe(0.0035);
-		expect(k.calibrated).toBe(false);
 		bridge.dispose();
 	});
 
-	it("a probe that lands just above the floor still teaches the gain", () => {
+	it("a landing just above the floor still teaches the gain", () => {
 		const bridge = bind();
-		pane.cur = 0.13;
-		pane.fire("touchstart", [[1, 350, 300], [2, 450, 300]]);
-		pane.fire("touchmove", [[1, 375, 300], [2, 425, 300]]);
-		expect(pane.clamps, "precondition: the probe did not reach the floor").toBe(0);
-		vi.advanceTimersByTime(150);
-		const k = bridge as unknown as { kOut: number; calibrated: boolean };
-		expect(k.calibrated, "a landing above the floor was refused as a clamp").toBe(true);
-		expect(k.kOut).toBeCloseTo(pane.trueKOut, 6);
+		pane.cur = 0.2;
+		pinch(0.5);
+		expect(pane.clamps, "precondition: the landing did not reach the floor").toBe(0);
+		const k = bridge as unknown as { kOut: number };
+		expect(k.kOut, "a landing above the floor was refused as a clamp").toBeCloseTo(pane.trueKOut, 6);
 		bridge.dispose();
 	});
 });

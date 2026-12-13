@@ -6,6 +6,7 @@
 
 import { deviceHasNeverSeenAPen, penHardwareEverSeen, penHardwareSeen } from "./PenToolsMode";
 import { mouseDrawsFromLitTool, toolIsLit } from "./MouseInk";
+import { penOnlyEnabled } from "./PenOnlyTouch";
 import type { MobileToolsHost } from "./MobileTools";
 import { tl } from "../i18n/tl";
 
@@ -303,6 +304,9 @@ export interface ButtonSpec {
  */
 export const PEN_INK_TOGGLE = "handwriting:pen-ink-toggle";
 
+/** The pen only button's command id; the Toolbar buttons box names its row by it. */
+export const PEN_ONLY_TOGGLE = "handwriting:pen-only-toggle";
+
 export const BUTTONS: ButtonSpec[] = [
 	{
 		icon: "pen",
@@ -443,6 +447,17 @@ export const BUTTONS: ButtonSpec[] = [
 		isActive: (h) => !h.penInksHere(),
 	},
 	{
+		icon: "pointer-off",
+		glyph: "T",
+		label: tl("Pen only mode (touch off)"),
+		commandId: PEN_ONLY_TOGGLE,
+		// Offered only on a device that has held a pen. Like every row there, it is on no toolbar while it is the
+		// fold list's bottom row, which it is by default (`offToolbarId`).
+		shownOn: () => penHardwareEverSeen(),
+		// Lit while pen only mode is on, whichever switch turned it on.
+		isActive: () => penOnlyEnabled(),
+	},
+	{
 		icon: "trash-2",
 		glyph: "D",
 		label: tl("Delete selection"),
@@ -495,8 +510,13 @@ export const BUTTONS: ButtonSpec[] = [
  * Ids, not indices into BUTTONS, because two of these buttons may not exist
  * on a given device and an index-based list would silently mean a different
  * button on a phone than it means on a desktop.
+ *
+ * Pen only is FIRST: it leaves first, so it is the list's bottom row, and on a
+ * device that has held a pen the bottom row is on no toolbar (`offToolbarId`).
+ * The default toolbar is therefore 1.5.4's, button for button.
  */
 export const DEFAULT_FOLD_ORDER: readonly string[] = [
+	PEN_ONLY_TOGGLE,
 	"editor:redo",
 	"handwriting:inline-tool-pan",
 	PEN_INK_TOGGLE,
@@ -527,6 +547,9 @@ export const DEFAULT_FOLD_ORDER: readonly string[] = [
  *  - every missing demotable id is appended in default order. Without this, a
  *    file written by a build with fewer foldable buttons would leave the new
  *    ones unfoldable, and a narrow row would simply overflow.
+ *  - pen only, when missing, goes FIRST instead: an order saved before it was
+ *    a row (1.5.4) reads with pen only as the bottom row, which is on no
+ *    toolbar, so that user's toolbar does not change by itself.
  *
  * So the result always contains exactly the demotable set, once each, in the
  * user's order where they gave one. It cannot lose a button and it cannot fold
@@ -543,6 +566,7 @@ export function normalizeFoldOrder(raw: unknown): string[] {
 			out.push(value);
 		}
 	}
+	if (!out.includes(PEN_ONLY_TOGGLE)) out.unshift(PEN_ONLY_TOGGLE);
 	for (const id of DEFAULT_FOLD_ORDER) if (!out.includes(id)) out.push(id);
 	return out;
 }
@@ -598,10 +622,46 @@ export function stripButtonFace(commandId: string): StripButtonFace | null {
  * The host, not a global, for the same reason every other read here takes one:
  * a strip is built for a host and the suite has to be able to ask for a
  * mouse-only device and a pen device in the same run.
+ *
+ * This is what the device OFFERS, and the list shows a row for each. One row
+ * is offered and still not built: the bottom row on a pen device
+ * (`offToolbarId`). The build loop, `stale()` and the list all ask both.
  */
 export function stripBuildsButton(commandId: string, host: MobileToolsHost): boolean {
 	const spec = BUTTONS.find((b) => b.commandId === commandId);
 	return spec !== undefined && (spec.shownOn?.(host) ?? true);
+}
+
+/**
+ * Can this toolbar carry pen only? Notes, PDFs and the Settings preview can. A
+ * toolbar that cannot (slides, whose surface supports a short list) never loses
+ * a button to the bottom row: pen only could not take its place.
+ */
+export function carriesPenOnly(supported: ReadonlySet<string> | undefined): boolean {
+	return supported === undefined || supported.has(PEN_ONLY_TOGGLE);
+}
+
+/**
+ * The fold list's bottom row on a device that has held a pen: offered, listed,
+ * and on no toolbar that can carry pen only. Null with no pen ever seen, when
+ * nothing is off.
+ *
+ * The bottom row is the FIRST offered id of the order (the first to leave).
+ * By default that is pen only, so the toolbar is 1.5.4's; drag pen only up and
+ * the row that becomes the bottom drops off, so the toolbar never gets longer.
+ *
+ * Plain loops, no closures: `stale()` asks this on paths a pointer can drive.
+ */
+export function offToolbarId(order: readonly string[], host: MobileToolsHost): string | null {
+	if (!penHardwareEverSeen()) return null;
+	for (const id of order) {
+		for (const spec of BUTTONS) {
+			if (spec.commandId !== id) continue;
+			if (spec.shownOn?.(host) ?? true) return id;
+			break;
+		}
+	}
+	return null;
 }
 
 /**

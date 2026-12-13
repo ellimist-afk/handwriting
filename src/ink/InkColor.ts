@@ -179,8 +179,22 @@ export function getInkColorHex(tool: InkTool): string {
 	return selected[tool];
 }
 
+/**
+ * Told when setInkColorHex changes a tool's selected colour (a swatch, a command, a settings sync, the settings page's
+ * reset); the same value applied again tells nothing. InkOverlayToolState.ts listens: a held shape in the colour of the
+ * tool in hand goes off at the change, on a note and on a PDF. A hook, not an import: that file already imports this
+ * one. An edit of a palette slot (setInkPaletteSlot, below) can move the selected colour too and does not tell: it is
+ * made in the settings window, so no pen is holding a shape on a page then.
+ */
+let colorChanged: ((tool: InkTool) => void) | null = null;
+export function setInkColorChangeListener(fn: ((tool: InkTool) => void) | null): void {
+	colorChanged = fn;
+}
+
 /** A bad value falls back to the LIVE slot 0: the selected colour is the user's, not saved ink. */
 export function setInkColorHex(tool: InkTool, hex: unknown): string {
+	const was = selected[tool];
 	selected[tool] = typeof hex === "string" && HEX_RE.test(hex) ? hex.toLowerCase() : live[tool][0]!.hex;
+	if (selected[tool] !== was) colorChanged?.(tool);
 	return selected[tool];
 }

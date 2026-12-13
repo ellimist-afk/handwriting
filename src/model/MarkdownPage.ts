@@ -107,6 +107,81 @@ function frontmatterValue(lines: string[], key: string): string | undefined {
 	return undefined;
 }
 
+/** A top-level key line in a form Obsidian's YAML also reads: quoted, indented with its block, or spaced before the colon. */
+interface KeyLine {
+	index: number;
+	valueStart: number;
+	value: string;
+	runsOn: boolean;
+}
+
+function indentOf(line: string): number {
+	return /^ */.exec(line)![0].length;
+}
+
+/** The block's top level sits at the indent of its first key line. */
+function blockIndent(lines: string[]): number {
+	for (const line of lines) {
+		const t = line.trim();
+		if (t !== "" && !t.startsWith("#")) return indentOf(line);
+	}
+	return 0;
+}
+
+function topLevelKeyLines(lines: string[], key: string): KeyLine[] {
+	const indent = blockIndent(lines);
+	const k = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const re = new RegExp(`^ {${indent}}(?:${k}|"${k}"|'${k}')[ \\t]*:(?=[ \\t]|$)`);
+	const out: KeyLine[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const m = re.exec(lines[i]!);
+		if (!m) continue;
+		const next = lines.slice(i + 1).find((l) => l.trim() !== "" && !l.trim().startsWith("#"));
+		out.push({ index: i, valueStart: m[0].length, value: lines[i]!.slice(m[0].length), runsOn: next !== undefined && indentOf(next) > indent });
+	}
+	return out;
+}
+
+/** A key's value as Obsidian reads it: the plain line as before, else the one top-level key line in another form. */
+function keyValue(lines: string[], key: string): string | undefined {
+	const plain = frontmatterValue(lines, key);
+	if (plain !== undefined) return plain;
+	const found = topLevelKeyLines(lines, key);
+	return found.length === 1 && !found[0]!.runsOn ? found[0]!.value.trim() : undefined;
+}
+
+/** Where one plain or quoted value sits in a key line's value text, quotes left out; null for anything else. */
+function valueSpan(value: string): { start: number; end: number; lead: string } | null {
+	const s = value.length - value.trimStart().length;
+	const v = value.slice(s);
+	if (v === "" || v.startsWith("#")) return { start: 0, end: 0, lead: " " };
+	const tail = (rest: string): boolean => /^(?:[ \t]+#.*)?[ \t]*$/.test(rest);
+	if (v.startsWith('"') || v.startsWith("'")) {
+		const q = v.startsWith('"') ? /^"((?:[^"\\]|\\.)*)"/.exec(v) : /^'((?:[^']|'')*)'/.exec(v);
+		return q && tail(v.slice(q[0].length)) ? { start: s + 1, end: s + 1 + q[1]!.length, lead: "" } : null;
+	}
+	if (/^(?:[[\]{},&*!|>%@`]|[-?:](?:[ \t]|$))/.test(v)) return null;
+	const comment = v.search(/[ \t]+#/);
+	return { start: s, end: s + (comment < 0 ? v : v.slice(0, comment)).trimEnd().length, lead: "" };
+}
+
+/** How the page id can be written: the plain line as before, no id key, a key that cannot be swapped, or the text with only the value swapped. */
+export type PageIdWrite = "plain" | "none" | "cannot" | { swapped: string };
+
+export function writePageIdValue(md: string, newId: string): PageIdWrite {
+	const fm = parseMarkdownPage(md).frontmatter;
+	if (frontmatterValue(fm, FM_PAGE_ID) !== undefined) return "plain";
+	const found = topLevelKeyLines(fm, FM_PAGE_ID);
+	if (found.length === 0) return "none";
+	const line = found[0]!;
+	const span = found.length === 1 && !line.runsOn ? valueSpan(line.value) : null;
+	if (!span) return "cannot";
+	const raw = md.split("\n");
+	let at = line.valueStart;
+	for (let i = 0; i <= line.index; i++) at += raw[i]!.length + 1;
+	return { swapped: md.slice(0, at + span.start) + span.lead + newId + md.slice(at + span.end) };
+}
+
 /**
  * Plain values YAML's core schema reads as something other than text, in the
  * forms a safe page id can spell (no sign, no leading dot): numbers (12345,
@@ -132,7 +207,7 @@ const YAML_NOT_TEXT = [
  * counts as no id.
  */
 function pageIdValue(lines: string[]): string | undefined {
-	const raw = frontmatterValue(lines, FM_PAGE_ID);
+	const raw = keyValue(lines, FM_PAGE_ID);
 	if (raw === undefined) return undefined;
 	const double = /^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/.exec(raw);
 	if (double) return double[1];
@@ -272,7 +347,7 @@ export function parseMarkdownPage(md: string): ParsedMarkdownPage {
 	}
 
 	const marker = frontmatterValue(frontmatter, FM_MARKER);
-	const rawVersion = frontmatterValue(frontmatter, FM_VERSION);
+	const rawVersion = keyValue(frontmatter, FM_VERSION);
 	const version = rawVersion === undefined ? undefined : Number.parseInt(rawVersion, 10);
 	return {
 		frontmatter,
@@ -316,21 +391,33 @@ export function updateFrontmatter(
 	const ours = new Map<string, string>();
 	if (opts.version !== false) ours.set(FM_VERSION, String(MD_VERSION));
 	ours.set(FM_PAGE_ID, pageId);
+	// A block indented as a whole keeps our keys at its indent, where the reads find them; column 0 there is not YAML.
+	const indent = blockIndent(existing);
+	const pad = " ".repeat(indent);
+	const keyAt = new Map<number, string>();
+	if (indent > 0) {
+		for (const key of ours.keys()) for (const line of topLevelKeyLines(existing, key)) keyAt.set(line.index, key);
+	}
 	const out: string[] = [];
 	const seen = new Set<string>();
-	for (const line of existing) {
-		const key = line.slice(0, line.indexOf(":"));
+	for (let i = 0; i < existing.length; i++) {
+		const line = existing[i]!;
+		const key = keyAt.get(i) ?? line.slice(0, line.indexOf(":"));
 		if (ours.has(key)) {
 			if (seen.has(key)) continue; // drop duplicates of our own keys
-			out.push(`${key}: ${ours.get(key)!}`);
+			out.push(`${pad}${key}: ${ours.get(key)!}`);
 			seen.add(key);
 		} else {
 			out.push(line);
 		}
 	}
+	const add: string[] = [];
 	for (const [key, value] of ours) {
-		if (!seen.has(key)) out.push(`${key}: ${value}`);
+		if (!seen.has(key)) add.push(`${pad}${key}: ${value}`);
 	}
+	// New keys go above a `...` end line; keys below it would start a second YAML document.
+	const end = out.findIndex((line) => /^\.\.\.(?:[ \t]|$)/.test(line));
+	out.splice(end < 0 ? out.length : end, 0, ...add);
 	return out;
 }
 

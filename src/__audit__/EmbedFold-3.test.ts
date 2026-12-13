@@ -61,7 +61,7 @@ sliceMethod("function warnUnusablePageId(this: HandwritingPlugin, path: string):
 const readSrc = sliceMethod("function notePageId(this: HandwritingPlugin, path: string): string | null {\n");
 const claimSrc = sliceMethod("async function claimNotePageId(this: HandwritingPlugin,\n");
 expect(readSrc).toContain("this.warnUnusablePageId(path);");
-expect(claimSrc).toContain("const r = claimMarkdown(data, proposedId);");
+expect(claimSrc).toContain("const r = claimMarkdown(data, proposedId, ");
 expect(claimSrc).toContain("this.pageIds.register(path, out.pageId)");
 // Host wiring precondition: the inline host uses exactly these two methods.
 expect(source).toContain("readPageId: (path) => this.notePageId(path),");

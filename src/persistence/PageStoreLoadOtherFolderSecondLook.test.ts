@@ -315,20 +315,23 @@ describe("a page whose ink is only in another folder, which `exists` misses and 
 	});
 });
 
-/** Adapter calls per method on a load whose file is met, measured before the fix; key: configured | other | shape. */
+/**
+ * Adapter calls per method on a load whose file is met, measured before the fix; key: configured | other | shape.
+ * The second stat is one look at a flush carrier `exists` did not see.
+ */
 const BASE_COUNTS: Record<string, Record<string, number>> = {
-	".handwriting | handwriting | configured, by exists": { exists: 4, stat: 1, read: 1 },
-	".handwriting | handwriting | other, by exists": { exists: 4, stat: 1, read: 1 },
-	".handwriting | handwriting | configured, by stat": { exists: 4, stat: 1, read: 1 },
-	"handwriting | .handwriting | configured, by exists": { exists: 4, stat: 1, read: 1 },
-	"handwriting | .handwriting | other, by exists": { exists: 4, stat: 1, read: 1 },
-	"handwriting | .handwriting | configured, by stat": { exists: 4, stat: 1, read: 1 },
-	"Ink | .handwriting | configured, by exists": { exists: 5, stat: 1, read: 1 },
-	"Ink | .handwriting | other, by exists": { exists: 4, stat: 1, read: 1 },
-	"Ink | .handwriting | configured, by stat": { exists: 5, stat: 1, read: 1 },
-	"Ink | handwriting | configured, by exists": { exists: 5, stat: 1, read: 1 },
-	"Ink | handwriting | other, by exists": { exists: 5, stat: 1, read: 1 },
-	"Ink | handwriting | configured, by stat": { exists: 5, stat: 1, read: 1 },
+	".handwriting | handwriting | configured, by exists": { exists: 4, stat: 2, read: 1 },
+	".handwriting | handwriting | other, by exists": { exists: 4, stat: 2, read: 1 },
+	".handwriting | handwriting | configured, by stat": { exists: 4, stat: 2, read: 1 },
+	"handwriting | .handwriting | configured, by exists": { exists: 4, stat: 2, read: 1 },
+	"handwriting | .handwriting | other, by exists": { exists: 4, stat: 2, read: 1 },
+	"handwriting | .handwriting | configured, by stat": { exists: 4, stat: 2, read: 1 },
+	"Ink | .handwriting | configured, by exists": { exists: 5, stat: 2, read: 1 },
+	"Ink | .handwriting | other, by exists": { exists: 4, stat: 2, read: 1 },
+	"Ink | .handwriting | configured, by stat": { exists: 5, stat: 2, read: 1 },
+	"Ink | handwriting | configured, by exists": { exists: 5, stat: 2, read: 1 },
+	"Ink | handwriting | other, by exists": { exists: 5, stat: 2, read: 1 },
+	"Ink | handwriting | configured, by stat": { exists: 5, stat: 2, read: 1 },
 };
 
 describe("guards, as today", () => {

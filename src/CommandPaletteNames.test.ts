@@ -55,7 +55,7 @@ const RENAMED: [id: string, name: string][] = [
 	// off like Mouse on / off". The id is the old nib command's, so a hotkey
 	// bound to `Pen` still resolves; `pen-ink-toggle` is in the removed list
 	// below, not here.
-	["inline-tool-pen", "Pen on / off"],
+	["inline-tool-pen", "Keyboard on / off"],
 	["delete-selected-ink", "Lasso: delete selection"],
 	["copy-selected-ink", "Lasso: copy selection"],
 	["cut-selected-ink", "Lasso: cut selection"],

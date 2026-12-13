@@ -125,7 +125,7 @@ export function normalizeInkPresets(raw: unknown): InkPreset[] {
 		if (used[tool] >= MAX_PRESETS_PER_TOOL) continue;
 		used[tool] += 1;
 		const hex = normalizeInkColor(tool, rec.hex);
-		const size = clampInkSize(typeof rec.size === "number" ? rec.size : Number.NaN);
+		const size = clampInkSize(typeof rec.size === "number" ? rec.size : Number.NaN, tool);
 		const name =
 			typeof rec.name === "string" && rec.name.trim() !== ""
 				? rec.name

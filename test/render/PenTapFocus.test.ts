@@ -37,7 +37,7 @@ beforeAll(async () => {
 	const here = fileURLToPath(new URL(".", import.meta.url));
 	const b = await build({
 		stdin: {
-			contents: 'import "./penTapFocusPage"; import { Platform } from "obsidian"; import { setPenInk } from "../../src/inline/PenInk"; import { setInlineInkEnabled } from "../../src/inline/InkOverlayRegistry"; (window as any).penTapFocus.setPenInk = setPenInk; (window as any).penTapFocus.setInlineInkEnabled = setInlineInkEnabled; (window as any).penTapFocus.setMobileApp = (on: boolean) => { (Platform as { isMobileApp: boolean }).isMobileApp = on; };',
+			contents: 'import "./penTapFocusPage"; import { Platform } from "obsidian"; import { setPenInk } from "../../src/inline/PenInk"; import { setInlineInkEnabled } from "../../src/inline/InkOverlayRegistry"; (window as any).penTapFocus.setPenInk = setPenInk; (window as any).penTapFocus.setInlineInkEnabled = setInlineInkEnabled; (window as any).penTapFocus.setMobileApp = (on: boolean) => { (Platform as { isMobileApp: boolean }).isMobileApp = on; }; import { resetPenToolsForTest, restorePenHardwareEverSeen } from "../../src/inline/PenToolsMode"; (window as any).penTapFocus.restorePenHardwareEverSeen = restorePenHardwareEverSeen; (window as any).penTapFocus.resetPenToolsForTest = resetPenToolsForTest;',
 			resolveDir: here, loader: "ts", sourcefile: "penTapFocusEntry.ts",
 		},
 		bundle: true, write: false, format: "iife", platform: "browser",
@@ -128,12 +128,19 @@ it("a second pen stroke keeps the keyboard down, and CodeMirror rewriting its at
 	expect(r.afterSync.inputMode, "CodeMirror's attribute sync dropped the setting").toBe("none");
 });
 
-it("a finger tap in the editor gives the ordinary keyboard back", async () => {
+it("a finger tap the palm gate lets through gives the ordinary keyboard back", async () => {
 	const r = await run("finger", { hasTouch: true }, async (page) => {
+		// A touch the palm gate swallows just after the pen lifts keeps the keyboard down; this tap lands once the gate is open.
+		const gateWaitMs = await page.evaluate(() => (window as any).penTapFocus.palmGateOpen());
 		await page.touchscreen.tap(NOTE.x, NOTE.y + 60);
-		return { afterFinger: await call(page, "settle").then(() => call(page, "snap")) };
+		const afterFinger = await call(page, "settle").then(() => call(page, "snap"));
+		const events: { type: string; ptr: string; note: string }[] = (await page.evaluate(() => (window as any).penTapFocus.capture())).events;
+		const fingerDowns = events.filter((ev) => ev.type === "pointerdown" && ev.ptr === "touch").map((ev) => ev.note);
+		return { gateWaitMs, afterFinger, fingerDowns };
 	});
 	expect(r.afterTap.inputMode, "premise: the pen tap held the keyboard down").toBe("none");
+	expect(r.fingerDowns, "premise: the router traced one finger landing").toHaveLength(1);
+	expect(r.fingerDowns[0], "the palm gate swallowed the finger tap").not.toContain("PALM-BLOCKED");
 	expect(r.afterFinger.inputMode, "a finger tap in the editor left the keyboard held down").toBeNull();
 });
 
@@ -258,17 +265,47 @@ it("an overlay re-created on the same editor leaves one pen listener: one pen-do
 	expect(r.rows[r.rows.length - 1]!.note).toBe('keyboard at pen-down: editor focused=no, inputmode before=(unset) after="none", hold=placed');
 });
 
-it("a mobile app: a pen pointerdown at the editor leaves the keyboard setting alone, and the trace says why", async () => {
-	const r = await run("mobile-app", {}, async (page, pen) => {
+/** A finger at the note's text, as the mobile app arms below land it. */
+const finger = (page: Page) => page.evaluate(() => document.querySelector(".cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", pointerId: 31, width: 20, height: 20, bubbles: true, cancelable: true, composed: true, clientX: 200, clientY: 300 })));
+
+it("a mobile app, a pen seen: the keyboard is held from mount, a finger leaves it held and Keyboard mode gives it back", async () => {
+	const seen = await run("mobile-app-pen-seen", {}, async (page, pen) => {
 		await pen(BUTTON.x, BUTTON.y);
 		const afterLeave = await call(page, "snap");
 		await page.evaluate(() => {
 			(window as any).penTapFocus.setMobileApp(true);
-			document.querySelector(".cm-content")!.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "pen", pointerId: 97, bubbles: true, cancelable: true, composed: true, clientX: 200, clientY: 300 }));
+			(window as any).penTapFocus.restorePenHardwareEverSeen();
 		});
-		return { afterLeave, afterMobile: await call(page, "snap"), rows: await keyboardRows(page) };
+		const afterMount = await call(page, "recycleOverlay");
+		await pen(NOTE.x, NOTE.y);
+		const afterPen = await call(page, "snap");
+		const rows = await keyboardRows(page);
+		await finger(page);
+		const afterFinger = await call(page, "snap");
+		await page.evaluate(() => (window as any).penTapFocus.setPenInk(false));
+		return { afterLeave, afterMount, afterPen, rows, afterFinger, afterKeyboard: await call(page, "askForKeyboard") };
 	});
-	expect(r.afterLeave.inputMode, "premise: leaving the editor released the hold").toBeNull();
-	expect(r.afterMobile.inputMode, "a pen pointerdown on a mobile app changed the keyboard setting").toBeNull();
-	expect(r.rows[r.rows.length - 1]!.note).toBe('keyboard at pen-down: editor focused=no, inputmode before=(unset) after=(unset), hold=no (mobile app)');
+	expect(seen.afterLeave.inputMode, "premise: leaving the editor released the hold").toBeNull();
+	expect(seen.afterMount.inputMode, "the overlay mounted in pen mode without holding the keyboard").toBe("none");
+	expect(seen.afterPen.inputMode, "a pen tap on the note lifted the hold").toBe("none");
+	expect(seen.rows[seen.rows.length - 1]!.note).toBe('keyboard at pen-down: editor focused=no, inputmode before="none" after="none", hold=already');
+	expect(seen.afterFinger.inputMode, "a finger on the note lifted the hold in pen mode").toBe("none");
+	expect(seen.afterKeyboard.inputMode, "Keyboard mode left the hold on").toBeNull();
+});
+
+it("a mobile app, no pen ever seen: the recycled overlay holds no keyboard, and a finger leaves the keyboard setting alone", async () => {
+	const penLess = await run("mobile-app-pen-less", {}, async (page, pen) => {
+		await pen(BUTTON.x, BUTTON.y);
+		const afterLeave = await call(page, "snap");
+		await page.evaluate(() => {
+			(window as any).penTapFocus.setMobileApp(true);
+			(window as any).penTapFocus.resetPenToolsForTest();
+		});
+		const afterMount = await call(page, "recycleOverlay");
+		await finger(page);
+		return { afterLeave, afterMount, afterFinger: await call(page, "snap") };
+	});
+	expect(penLess.afterLeave.inputMode, "premise: leaving the editor released the hold").toBeNull();
+	expect(penLess.afterMount.inputMode, "premise: the recycled overlay holds no keyboard on a device that never saw a pen").toBeNull();
+	expect(penLess.afterFinger.inputMode, "a finger on a device that never saw a pen changed the keyboard setting").toBeNull();
 });

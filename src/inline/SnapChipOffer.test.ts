@@ -46,6 +46,9 @@ import { StrokeBuilder } from "../ink/StrokeBuilder";
 import { StrokeIndex } from "../ink/StrokeIndex";
 import { DEFAULT_PEN } from "../ink/PenStyle";
 import type { PenSample } from "../input/PointerRouter";
+import { setDiagnosticsEnabled } from "../diag/DiagSwitch";
+import { snapRows } from "../diag/SnapTryRow.testutil";
+import { clearInlinePenTrace } from "./InlinePenRouterTrace";
 
 const PATH = "note.md";
 
@@ -403,7 +406,11 @@ describe("pen lift without a displayed preview", () => {
 		const rig = makeRig();
 		rig.draw({ points: LINE, mouse: false, dwell: true });
 		expect(rig.ops.map(o => o.type)).toEqual(["add"]);
-		expect(shapeOf(stored()[0]!)).toEqual(LINE);
+		// Freehand, settled at the lift: every point under one device px (zoom 1, dpr 1) from where it was drawn, ends exact.
+		const got = shapeOf(stored()[0]!);
+		expect(got).toHaveLength(LINE.length);
+		expect([got[0], got.at(-1)]).toEqual([LINE[0], LINE.at(-1)]);
+		got.forEach(([x, y], i) => expect(Math.hypot(x - LINE[i]![0], y - LINE[i]![1]), `point ${i}`).toBeLessThan(1));
 		expect(rig.chip()).toBe(null);
 	});
 });
@@ -447,6 +454,22 @@ describe("a mouse is offered the snap instead of having it applied", () => {
 		expect(rig.ops.map((o) => o.type)).toEqual(["add"]);
 		expect(shapeOf(stored()[0]!)).toEqual(ZIGZAG);
 		expect(rig.chip()).toBe(null);
+	});
+
+	it("while recording, each mouse snap try writes one row named as an offer, the reason when it stays", () => {
+		clearInlinePenTrace();
+		setDiagnosticsEnabled(true);
+		try {
+			makeRig().draw({ points: LINE, mouse: true, dwell: true });
+			makeRig().draw({ points: ZIGZAG, mouse: true, dwell: true });
+			const rows = snapRows();
+			expect(rows).toHaveLength(2);
+			expect(rows[0]).toMatch(/^snap: line; via note mouse \(offer\); drawn 16 points, box /);
+			expect(rows[1]).toMatch(/^no snap: .+; via note mouse \(offer\); drawn 16 points, box /);
+		} finally {
+			setDiagnosticsEnabled(false);
+			clearInlinePenTrace();
+		}
 	});
 
 	it("offers nothing while Shape snap is off", () => {

@@ -27,6 +27,8 @@ export interface FindInkLookups {
 	pending?: (pageId: string) => "busy" | "wait" | null;
 	/** True while a deleted PDF at the path is in its grace, whether or not that PDF was opened this session. */
 	pdfWaiting?: (path: string) => boolean;
+	/** The file the store serves for the page now, its pin first; asked only of a page with a live file in more than one ink folder. */
+	shownPath?: (pageId: string) => Promise<string>;
 }
 
 /** Where a row's file is. "none-found": live-named, and no note (for PDF ink, no PDF of its own contents) was found that carries it; never a claim that nothing uses it. */
@@ -50,6 +52,7 @@ export type FoundKind =
 	| "flush"
 	| "sync-copy"
 	| "decided"
+	| "split-copy"
 	| "live";
 
 export interface FoundRow {
@@ -106,7 +109,7 @@ export interface ShowFileHost {
 }
 
 /** The words Alan typed for the list. */
-export type FindInkTypedKey = "command" | "tagline" | "empty" | "restore" | "showFile" | "deletedAsk" | "deletedLine" | "hasInk" | "changed";
+export type FindInkTypedKey = "command" | "title" | "tagline" | "empty" | "restore" | "showFile" | "deletedAsk" | "deletedLine" | "hasInk" | "changed";
 /** The words written to his rules for the list. */
 export type FindInkRuleKey =
 	| "unknownNote"

@@ -49,6 +49,8 @@ import {
 } from "./LassoTransform";
 import { ATTACH_STRINGS, NO_CHROME, attachButtonAttached, attachChromeOf, attachPinsOf, hitPin, narrowedTo, overlayColours, paintAttachChrome, selectionChips, syncWithoutChrome, toggleAttach, draggedPinPoint, type AttachPin } from "./AttachDecoration";
 import { tl as tlText } from "../i18n/tl";
+import { diagnosticsEnabled } from "../diag/DiagSwitch";
+import { boxNote, n1, traceLasso, tracePinDrop, traceSelectionChange, transformKind } from "../diag/InkActionRows";
 
 /**
  * An insert space drag's moving ink, pen-down to release. The store does not move until the release; the committed layers
@@ -140,6 +142,8 @@ declare module "./InkOverlay" {
 		 */
 		attachPinAt(w: Point2, input: HandleInput): AttachPin | null;
 		selectionContactAt(w: Point2, input: HandleInput): "pin" | "button" | "handle" | "box" | null;
+		/** What the selection says of a finger at screen point `s`: "pin" on a pin, else whether the selection is under it. */
+		selectionTouchClaim(s: { x: number; y: number }): boolean | "pin";
 		/**
 		 * A contact that landed on a pin, down to lift: the pin's group, where the contact landed and was last, the pin's
 		 * point at the press, world units, and whether it moved past the grab pad. The lift of a moved press drops the pin at
@@ -397,6 +401,12 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		return pointInBBox(w.x, w.y, padBBox(bounds, visualToNote(SELECTION_GRAB_PAD, this.scale))) ? "box" : null;
 	}
 
+	/** What the selection says of a finger at screen point `s`: "pin" on a pin, else whether the selection is under it. */
+	function selectionTouchClaim(this: InkOverlayPlugin, s: { x: number; y: number }): boolean | "pin" {
+		const c = this.selectionContactAt(this.camera.screenToWorld(s.x, s.y), "touch");
+		return c === "pin" ? "pin" : c !== null;
+	}
+
 	/** The element the button's hover words hang from: an empty box over the button, made on first need. */
 	type HoverAnchor = HTMLElement & { hwShownAt?: string };
 	const hoverAnchors = new WeakMap<InkOverlayPlugin, HoverAnchor>();
@@ -464,6 +474,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		const w = this.camera.screenToWorld(sample.x, sample.y);
 		// A press a lost contact never lifted is let go here, so it cannot swallow this contact's moves.
 		this.attachPress = null;
+		if (this.pinPress) tracePinDrop(this.pinchHeld(), false, "never lifted");
 		this.pinPress = null;
 		// A pin is asked first: the selected group's pin can sit inside its own padded box, and a held group's beside its tag.
 		// A contact on it moves no ink and draws no loop; a drag moves the hook, at the lift. A held group's pin selects its
@@ -506,6 +517,10 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			// grab is a plain drag.
 			if (this.beginLassoSnapshot(this.strokesHere()) && handle !== null)
 				this.spaceSnapshot!.transform = { gesture: beginTransform(bounds, handle, w, this.camera.snapshot.zoom, widthRange(this.spaceSnapshot!.moving)), input, r: 1 };
+			if (diagnosticsEnabled()) {
+				const held = this.spaceSnapshot?.kind === "lasso" ? this.spaceSnapshot : null;
+				traceLasso(this, inlineInk, `drag start: ${held?.transform ? (handle === "rotate" ? "turn" : "size") : "move"}, ${this.dragIds.length} strokes, picture=${held ? "yes" : "no"}, ${boxNote(bounds)}`);
+			}
 			return;
 		}
 		this.selection.clear();
@@ -635,6 +650,10 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 	function commitLiveDrag(this: InkOverlayPlugin): void {
 		const total = this.dragTotal;
 		if (!total) return;
+		if (diagnosticsEnabled()) {
+			const t = this.spaceSnapshot?.kind === "lasso" ? this.spaceSnapshot.transform?.gesture.accepted : undefined;
+			traceLasso(this, inlineInk, t ? `drag end: ${transformKind(t.scale, t.angle)} scale=${n1(t.scale * 100)}% angle=${n1((t.angle * 180) / Math.PI)}` : `drag end: move dx=${n1(total.dx)} dy=${n1(total.dy)}`);
+		}
 		// The final sample has not been drawn yet: draw it while the picture still rides the tail, so the ink commits where it
 		// was last seen (zero snap).
 		if (dropSelectionPreview(this)) this.redrawSelectionUI();
@@ -678,6 +697,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			// A move changes no stroke COUNT, so the cache's cheap guard
 			// cannot see it. §5g/G1.
 			this.frontierCache.invalidate(path);
+			if (diagnosticsEnabled()) traceLasso(this, inlineInk, `write move: ${strokeIds.length} strokes, dx=${n1(dx)} dy=${n1(dy)}, ${boxNote(snap ? { ...snap.box, x: snap.box.x + dx, y: snap.box.y + dy } : this.selectionBounds())}`);
 		}
 		if (snap) {
 			// The committed layers drew without the selected ink since the grab: paint its box where it ends up, and the other
@@ -697,6 +717,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			this.pinPress = null;
 			// A cancelled pin drag puts the pin back, as Escape does: the hook stays on its words and nothing is written.
 			if (pinPress.moved && !cancelled) this.dropAttachPin(pinPress.id, draggedPinPoint(pinPress));
+			else tracePinDrop(this.pinchHeld(), false, pinPress.moved ? "cancelled" : "not moved");
 			this.redrawSelectionUI();
 			return;
 		}
@@ -947,6 +968,8 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			band, left: band ? Math.max(0, this.view.scrollDOM.scrollLeft - band.left) : 0,
 			canvas: null, tailCtx: null, top: 0, lo: 0, done: 0, bottom: 0, at: { x: 0, y: 0, zoom: 1 }, x: NaN, y: NaN, zoom: NaN, backing: NaN, w: 0, h: 0,
 		};
+		// The layers no longer picture the whole store, until a paint with nothing owed.
+		this.paintedGeneration = -1;
 		this.dropExtentBuild();
 		this.scheduleRepaint();
 		return true;
@@ -971,6 +994,8 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 			band, left: band ? Math.max(0, this.view.scrollDOM.scrollLeft - band.left) : 0,
 			canvas: null, tailCtx: null, top: 0, lo: 0, done: 0, bottom: 0, at: { x: 0, y: 0, zoom: 1 }, x: NaN, y: NaN, zoom: NaN, backing: NaN, w: 0, h: 0,
 		};
+		// The layers no longer picture the whole store, until a paint with nothing owed.
+		this.paintedGeneration = -1;
 		this.dropExtentBuild();
 		this.scheduleRepaint();
 		return true;
@@ -1432,6 +1457,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 		if(on)on("sel.rows",tr-t0);
 		const preview=this.spacePreview;
 		const bounds = this.selectionBounds();
+		if (diagnosticsEnabled()) traceSelectionChange(this, inlineInk, bounds);
 		const head = this.builder ? this.activeWet.head() : undefined;
 		const path = this.filePath();
 		const fullUI = (this.lassoActive && this.lassoPts.length > 1) ||
@@ -1595,6 +1621,7 @@ function samePlan(a: SpaceBoundary, b: SpaceBoundary): boolean {
 				// A rewrite changes no stroke COUNT, so the cache's cheap guard cannot see it.
 				overlay.frontierCache.invalidate(path);
 				for (const p of instances) if (p !== overlay && p.filePath() === path) p.indexDirty = true;
+				if (diagnosticsEnabled()) traceLasso(overlay, inlineInk, `write ${transformKind(t.scale, t.angle)}: ${edits.strokeIds.length} strokes, scale=${n1(t.scale * 100)}% angle=${n1((t.angle * 180) / Math.PI)}, ${boxNote(after)}`);
 			}
 		}
 		// The committed layers drew without the selected ink since the grab: paint where it was and where it is now.
@@ -1727,6 +1754,7 @@ export function installLassoSpace(proto: InkOverlayPlugin): void {
 		attachButtonAt,
 		attachPinAt,
 		selectionContactAt,
+		selectionTouchClaim,
 		attachHover,
 		attachHoverOff,
 		commitLiveDrag,

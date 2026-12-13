@@ -9,6 +9,7 @@ import { contentOrigin } from "./ContentOrigin";
 import { anchorPaddingTop, anchorTop } from "./DocumentTop";
 import { cameraOriginYLayout, documentAnchorLadder, impliedDocumentTop, rungIndexFor } from "./DocumentAnchor";
 import { penContactIntent, tipMode } from "./TipMode";
+import { penOnlyMarginPan } from "./PenOnlyTouch";
 import { stripPenDown, stripPenUp } from "./StripPenChrome";
 import { markPenHardwareSeen, markPenSeen } from "./PenToolsMode";
 import { diagnosticsEnabled } from "../diag/DiagSwitch";
@@ -17,31 +18,41 @@ import { DEFAULT_PEN, HIGHLIGHTER_ALPHA, HIGHLIGHTER_PEN } from "../ink/PenStyle
 import { getInkColorHex } from "../ink/InkColor";
 import { InkStroke } from "../ink/Stroke";
 import { coarseGridFor, StrokeBuilder } from "../ink/StrokeBuilder";
+import { fitStrokeAtLift } from "../ink/FitAtLift";
+import { inkShapingEnabled } from "../ink/InkShape";
 import { type StrokeWidthMode, strokeWidthPolicy } from "../ink/StrokeWidth";
 import { drawStroke } from "../ink/StrokeRenderer";
 import { PenSample } from "../input/PointerRouter";
 import { SnapPreview, SnapPreviewCanvas } from "./SnapPreview";
 import { scaleStroke, translateStroke } from "../objects/Selection";
 import { eraseRemovalIndices, snapHistoryOps } from "./InkHistory";
-import { adaptiveCaps, buildTail, correctionError, EINK_CAPS } from "../ink/Prediction";
+import { adaptiveCaps, BROWSER_GUESS_MIN_REAL, buildTail, correctionError, EINK_CAPS, glassCaps } from "../ink/Prediction";
+import { tracePredFirstMoves } from "../diag/PredictionFirstMovesRow";
 import { presentLagMs, recordPresentAge } from "../ink/LatencyEstimate";
 import { predictionEinkOn, predictionEnabled } from "./StrokePrediction";
 import { handoffFinishedStroke } from "./StrokeHandoff";
 import { focusClaimedPenEditor } from "./InlineFocus";
 import { normalizeInlinePenPressure } from "./PenPressure";
 import { observeStrokeMax, strokeGain } from "../ink/PressureGain";
-import { DWELL_MS, snapStroke } from "../ink/ShapeSnap";
+import { DWELL_MS } from "../ink/ShapeSnap";
+import { snapTry } from "../diag/SnapTryRow";
 import { noteToVisual, visualToNote } from "./ZoomScale";
 import { isPenProbeEnabled, noteProbeStroke } from "./PenProbe";
 import { scrollProbePenDown } from "./ScrollProbe";
 import { installMethods } from "./InstallMethods";
 import { eraserWholeStrokes, getInkSizeMult, inlineTool, scribbleEraseOn, shapeSnapOn } from "./InkOverlayToolState";
+import { autoAttachLifted } from "./AutoAttach";
 import { scribbleEraseTargets } from "../ink/ScribbleErase";
 import { removeSelectedInlineStrokes } from "./InlineSelectionDelete";
 import { committedFloorFor, inlineInk, metrics, PRED_HISTORY, type InkOverlayPlugin } from "./InkOverlay";
 import { washedStripEnd } from "./InkOverlayPenSupport";
 import { handleInput } from "./LassoTransform";
 import { rebaseSelectionTouch, takeSelectionClaimAnchor } from "./InlinePenRouterInput";
+
+/** The text lines' box on screen: the column line's own box when one is laid out, else the content element's. */
+function textLinesBox(content: HTMLElement): { left: number; right: number } {
+	return (contentOrigin(content).line ?? content).getBoundingClientRect();
+}
 
 /** The camera as each overlay's pre-down hook found it, before ending a zoom there moved it (beforePenDown). */
 const camerasBeforePenDown = new WeakMap<InkOverlayPlugin, Readonly<CameraState>>();
@@ -181,7 +192,13 @@ declare module "./InkOverlay" {
 		// own in the same place, ahead of its own `penContactIntent` call.
 		this.mouseStroke = ev.pointerType === "mouse";
 		this.fingerOnSelection = false;
-		const intent = penContactIntent(ev.buttons, ev.button, tipMode());
+		let intent = penContactIntent(ev.buttons, ev.button, tipMode());
+		// Pen only: a plain tip beside the text column (canvas off) or on an edge strip (canvas on) scrolls the note instead of inking.
+		let penOnlyPan = false;
+		if (intent === "ink" && penOnlyMarginPan(this.canvasMode, ev.pointerType, ev.clientX, () => textLinesBox(this.view.contentDOM), this)) {
+			intent = "pan";
+			penOnlyPan = true;
+		}
 		const eraser = intent === "erase";
 		// The lasso's resize and rotate handles size their hit squares by the input: a finger's is larger.
 		const input = handleInput(ev.pointerType);
@@ -286,6 +303,8 @@ declare module "./InkOverlay" {
 			// behind the scroll until pen-up.
 			this.frame.cancel();
 			this.panLast = { x: ev.clientX, y: ev.clientY };
+			// A Pen only scroll drag keeps its moves for a glide at the lift; a pan tool drag keeps none.
+			this.penOnlyGlideStart(penOnlyPan);
 			// NO RETICLE THROUGH A PAN, unlike the eraser and the lasso above.
 			// The ring used to be driven from here and from every raw batch,
 			// and it flung itself away from the nib as the drag went on
@@ -645,14 +664,17 @@ declare module "./InkOverlay" {
 			const err = correctionError(this.predLastTail, newest);
 			if (err !== undefined) metrics.recordCorrection(err);
 		}
-		const predicted = this.router?.predictedSamples(ev) ?? [];
-		const mode = predicted.length > 0 ? "chromium" : "extrap";
+		const offered = this.router?.predictedSamples(ev) ?? [];
+		const mode = offered.length > 0 ? "chromium" : "extrap";
+		// Before a stroke's fourth real point the browser's points are not drawn.
+		const predicted = real.length < BROWSER_GUESS_MIN_REAL ? [] : offered;
 		// Boox mode keeps its fixed e-ink horizon; everyone else gets one
 		// sized from what this machine's own frames measured.
-		const caps = predictionEinkOn() ? EINK_CAPS : adaptiveCaps(presentLagMs());
+		const caps = glassCaps(predictionEinkOn() ? EINK_CAPS : adaptiveCaps(presentLagMs()), this.cssScale);
 		const result = buildTail(real, predicted, mode, caps);
 		metrics.setPrediction("on", result.source, caps.maxHorizonMs);
 		this.predLastTail = result.points;
+		tracePredFirstMoves(this, real, offered, result.source === "chromium" ? result.points : [], this.cssScale);
 		if (result.suppressed || result.points.length === 0) {
 			metrics.recordTailSuppressed();
 			return null;
@@ -896,6 +918,8 @@ declare module "./InkOverlay" {
 			this.hidePenCursor();
 			this.restoreReticleAfterPan(ev);
 			this.updateExtent(true);
+			// A Pen only drag lifted at speed glides on with the finger flick's glide.
+			this.penOnlyGlideEnd(ev);
 			return;
 		}
 		if (this.mode === "space") {
@@ -1037,6 +1061,13 @@ declare module "./InkOverlay" {
 			snapReplaced = strokes[0]!;
 			strokes = [{ ...visibleSnap, createdAt: strokes[0]!.createdAt }];
 		}
+		// A pen's freehand strokes settle onto a smooth curve within one device pixel at the lift; Ink smoothing off keeps them as drawn.
+		// The pixel is read here, at the scale the samples were mapped with: a give the pen paused is let go above, but its
+		// ease runs from a later frame. The fit itself waits for the scribble check below.
+		const liftDpr = this.view?.dom?.ownerDocument?.defaultView?.devicePixelRatio || 1;
+		const fitTol = wasPen && snapReplaced === null && inkShapingEnabled() && liftDpr * this.scale > 0
+			? 1 / (liftDpr * this.scale)
+			: 0;
 		// A mouse's held stroke gets the offer. A finger never snaps: it has no preview to show the shape, so it lands the
 		// freehand it drew.
 		if (!wasPen && this.mouseStroke && shapeSnapOn && strokes.length === 1) {
@@ -1049,7 +1080,7 @@ declare module "./InkOverlay" {
 			const clock = this.view?.dom?.ownerDocument?.defaultView?.performance ?? performance;
 			const heldMs = clock.now() - this.rawLastMoveT;
 			if (heldMs >= DWELL_MS) {
-				const snapped = snapStroke(strokes[0]!, true);
+				const snapped = snapTry(strokes[0]!, true, "note mouse (offer)");
 				if (snapped) {
 					// A MOUSE NEVER SNAPS ON ITS OWN. The dwell above is not
 					// evidence of intent from a mouse: a mouse sits exactly
@@ -1117,6 +1148,9 @@ declare module "./InkOverlay" {
 			if (op && inlineInk.inkPresence(scribblePath) === "none") this.emptyNotice.claim(scribblePath, "erase");
 			return;
 		}
+		// The fit, on plain ink only: a scribble that erased was decided on the stroke as drawn and is never fitted. The
+		// strokes are in the note's stored frame now, so the pixel scales with them.
+		if (fitTol > 0) strokes = strokes.map((s) => fitStrokeAtLift(s, fitTol * reframe));
 		const stroke = strokes.at(-1);
 		const path = stroke ? this.filePath() : null;
 		// Paint ground truth, part 1: was the WET ink actually in the backing
@@ -1284,6 +1318,7 @@ declare module "./InkOverlay" {
 				}
 			},
 		});
+		autoAttachLifted(this, path, strokes);
 		// The mouse's offer, made only now: the chip replaces a stroke that is
 		// already in the note and already in the history, which is the whole
 		// difference between it and the pen's dwell snap. `stroke` is that

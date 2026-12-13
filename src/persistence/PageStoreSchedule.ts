@@ -357,6 +357,8 @@ const DEBOUNCE_MS = 700;
 	 * can be pending with no folder ever created.
 	 */
 	function writeTmpNow(this: PageStore, pageId: string, data: PageData): Promise<void> | null {
+		// A page whose last load could not be used writes no carrier: the one beside it may be its only copy.
+		if (this.unreadable.has(pageId)) return null;
 		try {
 			// path() asserts on an unsafe id and serializePage can throw on a
 			// malformed page; both must fail into the normal path rather than

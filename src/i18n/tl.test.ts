@@ -45,14 +45,14 @@ describe("language", () => {
 
 	it("an entry the table lacks shows English", async () => {
 		const tl = await load(() => "zh-TW", ONLY_ZH_TW);
-		expect(tl("Pen on / off")).toBe("Pen on / off");
+		expect(tl("Keyboard on / off")).toBe("Keyboard on / off");
 	});
 
 	it("language is read once", async () => {
 		const language = vi.fn(() => "zh-TW");
 		const tl = await load(language, ONLY_ZH_TW);
 		tl("Highlighter");
-		tl("Pen on / off");
+		tl("Keyboard on / off");
 		expect(language).toHaveBeenCalledTimes(1);
 	});
 });
