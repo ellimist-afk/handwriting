@@ -13,9 +13,8 @@
 <meta property="og:url" content="https://handwriting.md/">
 <meta property="og:image" content="https://handwriting.md/card.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preload" href="fonts/instrument-serif.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/alegreya.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/dancing-script-600.woff2" as="font" type="font/woff2" crossorigin>
 <script>window.HANDWRITING_STATS = { umamiId: "1b78ca22-cb78-4a9e-a1e3-696e763ac660" };</script>
 <script>window.HANDWRITING_SIGNUP = { kitFormUrl: "https://app.kit.com/forms/10172647/subscriptions" };</script>
 <script>
@@ -149,6 +148,12 @@ h3 { font-weight: 600; font-size: clamp(21px, 1.7vw, 25px);
 .ico svg { width: 18px; height: 18px; }
 .ico[hidden] { display: none; }
 
+@media (min-width: 1100px) {
+  .opening > h1 { font-size: clamp(82px, 8.4vw, 136px); }
+}
+@media (min-width: 700px) and (max-width: 899px) {
+  .opening > h1 { font-size: 8.5vw; }
+}
 /* bar: paper, a hairline under it */
 nav.top { position: sticky; top: 0; z-index: 20; height: var(--bar);
   background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -159,6 +164,18 @@ nav.top .wrap { display: flex; align-items: center; height: 100%;
 .links { display: flex; gap: clamp(14px, 2vw, 28px); margin-right: auto;
   font-size: 15px; color: var(--dim); }
 .links a { text-decoration: none; white-space: nowrap; padding: 6px 0; }
+.links a, nav.top .brand { display: inline-flex; min-height: 44px;
+  min-width: 44px; align-items: center; }
+.links { font-size: 16px; }
+@media (min-width: 900px) and (max-width: 1020px) {
+  nav.top .wrap { gap: 12px; }
+  .links { gap: 12px; font-size: 15px; }
+  nav.top .btn { padding-inline: 12px; }
+}
+@media (max-width: 379px) {
+  nav.top .brand { font-size: 23px; }
+  nav.top .wrap { gap: 8px; }
+}
 .links a:hover { color: var(--ink); text-decoration: underline;
   text-decoration-thickness: 1px; text-underline-offset: 5px; }
 nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
@@ -184,6 +201,18 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
 .facts b { color: var(--ink); font-weight: 600;
   font-variant-numeric: tabular-nums; }
 .opening > .film { display: contents; }
+.facts { font-size: 16px; }
+.facts li:nth-child(2) { color: var(--ink); font-weight: 700; }
+@media (max-width: 699px) {
+  .hero { padding-top: 28px; }
+  .hero .facts { flex-flow: row wrap; gap: 4px 16px; margin-top: 16px; }
+  .hero .facts li { padding: 0; font-size: 15px; }
+  .hero .facts li:nth-child(2) { order: -1; }
+  .opening .cta { gap: 8px; margin-top: 18px; }
+  .opening .cta .btn { font-size: 15px; min-height: 48px; padding-inline: 9px; }
+  .opening .cta svg { display: none; }
+  .opening .screen { margin-top: 24px; }
+}
 /* the film whole: 16:9, contained, never cropped */
 .screen { grid-column: 1 / 10; grid-row: 5;
   margin-top: clamp(36px, 4.4vw, 60px); overflow: hidden;
@@ -274,7 +303,7 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
   overflow-x: clip; overflow-y: visible; touch-action: pan-y;
   -webkit-user-select: none; user-select: none;
   -webkit-tap-highlight-color: transparent; }
-.js .wheel > li { grid-area: 1 / 1; opacity: .14;
+.js .wheel > li { grid-area: 1 / 1; opacity: 0;
   transform: translateX(calc(var(--k) * (var(--slide) + var(--gap))));
   transition: transform .6s var(--glide), opacity .6s var(--glide); }
 .js .wheel > li.on { opacity: 1; }
@@ -306,7 +335,8 @@ nav.top .btn { margin-left: auto; flex: none; font-size: 15px; }
 .pf-words { grid-column: 10 / 13; grid-row: 1; }
 .pf-words p { margin-top: 6px; color: var(--dim); font-size: 16px;
   line-height: 1.5; max-width: 30ch; }
-.pf-words button { all: unset; cursor: pointer; }
+.pf-words button { all: unset; cursor: pointer; display: flex;
+  align-items: center; width: 100%; min-height: 44px; }
 .pf-words button:focus-visible { outline: 2px solid var(--lapis);
   outline-offset: 2px; }
 .js .player { grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -587,7 +617,13 @@ footer { margin-top: var(--sec-gap);
 .foot-name { font: 800 26px/1 var(--serif); letter-spacing: -.01em;
   color: var(--ink); }
 footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
-footer nav a { text-decoration: none; }
+footer nav a { text-decoration: none; display: inline-flex;
+  min-height: 44px; align-items: center; font-size: 16px; color: var(--ink); }
+@media (max-width: 699px) {
+  footer nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px;
+    width: 100%; }
+  footer nav a { border-top: 1px solid var(--line); }
+}
 footer nav a:hover { color: var(--ink); text-decoration: underline;
   text-decoration-thickness: 1px; text-underline-offset: 3px; }
 footer .viewers { margin-top: 28px; font-size: 15px; }
@@ -730,6 +766,61 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
     animation: none !important; }
   .heard::backdrop { animation: none !important; }
 }
+/* Preserve the product frame and keep the artwork out of the keyboard order. */
+.hero {padding-block:clamp(34px,3.7vw,64px) clamp(42px,4vw,78px)}
+.hero .opening {grid-template-columns:minmax(0,46fr) minmax(0,54fr);grid-template-rows:auto auto auto auto auto;align-items:center;row-gap:0;column-gap:clamp(24px,3vw,62px)}
+.hero .opening>h1,.hero .opening>.sub,.hero .opening>.cta,.hero .opening>.facts {grid-column:1;min-width:0}
+.hero .opening>h1 {grid-row:1;align-self:end;line-height:.95;letter-spacing:-.045em;color:var(--ink);font-size:clamp(78px,6.85vw,131px)}
+.hero .opening>.sub {grid-row:2;max-width:27em;margin-top:24px;align-self:start}
+.hero .opening>.cta {grid-row:3;flex-direction:row;align-self:start;margin-top:24px}
+.hero .opening>.facts {grid-row:4;margin-top:22px;display:flex;flex-flow:row wrap;font-size:16px;gap:6px 18px;align-self:start}
+.hero .facts li,.hero .facts li+li {padding:0;border:0}
+.hero .opening>.art {grid-area:1/2/5/3;position:relative;pointer-events:none;aspect-ratio:1000/610;background:center/contain no-repeat url(assets/landing/pen-point.svg);width:100%;justify-self:center}
+.hero .opening>.film {display:block;grid-area:5/1/6/3;width:min(100%,660px);justify-self:center;position:relative;margin:40px 0 0}
+.hero .screen {margin:0;padding:0;border-radius:8px;background:var(--plate);transform:none;animation:none;box-shadow:0 18px 52px -35px var(--ink)}
+.hero .screen video {border-radius:0}
+.hero .film-bar {position:absolute;left:calc(100% + 12px);margin:0;bottom:0}
+#playpause {width:46px;height:46px;border-radius:50%}
+.hero .facts li:nth-child(2) {color:var(--ink);font-weight:650}
+:root {--sec-gap:clamp(76px,9vw,138px)}
+.head-row>.lead,.reach-head>.lead,.begin>.lead {line-height:1.55}
+h2 {letter-spacing:-.033em}
+@media(min-width:1100px){.head-row>h2,.begin>h2,.reach-head>h2,.asks>h2,#files .files .words>h2 {font-size:clamp(34px,3.1vw,51px);line-height:1.04;overflow-wrap:anywhere}}
+@media(max-width:1099px){.hero .opening>h1 {font-size:clamp(65px,7.5vw,83px)}.hero .opening>.cta .btn {padding-inline:14px;font-size:15px}}
+@media(max-width:899px){
+ .hero .opening {width:min(100% - 2 * var(--side),660px);display:flex;flex-direction:column;align-items:stretch;text-align:center}
+ .hero .opening>h1,.hero .opening>.sub,.hero .opening>.facts,.hero .opening>.cta,.hero .opening>.art {align-self:center}
+ .hero .opening>h1 {font-size:clamp(54px,11.5vw,82px);line-height:.98}
+ .hero .opening>.sub {margin-top:15px;font-size:clamp(17px,3vw,21px)}
+ .hero .opening>.cta {justify-content:center;flex-wrap:wrap;width:100%;margin-top:18px;gap:8px}
+ .hero .opening>.cta .btn {flex:0 1 auto;min-height:46px;font-size:clamp(14px,3.7vw,16px);padding-inline:clamp(9px,2.7vw,16px);gap:6px}
+ .hero .opening>.cta svg {width:16px;height:16px}
+ .hero .opening>.facts {display:flex;justify-content:center;gap:3px 13px;font-size:15px;margin:16px 0 0}
+ .hero .opening>.art {order:1;width:min(100%,480px);margin:16px auto 0}
+ .hero .opening>.film {order:2;margin:18px 0 0}
+ .hero .film-bar {position:static;margin:10px auto 0;justify-content:center}
+}
+@media(max-width:419px){.hero .opening>.cta svg {display:none}}
+@media(prefers-reduced-motion:reduce){.screen {transform:none}}
+
+:root {--paper:#060911;--ink:#ecf6ff;--dim:#b1b9ce;--rubric:#cddfff;--lapis:#a2f1ff;--link:#a2e8fc;--lapis-hover:#d8f8ff;--on-lapis:#0b1224;--line:#263047;--plate:#101725;--band:#0c1020;--band-ink:#edeaff;--band-dim:#c1badb;--serif:var(--sans);--sec-gap:clamp(80px,10vw,164px)}
+html.night {--paper:#030306;--ink:#f7eeff;--dim:#bcb8cf;--rubric:#d5c9ff;--lapis:#d0bdff;--lapis-hover:#eee8ff;--link:#c6c8ff;--line:#302846;--plate:#0b0714;--band:#100e19;--band-ink:#e6ecff;--band-dim:#bcb9d6}
+.hero {background:radial-gradient(ellipse at 76% 32%,#1b327039,transparent 55%)}
+.hero .opening>h1 {font-weight:600;letter-spacing:-.028em;word-spacing:.05em}
+.hero .opening>.art {aspect-ratio:1000/600}
+.btn {border-radius:10px}
+h2,.brand {letter-spacing:-.055em;font-weight:600}
+@media(min-width:900px){
+ .hero .opening {grid-template-columns:minmax(0,47fr) minmax(0,53fr);position:relative}
+ .hero .opening>.art {position:absolute;grid-area:1/2/6/3;align-self:start;top:-3vw;left:-4%;width:calc(100% + (100vw - min(1600px,100vw - 2 * var(--side))) / 2 + 4%)}
+ .hero .opening>h1 {font-size:clamp(76px,6.35vw,121px)}
+ .hero .opening>.film {grid-area:5/1/6/2;justify-self:start;width:min(90%,615px);margin-top:36px}
+ .hero .opening>.facts {max-width:37em}
+ .hero .screen {border:1px solid var(--line);box-shadow:none}
+}
+@media(min-width:900px) and (max-width:1499px){.hero .opening>.art {top:calc(-1 * clamp(34px,3.7vw,64px))}}
+
+@media(min-width:1500px){.hero {padding-top:34px}}
 </style>
 </head>
 <body>
@@ -755,6 +846,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
 <header class="hero" id="hero" data-section="hero">
   <div class="aurora" aria-hidden="true"></div>
   <div class="opening">
+    <div class="art" aria-hidden="true"></div>
     <h1>Write on your notes</h1>
     <p class="sub">Handwrite, draw, highlight, and erase directly on your
       notes and PDFs.</p>
@@ -778,7 +870,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
     </ul>
     <div class="film">
       <figure class="screen">
-        <video id="tower" autoplay muted loop playsinline width="1280"
+        <video id="tower" controls preload="none" muted loop playsinline width="1280"
           height="720" poster="assets/landing/hero/short-2026-11-07-8-17PM.png"
           aria-label="The Handwriting demo: writing, highlighting, erasing,
           lasso, attaching ink to text, shapes, insert space, canvas,
@@ -864,7 +956,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         <div class="pf-words"><h3>Write on a PDF</h3><p>Highlight and write
           on the PDF itself.</p></div>
         <figure class="clipfig pf-shot">
-          <video autoplay muted loop playsinline width="1200" height="674"
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
             poster="assets/landing/posters/pdf-hand-2.png"
             aria-label="Writing “clouds need dust to form” by hand in the notes column of a PDF, then switching to the highlighter and highlighting a line."><source
             src="assets/landing/clips/pdf-hand-2.mp4" type="video/mp4"><img
@@ -876,7 +968,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         <div class="pf-words"><h3>Export the PDF with your ink</h3><p>Flatten
           to a copy with your ink drawn in so you can open it in any PDF app.</p></div>
         <figure class="clipfig pf-shot">
-          <video autoplay muted loop playsinline width="1200" height="674"
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
             poster="assets/landing/posters/flatten-hand.png"
             aria-label="Flattening a PDF into a copy with the highlight and handwriting drawn in."><source
             src="assets/landing/clips/flatten-hand.mp4" type="video/mp4"><img
@@ -889,7 +981,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           the page and paste it into a note. The snip links back to the PDF
           page.</p></div>
         <figure class="clipfig pf-shot">
-          <video autoplay muted loop playsinline width="1200" height="674"
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
             poster="assets/landing/posters/snip-clouds.png"
             aria-label="Lassoing a handwritten line and the typed lines beside it on a PDF page, snipping it, and pasting the image with its link back into a note."><source
             src="assets/landing/clips/snip-clouds.mp4" type="video/mp4"><img
@@ -901,7 +993,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         <div class="pf-words"><h3>Export a note to PDF</h3><p>Use Obsidian's
           own Export to PDF. Your ink comes out on the page with your text.</p></div>
         <figure class="clipfig pf-shot">
-          <video autoplay muted loop playsinline width="1200" height="674"
+          <video preload="none" controls muted loop playsinline width="1200" height="674"
             poster="assets/landing/posters/note-export.png"
             aria-label="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."><source
             src="assets/landing/clips/note-export.mp4" type="video/mp4"><img
@@ -921,7 +1013,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
     </div>
     <div class="mosaic" id="notes">
       <figure class="clipfig" data-wipe>
-        <video data-clip autoplay muted loop playsinline width="1200"
+        <video data-clip preload="none" controls muted loop playsinline width="1200"
           height="674" poster="assets/landing/posters/write.png"
           aria-label="Writing a line of notes under typed text on a note, then highlighting a phrase."><source
           src="assets/landing/clips/write.mp4" type="video/mp4"><img
@@ -932,7 +1024,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           note.</p></figcaption>
       </figure>
       <figure class="clipfig" id="attach" data-wipe data-section="attach">
-        <video data-clip autoplay muted loop playsinline width="1200"
+        <video data-clip preload="none" controls muted loop playsinline width="1200"
           height="674" poster="assets/landing/posters/attach-ink-tap.png"
           aria-label="Handwriting attached to a line of text; the ink follows the text as the note is edited."><source
           src="assets/landing/clips/attach-ink-tap.mp4" type="video/mp4"><img
@@ -984,7 +1076,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         </div>
       </details>
       <figure class="clipfig" id="lasso" data-wipe>
-        <video data-clip autoplay muted loop playsinline width="1200"
+        <video data-clip preload="none" controls muted loop playsinline width="1200"
           height="674" poster="assets/landing/posters/lasso.png"
           aria-label="Lassoing a small orange note, dragging it to a clear spot, turning it level and pulling it big enough to read."><source
           src="assets/landing/clips/lasso.mp4" type="video/mp4"><img
@@ -995,7 +1087,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           note.</p></figcaption>
       </figure>
       <figure class="clipfig" id="snap" data-wipe>
-        <video data-clip autoplay muted loop playsinline width="1200"
+        <video data-clip preload="none" controls muted loop playsinline width="1200"
           height="674" poster="assets/landing/posters/snap.png"
           aria-label="A rough hand-drawn box snapping to a clean rectangle, then dragged level and snug around the note."><source
           src="assets/landing/clips/snap.mp4" type="video/mp4"><img
@@ -1007,7 +1099,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           rotate it.</p></figcaption>
       </figure>
       <figure class="clipfig" id="space" data-wipe>
-        <video data-clip autoplay muted loop playsinline width="1200"
+        <video data-clip preload="none" controls muted loop playsinline width="1200"
           height="674" poster="assets/landing/posters/insert-space.png"
           aria-label="Dragging down from a line on an exam page to open a gap; everything below slides down with the pen."><source
           src="assets/landing/clips/insert-space.mp4" type="video/mp4"><img
@@ -1018,7 +1110,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           Everything below moves with your pen.</p></figcaption>
       </figure>
       <figure class="clipfig" id="canvas" data-wipe>
-        <video data-clip autoplay muted loop playsinline width="1200"
+        <video data-clip preload="none" controls muted loop playsinline width="1200"
           height="674" poster="assets/landing/posters/canvas-pan-v2.png"
           aria-label="Pulling back from a close-up to show a whole infinite canvas of colored diagrams."><source
           src="assets/landing/clips/canvas-pan-v2.mp4" type="video/mp4"><img
@@ -1041,7 +1133,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
       tabindex="0">
       <ol class="reel">
         <li><a href="assets/landing/clips/highlighter.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/highlighter.png"
           aria-label="Switching to the highlighter and highlighting the first two lines of a paragraph."><source
           src="assets/landing/clips/highlighter.mp4" type="video/mp4"><img
@@ -1051,7 +1143,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           >Highlighter</span><small>Five colors, with its own size
           slider.</small></a></li>
         <li><a href="assets/landing/clips/erase.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/erase.png"
           aria-label="Erasing part of a stroke, then a whole stroke, on a page of handwritten notes."><source
           src="assets/landing/clips/erase.mp4" type="video/mp4"><img
@@ -1060,7 +1152,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           >Erase a whole stroke or part of one</span><small>Use the eraser
           end of your pen, or the side button.</small></a></li>
         <li><a href="assets/landing/clips/undo-retake.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/undo-retake.png"
           aria-label="Writing two words, a stray line landing on them, then undo, redo and undo again."><source
           src="assets/landing/clips/undo-retake.mp4" type="video/mp4"><img
@@ -1076,7 +1168,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           dots</span><small>One paper for the whole vault, or a different one
           for each note.</small></a></li>
         <li><a href="assets/landing/clips/size-color.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/size-color.png"
           aria-label="Opening the pen palette, dragging the size slider up and writing a big word in the new color."><source
           src="assets/landing/clips/size-color.mp4" type="video/mp4"><img
@@ -1086,7 +1178,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           >Pen size and color</span><small>Tap the pen again for the size
           slider and eight colors.</small></a></li>
         <li><a href="assets/landing/clips/pressure.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/pressure.png"
           aria-label="Writing “why?” lightly, then again pressing hard below it; the line width follows the pen."><source
           src="assets/landing/clips/pressure.mp4" type="video/mp4"><img
@@ -1101,7 +1193,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           where you want it</span><small>Drag it to any of nine spots, or
           collapse it.</small></a></li>
         <li><a href="assets/landing/clips/zoom.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/zoom.png"
           aria-label="Zooming in on the word “chlorophyll” in a highlighted note; the word stays under the cursor."><source
           src="assets/landing/clips/zoom.mp4" type="video/mp4"><img
@@ -1110,7 +1202,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           >Pinch to zoom</span><small>Your ink scales with the page when you
           zoom.</small></a></li>
         <li><a href="assets/landing/clips/copy-ink.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/copy-ink.png"
           aria-label="Lassoing a circle and a line, copying them, and pasting them into another note."><source
           src="assets/landing/clips/copy-ink.mp4" type="video/mp4"><img
@@ -1129,7 +1221,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
           >Ink works in embeds</span><small>Embed a note and its ink shows
           up too.</small></a></li>
         <li><a href="assets/landing/clips/mouse.mp4" data-pop><video
-          data-clip autoplay muted loop playsinline width="1200" height="674"
+          data-clip preload="none" muted loop playsinline width="1200" height="674"
           poster="assets/landing/posters/mouse.png"
           aria-label="Turning on mouse drawing from the command palette, then drawing a line with the mouse."><source
           src="assets/landing/clips/mouse.mp4" type="video/mp4"><img
@@ -1150,7 +1242,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         file in a <code>.handwriting</code> folder in your vault.</p>
     </div>
     <figure class="frame" data-clip="explorer" data-wipe><video data-clip
-      autoplay muted loop playsinline width="1200" height="674"
+      preload="none" controls muted loop playsinline width="1200" height="674"
       poster="assets/landing/clips/explorer-poster.png"
       aria-label="The .handwriting folder in File Explorer, the JSON file
       with the same id boxed"><source
@@ -1166,7 +1258,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         the note reads like any other Markdown.</p>
     </div>
     <figure class="frame" data-clip="plugin-off" data-wipe><video data-clip
-      autoplay muted loop playsinline width="1200" height="674"
+      preload="none" controls muted loop playsinline width="1200" height="674"
       poster="assets/landing/clips/plugin-off-poster.png"
       aria-label="Turning the plugin off: the ink disappears and the note's
       source shows one handwriting-page-id line."><source
@@ -1404,7 +1496,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
         <p class="a">Yes. Use Obsidian's own Export to PDF. Your ink comes out on the
           page with your text.</p>
         <figure class="clipfig">
-          <video data-clip autoplay muted loop playsinline width="1200"
+          <video data-clip preload="none" controls muted loop playsinline width="1200"
             height="674" poster="assets/landing/posters/note-export.png"
             aria-label="Exporting a note with handwriting on it using Obsidian's own Export to PDF. The ink is on the page with the text."><source
             src="assets/landing/clips/note-export.mp4" type="video/mp4"><img
@@ -1569,9 +1661,12 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
     var held = still;
     var seen = true;
     var LAP = 91.8667, SONG = "assets/landing/hero/she-break-straight-1.m4a";
+    var CAP = 0.359; /* song gain that brings it from -14.1 to -23 LUFS */
     var song = null, dead = false, lap = 0, last = 0, tick = 0;
     var stuck = false, sent = -1, prev = -1e9, jumped = false;
     if (still) { film.removeAttribute("autoplay"); film.pause(); }
+    film.controls = false;
+    if (!hasIO && !still) play(film);
     ctl.hidden = false;
     function sync() {
       var paused = film.paused;
@@ -1619,7 +1714,7 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
       song.volume = 0;
       fade = setInterval(function () {
         var k = Math.min(1, (Date.now() - t0) / 150);
-        hush(function () { song.volume = k; });
+        hush(function () { song.volume = k * CAP; });
         if (k >= 1) { clearInterval(fade); fade = 0; }
       }, 15);
     }
@@ -1673,6 +1768,10 @@ footer .digits span { padding: 3px 4px; border: 1px solid var(--line);
       });
     }, { threshold: 0.15 }).observe(film);
     sync();
+  });
+
+  if (!still && hasIO) all("video[preload=none]").forEach(function (v) {
+    v.controls = false;
   });
 
   /* PDF screen: four features, one screen. Picking one shows its clip.
