@@ -821,6 +821,21 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
 @media(min-width:900px) and (max-width:1499px){.hero .opening>.art {top:calc(-1 * clamp(34px,3.7vw,64px))}}
 
 @media(min-width:1500px){.hero {padding-top:34px}}
+#feedback-form {min-width:0; font:400 16px/1.5 var(--sans);color:var(--ink)}
+#feedback-form .field {background:var(--plate);color:#a7b3c8;border:1px solid #48556b;border-radius:6px;padding:15px 17px;min-height:124px;overflow-wrap:anywhere}
+#feedback-form .send {display:flex;align-items:center;justify-content:space-between;gap:14px 22px;flex-wrap:wrap;margin-top:14px}
+#feedback-form .privacy {color:#acb7ca;font-size:15px;display:flex;align-items:center;gap:9px}
+#feedback-form .privacy svg {width:16px;height:18px;flex:none}
+#feedback-form .btn {min-height:46px;cursor:pointer;padding:0 19px}
+.feedback-heading p {margin:6px 0 10px; color:#b5bfd0; font:italic 18px/1.35 "Alegreya", Georgia, serif; text-wrap:balance}
+#feedback-row[hidden]{display:none}
+#feedback-row{padding-block:23px 26px}
+#feedback-form .field{display:block;width:100%;font:inherit;resize:vertical;color:var(--ink)}
+#feedback-form .field::placeholder{color:#a7b3c8;opacity:1}
+#feedback-form button:disabled{opacity:.5;cursor:default}
+#feedback-status{font-size:15px;color:#acb7ca}
+#feedback-status:not(:empty){margin-top:10px}
+@media(max-width:699px){#feedback-form .field{min-height:118px}#feedback-form .send{align-items:stretch;flex-direction:column}#feedback-form .btn{width:100%}}
 </style>
 </head>
 <body>
@@ -1549,6 +1564,7 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
       <p class="lead" data-fade>Thank you for using my plugin.</p>
     </div>
     <ul class="reach" data-fade>
+      <li id="feedback-row" hidden><div class="feedback-heading"><b><label for="feedback-message">Feedback</label></b><p>I read everything you write -alan :)</p></div><form id="feedback-form" class="message" autocomplete="off"><input type="text" tabindex="-1" hidden aria-hidden="true" autocomplete="off"><textarea class="field" id="feedback-message" maxlength="10000" rows="4" aria-describedby="feedback-privacy feedback-status" placeholder="Comments, concerns, complaints, ideas, or anything else..."></textarea><div class="send"><div class="privacy" id="feedback-privacy"><svg aria-hidden="true" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="8" width="14" height="10" rx="2"/><path d="M5 8V6a4 4 0 0 1 8 0v2M9 12v3"/></svg>No name or email needed.</div><button type="submit" disabled class="btn primary">Send</button></div><p id="feedback-status" role="status" aria-live="polite"></p></form></li>
       <li><b>Found a bug?</b><span><a
         href="https://github.com/ellimist-afk/handwriting/issues">Open an
         issue on GitHub.</a> Say which device and pen you use.</span></li>
@@ -2275,5 +2291,6 @@ h2,.brand {letter-spacing:-.055em;font-weight:600}
 </script>
 <script src="signup.js" defer></script>
 <script src="stats.js" defer></script>
+<script type="module" src="./feedback.mjs"></script>
 </body>
 </html>
